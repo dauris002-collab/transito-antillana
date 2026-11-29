@@ -84,8 +84,6 @@ _ACCENT_CLARO = "#9EC5F4"     # misma medida con un solo dato (no es promedio)
 _GRIS_REF = "#898781"         # líneas de referencia (promedio)
 # Se conservan los nombres anteriores para no tocar el resto del módulo.
 _ACCENT_AZUL = _ACCENT_AMBAR = _ACCENT_VERDE = _ACCENT
-PALETA_BI = [COLOR_MARITIMO, COLOR_AEREO]
-
 # "Aéreos" sigue siendo una pestaña real del Sheet (y se puede filtrar por
 # ella), pero NO es un tipo de producto -- es un modo de transporte, igual que
 # Vía. Por eso se excluye de los gráficos que responden "qué se importa" y de
@@ -568,17 +566,6 @@ def _en_puerto_ahora(activos_enriq: pd.DataFrame, paises_sel: list, cats_sel: li
     return int((~aereo).sum()), int(aereo.sum())
 
 
-def _categoria_mas_lenta(dias_df: pd.DataFrame):
-    """Mediana del ciclo COMPLETO (llegada→almacén) por categoría, no del
-    tramo de declaración: mide qué categoría de carga tarda más en salir de
-    puerto de punta a punta, que es la pregunta de negocio real."""
-    base = dias_df[dias_df["Categoria"] != CATEGORIA_NO_PRODUCTO] if not dias_df.empty else dias_df
-    if base.empty or "dias_total" not in base.columns or not base["dias_total"].notna().any():
-        return None, None
-    medianas = base.groupby("Categoria")["dias_total"].median().dropna().sort_values(ascending=False)
-    return (medianas.index[0], medianas.iloc[0]) if len(medianas) else (None, None)
-
-
 def _puntos_clicados(evento, campo_preferido: str = "y") -> list:
     """Extrae las etiquetas de los puntos clicados en una gráfica con
     on_select='rerun'. Barras horizontales guardan la categoría en 'y'; donas
@@ -622,7 +609,9 @@ def _clics_vigentes(clave_estado: str, campo: str, opciones: list) -> list:
 # ---------------------------------------------------------------------------
 # GRÁFICAS
 # ---------------------------------------------------------------------------
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+# Figuras: cache_resource y no cache_data (v5.35). cache_data re-crea y re-valida cada go.Figure al leerla
+# (~35 % de la corrida de Analítica); panel_analitica no las modifica después, así que no hace falta copia.
+@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
 def _figura_paises(universo: pd.DataFrame) -> go.Figure | None:
     if universo.empty:
         return None
@@ -647,7 +636,7 @@ def _figura_paises(universo: pd.DataFrame) -> go.Figure | None:
     return fig
 
 
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
 def _figura_categorias(universo: pd.DataFrame) -> go.Figure | None:
     """Embarques por categoría, en barras horizontales (antes una dona: comparar
     longitudes es más preciso que comparar ángulos). Clic en una barra = filtro."""
@@ -715,7 +704,7 @@ def _familia_producto(desc: str) -> str:
     return _ALIAS_FAMILIA.get(resultado, resultado)
 
 
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
 def _figura_top_productos(universo: pd.DataFrame, n: int = 10) -> go.Figure | None:
     if universo.empty:
         return None
@@ -740,7 +729,7 @@ def _figura_top_productos(universo: pd.DataFrame, n: int = 10) -> go.Figure | No
     return fig
 
 
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
 def _figura_tendencia_mensual(mensual: pd.DataFrame, meses: int = 18) -> go.Figure | None:
     """Embarques recibidos en almacén por mes, en barras (meses sin recepciones
     cuentan como 0). Línea gris = promedio de los meses cerrados."""
@@ -770,7 +759,7 @@ def _figura_tendencia_mensual(mensual: pd.DataFrame, meses: int = 18) -> go.Figu
     return fig
 
 
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
 def _figura_tiempo_puerto_categoria(dias_real: pd.DataFrame) -> go.Figure | None:
     """Promedio llegada → almacén por categoría (solo fecha de almacén real).
     La mediana y el n van en el tooltip."""
@@ -799,7 +788,7 @@ def _figura_tiempo_puerto_categoria(dias_real: pd.DataFrame) -> go.Figure | None
     return fig
 
 
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
 def _figura_ciclo_etapas(dias_df: pd.DataFrame, dias_real: pd.DataFrame) -> go.Figure | None:
     """Promedio de días en cada tramo. Tránsito y puerto salen de todo el
     histórico; el trámite final (declaración → almacén) solo de los embarques
@@ -837,7 +826,7 @@ def _figura_ciclo_etapas(dias_df: pd.DataFrame, dias_real: pd.DataFrame) -> go.F
 _ESCALA_AZULES = [[0.0, "#F4F8FD"], [0.25, "#CDE2FB"], [0.6, "#6DA7EC"], [1.0, "#1C5CAB"]]
 
 
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
 def _figura_heatmap_pais_categoria(universo: pd.DataFrame, top_paises: int = 8, top_cats: int = 8) -> go.Figure | None:
     base = universo[universo["Categoria"] != CATEGORIA_NO_PRODUCTO]
     if base.empty:
@@ -900,7 +889,7 @@ def _ventana_meses(llegadas: pd.DataFrame, atras: int = 18, adelante: int = 3) -
     return _rango_meses(primero, ultimo)
 
 
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
 def _figura_llegadas_mes(llegadas: pd.DataFrame) -> go.Figure | None:
     """Línea principal del panel: embarques que llegan a puerto/aeropuerto cada
     mes. Confirmadas en línea continua; lo que viene en camino (por ETA) sigue
@@ -944,7 +933,7 @@ def _figura_llegadas_mes(llegadas: pd.DataFrame) -> go.Figure | None:
     return fig
 
 
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
 def _figura_llegadas_via_mes(llegadas: pd.DataFrame) -> go.Figure | None:
     """Barras apiladas: llegadas confirmadas por mes, Marítimo y Aéreo."""
     actual = date(hoy_rd().year, hoy_rd().month, 1)
@@ -969,7 +958,7 @@ def _figura_llegadas_via_mes(llegadas: pd.DataFrame) -> go.Figure | None:
     return fig
 
 
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
 def _figura_tiempo_mensual(dias_real: pd.DataFrame, meses: int = 18) -> go.Figure | None:
     """Promedio mensual de días puerto → almacén, una línea por vía (mes de
     almacén, solo fecha de almacén real). Mediana y n en el tooltip."""
@@ -1000,7 +989,7 @@ def _figura_tiempo_mensual(dias_real: pd.DataFrame, meses: int = 18) -> go.Figur
     return fig
 
 
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
 def _figura_via_barras(dias_real: pd.DataFrame) -> go.Figure | None:
     """Respaldo de la línea mensual cuando hay menos de 2 meses: promedio de
     días puerto → almacén por vía, en barras."""
@@ -1038,7 +1027,7 @@ def _promedio_mensual(mensual: pd.DataFrame):
     return float(base.mean()) if len(base) else None
 
 
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
 def _figura_tiempo_por_pais(dias_real: pd.DataFrame, minimo: int = 2, top: int = 8) -> go.Figure | None:
     """Promedio llegada → almacén por país de origen (solo fecha de almacén
     real). Un país con menos de `minimo` embarques no se muestra: un solo

@@ -1128,9 +1128,6 @@ def _herramienta_respaldo():
             file_name=st.session_state["respaldo_nombre"],
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
-        st.caption("El respaldo automático cada 10 minutos no lo hace esta app: lo hace el "
-                   "script de Google Apps Script instalado en el propio Sheet, que corre "
-                   "aunque nadie tenga la app abierta.")
 
 
 def herramientas(datos: dict):

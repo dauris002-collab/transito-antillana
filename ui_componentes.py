@@ -8,10 +8,8 @@ importa de logica.py y sheets_io.py.
 
 from __future__ import annotations
 
-import base64
 import io
 from datetime import timedelta
-from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -44,7 +42,7 @@ from logica import (
 # ---------------------------------------------------------------------------
 # CONFIGURACIÓN GENERAL
 # ---------------------------------------------------------------------------
-VERSION_APP = "5.34"
+VERSION_APP = "5.35"
 
 
 VISTA_EN_PROCESO_PUERTO = "Puerto/Aeropuerto · Estatus"
@@ -548,18 +546,6 @@ def rerun_fragmento():
 # ---------------------------------------------------------------------------
 # COMPONENTES DE UI
 # ---------------------------------------------------------------------------
-@st.cache_data(show_spinner=False)
-def _logo_base64() -> str:
-    """Si existe assets/logo.png (o .jpg) en el repo, se muestra en el encabezado.
-    Si no, la app sigue con el ícono vectorial: no se inventa un logo."""
-    for nombre in ("assets/logo.png", "assets/logo.jpg", "assets/logo.jpeg", "logo.png"):
-        ruta = Path(nombre)
-        if ruta.exists():
-            tipo = "jpeg" if ruta.suffix.lower() in (".jpg", ".jpeg") else "png"
-            return f"data:image/{tipo};base64," + base64.b64encode(ruta.read_bytes()).decode()
-    return ""
-
-
 @st.cache_data(ttl=CACHE_TTL, show_spinner=False)
 def _enriquecer_cacheado(df: pd.DataFrame) -> pd.DataFrame:
     """Envoltura cacheada de enriquecer() (logica.py es sin Streamlit a propósito,
@@ -788,7 +774,9 @@ def render_lista(df: pd.DataFrame):
     st.markdown("".join(partes), unsafe_allow_html=True)
 
 
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+# cache_resource y no cache_data (v5.35): cache_data re-crea y re-valida la figura en cada lectura; nadie
+# la modifica después de leerla, así que no hace falta copia.
+@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
 def _figura_linea_tiempo(df: pd.DataFrame) -> go.Figure:
     """Arma la figura (sin dibujarla) — cacheada porque no depende de los
     filtros de más abajo (buscador, país, etapa, orden): usa el df completo de
@@ -980,9 +968,12 @@ def selector_horizontal(label: str, opciones: list, key: str, default=None, form
     formato = formato or (lambda x: str(x))
     extra = {} if key in st.session_state else {"default": default or opciones[0]}
     if hasattr(st, "segmented_control"):
+        # required=True: pulsar la opción ya elegida no la deselecciona. Sin esto, tocar la
+        # sección activa mandaba al Dashboard y tocar la categoría activa dejaba el control sin
+        # nada marcado mientras se mostraba «Todos».
         elegido = st.segmented_control(
             label, opciones, key=key, format_func=formato,
-            label_visibility="collapsed", width=ancho, **extra,
+            label_visibility="collapsed", width=ancho, required=True, **extra,
         )
     else:
         elegido = st.radio(label, opciones, key=key, horizontal=True,

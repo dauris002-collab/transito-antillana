@@ -1,0 +1,44 @@
+"""v5.35: peso del encabezado, selectores que no se deseleccionan y figuras cacheadas sin copia.
+Cada prueba falla en la v5.34 y pasa en la v5.35."""
+import inspect
+
+import analitica
+import ui_componentes
+import ui_encabezado
+from conftest import abrir_app, ir
+
+
+def test_encabezado_pesa_poco(libros):
+    # v5.34: ~186 KB por encabezado (logos completos en base64), tres en Estatus de Pago.
+    html = ui_encabezado.encabezado_html("Estatus de Cargas", "transito", 2026, "sello")
+    assert len(html.encode()) < 60_000, len(html.encode())
+    assert html.count("data:image/png;base64,") == 3
+
+
+def test_logo_reducido_conserva_proporcion():
+    from PIL import Image
+    import io
+    datos = (ui_encabezado._ASSETS / "motor_iberico.png").read_bytes()
+    original = Image.open(io.BytesIO(datos))
+    reducido = Image.open(io.BytesIO(ui_encabezado._png_reducido(datos, 34)))
+    assert reducido.height == 34 * ui_encabezado._DENSIDAD
+    assert abs(reducido.width / reducido.height - original.width / original.height) < 0.02
+
+
+def test_logo_ilegible_no_rompe_el_encabezado():
+    assert ui_encabezado._png_reducido(b"no es un png", 34) == b"no es un png"
+
+
+def test_selectores_de_seccion_y_categoria_no_se_deseleccionan(libros):
+    # Sin required=True, pulsar la sección activa mandaba al Dashboard (comprobado en Chrome).
+    at = abrir_app("1111")
+    assert at.segmented_control(key="seccion_actual").proto.required
+    ir(at, "Dashboard")
+    assert at.segmented_control(key="categoria_activa").proto.required
+
+
+def test_figuras_cacheadas_sin_copia():
+    # st.cache_data re-crea (y re-valida) cada go.Figure al leerla de la caché: ~35 % de la corrida de
+    # Analítica. Las figuras no se modifican después de leerlas, así que van en cache_resource.
+    fuentes = inspect.getsource(analitica) + inspect.getsource(ui_componentes)
+    assert "@st.cache_data(ttl=CACHE_TTL, show_spinner=False)\ndef _figura_" not in fuentes

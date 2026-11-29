@@ -9,8 +9,7 @@ Fila de marca (emblema + nombre de Antillana, TecniCaribe y Motor Ibérico, con 
 una ruta decorativa, el título, el año y el sello de actualización.
 
 Los logos viven en assets/emblema_antillana.png,
-assets/login_tecnicaribe.png y assets/motor_iberico.png. NO se llaman assets/logo.png a propósito (ver
-ui_login.py). Si falta una imagen, se muestra el nombre en texto: el
+assets/login_tecnicaribe.png y assets/motor_iberico.png. Si falta una imagen, se muestra el nombre en texto: el
 encabezado nunca se rompe por un archivo.
 
 La ruta de Pagos es DECORATIVA: las cuatro etapas van en un solo color a
@@ -25,6 +24,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 from html import escape
 from pathlib import Path
 
@@ -71,12 +71,38 @@ _CSS = (
 )
 
 
+# Alto máximo (px de CSS) con que se dibuja cada logo en el encabezado (ver _CSS: .eh-emb, .eh-tc, .eh-mi).
+# Los PNG del repo son mucho más grandes (hasta 673 px de ancho) y viajaban enteros en base64 dentro de
+# CADA encabezado: ~186 KB por encabezado, tres en Estatus de Pago. Se reducen una vez (caché) a 3× ese
+# alto (nítido en celulares de alta densidad) y a 256 colores: ~24 KB los tres. Los archivos no cambian.
+_ALTO_LOGO = {"emblema_antillana.png": 54, "login_tecnicaribe.png": 36, "motor_iberico.png": 34}
+_DENSIDAD = 3
+
+
+def _png_reducido(datos: bytes, alto_css: int) -> bytes:
+    """El PNG reducido, o el original si Pillow falla o la reducción no ahorra nada."""
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(datos)).convert("RGBA")
+        alto = alto_css * _DENSIDAD
+        if im.height > alto:
+            im = im.resize((max(1, round(im.width * alto / im.height)), alto), Image.LANCZOS)
+        salida = io.BytesIO()
+        im.quantize(256, method=Image.Quantize.FASTOCTREE).save(salida, "PNG", optimize=True)
+        return salida.getvalue() if salida.tell() < len(datos) else datos
+    except Exception:  # noqa: BLE001 - el encabezado nunca se rompe por una imagen
+        return datos
+
+
 @st.cache_data(show_spinner=False)
 def _uri(nombre: str) -> str:
     ruta = _ASSETS / nombre
     if not ruta.exists():
         return ""
-    return "data:image/png;base64," + base64.b64encode(ruta.read_bytes()).decode()
+    datos = ruta.read_bytes()
+    if nombre in _ALTO_LOGO:
+        datos = _png_reducido(datos, _ALTO_LOGO[nombre])
+    return "data:image/png;base64," + base64.b64encode(datos).decode()
 
 
 def _marca() -> str:

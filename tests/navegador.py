@@ -92,7 +92,7 @@ if __name__ == "__main__":
     (tmp / ".streamlit").mkdir()
     shutil.copy(RAIZ / ".streamlit" / "config.toml", tmp / ".streamlit" / "config.toml")
     (tmp / ".streamlit" / "secrets.toml").write_text(SECRETS, encoding="utf-8")
-    for recurso in ("assets", "logo.png"):
+    for recurso in ("assets",):
         if (RAIZ / recurso).exists():
             os.symlink(RAIZ / recurso, tmp / recurso)
     servidor = subprocess.Popen(

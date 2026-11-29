@@ -22,7 +22,7 @@ sheets_io.py     constantes de columnas/pestañas, acceso a Sheets, caché, rein
 ```
 
 Nombres de columnas y pestañas: por diseño viven solo como constantes en `sheets_io.py` [L]. Se cambian ahí, no como texto suelto en otro archivo.
-Otros archivos: `tests/` (pruebas; Streamlit Cloud no las usa), `VERIFICAR.md`, `test_baseline.py`, `requirements.txt` (versiones fijadas), `.streamlit/config.toml` (tema claro, sin tracebacks).
+Otros archivos: `tests/` (pruebas; Streamlit Cloud no las usa), `VERIFICAR.md`, `requirements.txt` (versiones fijadas), `.streamlit/config.toml` (tema claro, sin tracebacks).
 
 ## Google Sheet
 
@@ -39,12 +39,9 @@ Columnas: la fuente de verdad son las constantes de `sheets_io.py` (`REQUIRED_CO
 - Pagos: una fila por BL; 13 conceptos con moneda fija por columna; además `Empresa`, `Estado_Pago`, `Prioridad`, `Fecha_SinMora`, `Fecha_PagoRealizado`, `PagoRealizado_USD/DOP`, `Llegada`.
 - [?] Fila 1 real de cada pestaña: no se puede leer desde el código. Pegarla aquí.
 
-## Sheet del histórico de declaraciones (decisión #36)
+## Histórico de declaraciones SIGA: retirado (v5.35)
 
-- Sheet aparte, solo lectura (cuenta de servicio como Lector). Pestañas `Declaraciones`, `Items`, `Contenedores`, `Vehiculos`, `Control`; columnas mínimas en `sheets_io.PESTANAS_HISTORICO`.
-- Actualización mensual: correr `scripts/generar_historico_plataforma.py` en la carpeta de los PDF (`pip install pymupdf openpyxl`), luego en el Sheet: Archivo → Importar → Subir el Excel → «Reemplazar hoja de cálculo». En la app, admin: «↻ Recargar histórico» (o esperar 24 h).
-- Una sola llamada `values_batch_get` (4 pestañas, ~990.000 celdas) con caché de 24 h.
-- Interfaz (v5.16): 4 páginas con filtros globales en `declaraciones.py` (`_filtros`, `_filtrar`, `PAGINAS`). Botones de copiar con `st.iframe` (`_panel_copia`). Las pruebas del tablero de 6 vistas de v5.15 ya no aplican: `tests/verificar.sh` paso 5 las reporta como fallo esperado contra `origin/main` hasta que este cambio entre.
+El código de la vista (`declaraciones.py` y la lectura en `sheets_io.py`) se borró en la v5.35 (DECISIONS #40). Queda solo `scripts/generar_historico_plataforma.py`, herramienta local que la app no usa. Para recuperarla: revertir el commit de la v5.35.
 
 ## Sheet de órdenes de compra (decisión #37)
 
@@ -64,7 +61,7 @@ Columnas: la fuente de verdad son las constantes de `sheets_io.py` (`REQUIRED_CO
 ## Acceso [L]
 
 - Login por PIN de 4 dígitos. Roles `admin` (8 secciones + Órdenes de compra) y `viewer` (Dashboard, Analítica, Histórico, Estatus de Pago, Órdenes de compra solo lectura); `taller` (edita Repuesto y Taller); `compras` (Dashboard y Órdenes de compra, edita solo esa sección).
-- Secrets esperados (solo nombres): `gcp_service_account`, `SHEET_ID`, `TALLER_SHEET_ID` (opcional), `HISTORICO_SHEET_ID` (opcional, decisión #36; se retira para quitar las declaraciones), `ORDENES_SHEET_ID` (opcional, decisión #37), tabla `pins` (por PIN: nombre y rol; respaldo: `ADMIN_PIN` / `VIEWER_PIN`), `sla` (opcional: `llegada_a_puerto`, `recepcion_y_declaracion`, `retraso`).
+- Secrets esperados (solo nombres): `gcp_service_account`, `SHEET_ID`, `TALLER_SHEET_ID` (opcional), `ORDENES_SHEET_ID` (opcional, decisión #37), tabla `pins` (por PIN: nombre y rol; respaldo: `ADMIN_PIN` / `VIEWER_PIN`), `sla` (opcional: `llegada_a_puerto`, `recepcion_y_declaracion`, `retraso`).
 - Sesión: token en la URL cuyo contenido vive en el servidor, atado a una huella del navegador. Vida 120 min (admin) / 720 min (viewer) / 480 min (taller y compras), con ventana deslizante.
 - Sin bloqueo por intentos fallidos, solo 1 s de espera por intento (ver DECISIONS.md).
 
@@ -84,12 +81,11 @@ Todo corre sin red y sin credenciales, contra un Google Sheet falso en memoria (
 - `tests/test_propiedades.py` — propiedades con entradas generadas (Hypothesis): fechas, montos, estado, orden del flujo, pagos y escrituras (una acción solo toca su fila; reintentar no duplica).
 - `tests/test_diferencial.py` — las mismas entradas por la rama base y por la versión en trabajo; toda diferencia debe estar declarada en `CAMBIOS_ESPERADOS`.
 - `tests/navegador.py` (opcional) — servidor Streamlit real + Chrome sin ventana, con capturas de escritorio y celular.
-- `test_baseline.py` (anterior) sigue sirviendo para comparar a mano el JSON de antes y después.
 - SIN pruebas, porque no se pueden hacer desde aquí: el Google Sheet real (permisos, cuotas, formatos y fórmulas reales), Apps Script, los secrets y el despliegue en Streamlit Cloud.
 
 ## Apps Script [?]
 
-No hay ningún `.gs` en el repo. El código solo lo menciona: un respaldo automático "cada 10 minutos" que corre dentro del Sheet (`vistas_admin.py:958`). El último diseño del que hay registro (ago 2026 [D]) era por hora (7-19 h). [?] Confirmar qué está instalado y subir el código al repo (o versionarlo con `clasp`).
+Del respaldo automático no hay ningún `.gs` en el repo (la app ya no lo menciona desde v5.35). El último diseño del que hay registro (ago 2026 [D]) era por hora (7-19 h). [?] Confirmar qué está instalado y subir el código al repo (o versionarlo con `clasp`).
 
 ## Comentarios del código que NO hay que creer (desactualizados) [L]
 

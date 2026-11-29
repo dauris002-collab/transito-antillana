@@ -10,8 +10,6 @@ derecha blanca con los logos (Antillana principal; TecniCaribe y Motor Iberico d
 
 Los logos viven en assets/login_antillana.png, assets/login_tecnicaribe.png y
 assets/motor_iberico.png (recorte de un membrete fotografiado: pedir el original).
-Los nombres NO son assets/logo.png a proposito: ui_componentes._logo_base64()
-busca ese nombre para el encabezado del dashboard y lo cambiaria.
 Si un logo falta, se muestra el nombre de la empresa en texto: el login nunca
 se rompe por una imagen.
 

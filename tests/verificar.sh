@@ -15,7 +15,7 @@ paso "1/5 Compilar todos los módulos"
 $PY -m py_compile ./*.py tests/*.py && echo OK || fallos=$((fallos+1))
 
 paso "2/5 Punta a punta (app completa sobre un Sheet falso)"
-$PY -m pytest tests/test_e2e.py -q -p no:cacheprovider || fallos=$((fallos+1))
+$PY -m pytest tests/test_e2e.py tests/test_rendimiento.py -q -p no:cacheprovider || fallos=$((fallos+1))
 
 paso "3/5 Propiedades (miles de entradas generadas)"
 $PY -m pytest tests/test_propiedades.py -q -p no:cacheprovider || fallos=$((fallos+1))

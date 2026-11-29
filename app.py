@@ -1,78 +1,12 @@
 """
-Antillana Comercial - Visibilidad de embarques en transito
+Antillana Comercial - Visibilidad de embarques en tránsito
 ===========================================================
-app.py - v4.3
+app.py - punto de entrada: configuración de página, sesión/login y main().
 
-Que cambio en v4.3 (resumen para mantenimiento):
-
- 1. CORREGIDO un bug de la v4.1 que bloqueaba TODA escritura en la pestana
-    Pagos (guardar pago, fijar prioridad, sincronizacion con transito y el
-    boton "Activar selectores"): la pestana se creo con la cuadricula justa
-    de columnas y la API de Google no la expande sola, asi que escribir el
-    encabezado nuevo "Prioridad" fallaba con APIError 400. Ahora
-    _asegurar_columnas agranda la cuadricula (add_cols) antes de escribir
-    encabezados nuevos. Aplica a cualquier columna futura en cualquier
-    pestana.
-
-Que cambio en v4.2 (resumen para mantenimiento):
-
- 1. Se quita el filtro "Prioridad de pago" de Estatus de Pago (pedido expreso:
-    sobraba como control). La prioridad se sigue PONIENDO como numero (1-4)
-    desde el formulario de admin o directo en la columna 'Prioridad' del
-    Sheet, y la plataforma la sigue mostrando (distintivo con borde) y
-    ordenando la lista de la 1 a la 4.
-
-Que cambio en v4.1 (resumen para mantenimiento):
-
- 1. Archivar ya no graba la fecha de almacen "de hoy" en silencio: el boton
-    de archivar abre SIEMPRE un mini-formulario pidiendo la fecha REAL de
-    entrada a almacen (por defecto hoy). Antes, ese dato inventado falseaba
-    el ciclo puerto->almacen de la analitica y movia el embarque de mes en el
-    historico (BASE_FECHA_RECIBIDO = "almacen").
- 2. Estatus de Pago gana prioridad de pago: columna "Prioridad" (1-4) en la
-    pestana Pagos, filtro en la plataforma, lista ordenada de la 1 a la 4
-    (sin prioridad al final) y distintivo con borde en cada expediente. Se
-    escribe a mano en el Sheet o desde el formulario de admin.
-
-Que cambio en v4.0 (resumen para mantenimiento):
-
- 1. El flujo del tablero baja de 5 etapas a 2: "Llegada a puerto" y "Recepcion
-    y declaracion". Las etapas de pago salieron de transito; el dinero se
-    maneja aparte, en el modulo de Estatus de Pago.
- 2. La llegada ya no tiene columna de fecha propia. Se responde con la casilla
-    "Llego? SI/NO" y, al confirmar con SI, el ETA de la fila pasa a valer como
-    fecha real de llegada — asi nadie teclea la misma fecha dos veces.
- 3. Vacio y "NO" NO son lo mismo: vacio es "nadie ha revisado", NO es "revise y
-    sigue sin llegar". Sin esa distincion no se sabe si un embarque esta
-    atrasado o simplemente desatendido.
- 4. El ETA de un embarque confirmado se valida cada vez que se edita: no puede
-    quedar en el futuro ni despues de la declaracion. Antes, mover el ETA a
-    futuro borraba la confirmacion en silencio y el embarque retrocedia de
-    etapa sin que nadie se enterara.
- 5. Se elimino Costo_Por_Dia y todo el calculo de costo por demora. Nunca se
-    lleno una sola celda, y la tarifa real varia por naviera, terminal, volumen
-    y espacio: estimarla con un promedio daba un numero indefendible. El
-    sobrecosto se observara comparando estimado contra pagado en el modulo de
-    pagos, no se estimara aqui.
- 6. "Recibido en almacen" deja de ser una etapa del tablero y pasa a ser la
-    accion de archivar. Su fecha vive solo en la pestana "Recibido (Mes)".
- 7. Al archivar se CONGELA el ETA como Fecha_Llegada_Puerto en el historico:
-    si alguien mueve un ETA meses despues, los ciclos ya medidos no cambian.
- 8. Modelo_Serie, OC, EE y CLIENTE / STOCK pasan a ser opcionales por
-    categoria. La app solo crea la columna cuando el dato trae valor, asi
-    Carga Suelta no termina con un Modelo_Serie vacio que nadie pidio.
-
-Se conserva de versiones anteriores: escrituras por numero de fila (BLs
-repetidos ya no arriesgan tocar la fila equivocada), diagrama de flujo en
-HTML/CSS en vez de Plotly, alertas de cuello de botella con SLA por etapa
-ajustables desde Secrets, reintentos ante 429/500/503 de Google, bloqueo
-optimista en la edicion, ajustes de celular, panel "Salud de los datos",
-bitacora y sesion con vida distinta por rol.
-
-Este archivo (app.py) es el punto de entrada: configuracion de pagina,
-sesion/login y main(). La logica de negocio vive en logica.py, el acceso a
-Google Sheets en sheets_io.py, los componentes visuales en ui_componentes.py
-y los formularios/herramientas de administracion en vistas_admin.py.
+La versión vigente está en ui_componentes.VERSION_APP y el historial de cambios en
+DECISIONS.md. La lógica de negocio vive en logica.py, el acceso a Google Sheets en
+sheets_io.py, los componentes visuales en ui_componentes.py y los formularios y
+herramientas de administración en vistas_admin.py (capas: ver CONTEXT.md).
 """
 
 from __future__ import annotations
@@ -92,8 +26,6 @@ from vistas_admin import (
 )
 from pagos import panel_pagos
 from analitica import panel_analitica
-from declaraciones import panel_declaraciones
-from sheets_io import historico_configurado
 
 
 st.set_page_config(
@@ -390,17 +322,7 @@ def main():
         if seccion == "Dashboard":
             mostrar_dashboard(datos)
         elif seccion == "Analítica":
-            # Con el Sheet del histórico configurado, Analítica tiene dos vistas (decisión #36).
-            # Sin el secret HISTORICO_SHEET_ID se ve exactamente como antes.
-            if historico_configurado():
-                fuente = selector_horizontal("Analítica de", ["Embarques en tránsito", "Declaraciones SIGA"],
-                                             key="analitica_fuente", ancho="content")
-                if fuente == "Declaraciones SIGA":
-                    panel_declaraciones(es_admin)
-                else:
-                    panel_analitica(datos)
-            else:
-                panel_analitica(datos)
+            panel_analitica(datos)
         elif seccion == "Agregar":
             form_alta_manual(datos)
         elif seccion == "Editar":

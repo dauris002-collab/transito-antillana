@@ -1332,11 +1332,6 @@ def _fd(d) -> str:
     return "—" if d is None or (not isinstance(d, (date, datetime)) and pd.isna(d)) else f"{d.day:02d}/{d.month:02d}/{d.year}"
 
 
-def _chip_linea(est: str) -> str:
-    return f'<span class="oc-chip {_CLASE_EST.get(est, "e-comp")}">{_esc(_etq(est))}</span>' if est else \
-        '<span class="v">—</span>'
-
-
 def _chip_derivado(d: str) -> str:
     base = d.replace(" parcial", "")
     if d == "Despacho parcial" or d.endswith(" parcial"):
@@ -1486,14 +1481,6 @@ def _leyenda_ruta() -> str:
             + '<span class="k"><u class="m"></u>backorder</span><span class="k"><u class="p"></u>falta</span></div>')
 
 
-def _falta(txt: str) -> str:
-    return f'<span class="falta">{txt}</span>'
-
-
-def _lista(serie) -> list:
-    return sorted({str(x) for x in serie if x is not None and str(x).strip() and not pd.isna(x)})
-
-
 def _medidor(pct: int) -> str:
     """Medidor semicircular con el % de unidades despachadas sobre las pedidas (líneas abiertas)."""
     largo = math.pi * 110
@@ -1614,7 +1601,7 @@ def _ficha(o: pd.Series, lineas: pd.DataFrame) -> None:
         st.caption(f"Se muestran {MAX_FILAS_TABLA} de {len(lineas)} líneas.")
 
 
-def _mostrar_orden(doc: str, ordenes: pd.DataFrame, lineas: pd.DataFrame, hay_cerradas: int = 0) -> None:
+def _mostrar_orden(doc: str, ordenes: pd.DataFrame, lineas: pd.DataFrame) -> None:
     sel = ordenes[ordenes["Doc"] == doc]
     if sel.empty:
         st.info(f"La orden {doc} no está abierta (completa, cancelada o ya no existe).")

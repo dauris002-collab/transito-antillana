@@ -42,3 +42,12 @@ def test_figuras_cacheadas_sin_copia():
     # Analítica. Las figuras no se modifican después de leerlas, así que van en cache_resource.
     fuentes = inspect.getsource(analitica) + inspect.getsource(ui_componentes)
     assert "@st.cache_data(ttl=CACHE_TTL, show_spinner=False)\ndef _figura_" not in fuentes
+
+
+def test_ruta_de_pagos_rotulos_con_espacio_y_punto_final_azul():
+    # v5.37: en 3440 px los rótulos FACTURA y APROBACIÓN se montaban (ancho fijo de 420 px con letra que
+    # crece por la decisión #27). Ahora la ruta con rótulos se mide en rem; el punto final es el azul de
+    # Motor Ibérico (antes gris).
+    html = ui_encabezado.encabezado_html("Estatus de Pagos", "pagos", 2026, "sello")
+    assert ".eh-ruta.rotulos { width:min(36rem,100%)" in html
+    assert "background:#1E2B5E" in html and "background:#9CA3AF" not in html

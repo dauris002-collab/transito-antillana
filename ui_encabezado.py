@@ -56,19 +56,15 @@ _CSS = (
     ".eh-ruta .l { flex:1; border-top:2px dashed #C7CDD6; }"
     ".eh-ruta .p { width:8px; height:8px; border-radius:50%; flex:none; }"
     ".eh-nodo { position:relative; display:flex; flex:none; }"
-    ".eh-nodo b { position:absolute; top:34px; left:50%; transform:translateX(-50%); white-space:nowrap;"
-    " font-size:0.68rem; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:#6B7280; }"
-    # Con rótulos (Pagos) la ruta es más ancha y en rem: a 420 px los rótulos FACTURA y APROBACIÓN se
-    # tocaban, y en pantallas anchas la letra crece (decisión #27) pero un ancho en px no.
-    ".eh-ruta.rotulos { width:min(36rem,100%); margin-bottom:32px; }"
+    # Pagos (4 íconos) va más ancha y en rem, para que crezca con la letra en pantallas anchas (#27).
+    ".eh-ruta.ancha { width:min(36rem,100%); }"
     ".eh-titulo { font-size:2.5rem; font-weight:800; letter-spacing:-0.02em; line-height:1.1; color:#111827; margin:10px 0 0 0; }"
     ".eh-sub { margin-top:8px; font-size:0.75rem; font-weight:700; letter-spacing:0.1em; text-transform:uppercase; color:#6B7280; }"
     ".eh-sello { display:inline-flex; align-items:center; gap:7px; font-size:0.76rem; color:#6B7280;"
     " margin-top:8px; flex-wrap:wrap; justify-content:center; }"
     ".eh-dot { width:8px; height:8px; border-radius:50%; background:#22C55E; display:inline-block; }"
     "@media (max-width:900px) { .eh-vs { display:none; } .eh-marca { flex-direction:column; } }"
-    "@media (max-width:640px) { .eh-titulo { font-size:2rem; } .eh-nodo b { display:none; }"
-    " .eh-ruta.rotulos { margin-bottom:0; } }"
+    "@media (max-width:640px) { .eh-titulo { font-size:2rem; } }"
     "</style>"
 )
 
@@ -120,9 +116,10 @@ def _punto(color: str) -> str:
     return f'<span class="p" style="background:{color}"></span>'
 
 
-def _nodo(icono: str, color: str, rotulo: str = "") -> str:
-    r = f"<b>{escape(rotulo)}</b>" if rotulo else ""
-    return f'<span class="eh-nodo">{_SVG.format(s=26, c=color, p=icono)}{r}</span>'
+def _nodo(icono: str, color: str, nombre: str = "") -> str:
+    """Solo el ícono (v5.38: sin palabras debajo). `nombre` aparece al pasar el mouse."""
+    t = f' title="{escape(nombre)}"' if nombre else ""
+    return f'<span class="eh-nodo"{t}>{_SVG.format(s=26, c=color, p=icono)}</span>'
 
 
 _L = '<span class="l"></span>'
@@ -136,7 +133,7 @@ def _ruta_transito() -> str:
 
 def _ruta_pagos() -> str:
     c = "#1F5FA8"
-    return (f'<div class="eh-ruta rotulos">{_punto("#D80C27")}{_L}{_nodo(_BARCO, c, "Llegada")}{_L}'
+    return (f'<div class="eh-ruta ancha">{_punto("#D80C27")}{_L}{_nodo(_BARCO, c, "Llegada")}{_L}'
             f'{_nodo(_FACTURA, c, "Factura")}{_L}{_nodo(_APROBADO, c, "Aprobación")}{_L}'
             f'{_nodo(_MONEDA, c, "Pagado")}{_L}{_punto(_AZUL_MOTOR_IBERICO)}</div>')
 

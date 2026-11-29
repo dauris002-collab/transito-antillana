@@ -51,3 +51,10 @@ def test_ruta_de_pagos_solo_iconos_y_punto_final_azul():
     ruta = html[html.index('<div class="eh-ruta ancha">'):html.index('<div class="eh-titulo">')]
     assert "<b>" not in ruta and ruta.count('title="') == 4
     assert "background:#1E2B5E" in ruta and "background:#9CA3AF" not in ruta
+
+
+def test_ningun_encabezado_muestra_informacion_actualizada():
+    # v5.39: sin la línea «Información actualizada… / leído a las…» en ningún encabezado.
+    for ruta in ("transito", "pagos", "taller"):
+        html = ui_encabezado.encabezado_html("Título", ruta, 2026, "Información actualizada: 28 nov 2026")
+        assert "Información actualizada" not in html and "eh-sello" not in html and "eh-dot" not in html

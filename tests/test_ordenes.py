@@ -652,7 +652,8 @@ def test_no_parte_se_ve_en_la_tabla_de_lineas_y_se_puede_buscar(ses2):
     assert oc._norm("P-141132") in o.loc["4100003641", "Haystack"], "la búsqueda de la Vista general encuentra el No. Parte"
 
 
-def test_el_encabezado_dice_que_sheet_esta_leyendo():
+def test_el_encabezado_ya_no_muestra_la_hora_de_lectura():
+    # v5.39: se quitó la línea «Sheet de órdenes … leído a las …» (pedido de Dauris).
     import datetime as _dt
     h = _dt.datetime(2026, 11, 25, 21, 40)
     antes = oc._encabezado.__code__
@@ -665,8 +666,8 @@ def test_el_encabezado_dice_que_sheet_esta_leyendo():
         oc._encabezado(h)
     finally:
         st.markdown = orig
-    assert "Sheet de órdenes «Seguimiento_Ordenes_Compra_v3» leído a las 9:40 pm (hora RD)" in out[0]
-    assert "Sheet de órdenes leído a las 9:40 pm (hora RD)" in out[1]
+    assert all("leído a las" not in t and "eh-sello" not in t for t in out)
+    assert oc.NOMBRE_SECCION in out[0]
 
 
 def _poner_coment(ses2, hoja, fila, texto):

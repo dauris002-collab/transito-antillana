@@ -58,7 +58,9 @@ _CSS = (
     ".eh-nodo { position:relative; display:flex; flex:none; }"
     ".eh-nodo b { position:absolute; top:34px; left:50%; transform:translateX(-50%); white-space:nowrap;"
     " font-size:0.68rem; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:#6B7280; }"
-    ".eh-ruta.rotulos { margin-bottom:32px; }"
+    # Con rótulos (Pagos) la ruta es más ancha y en rem: a 420 px los rótulos FACTURA y APROBACIÓN se
+    # tocaban, y en pantallas anchas la letra crece (decisión #27) pero un ancho en px no.
+    ".eh-ruta.rotulos { width:min(36rem,100%); margin-bottom:32px; }"
     ".eh-titulo { font-size:2.5rem; font-weight:800; letter-spacing:-0.02em; line-height:1.1; color:#111827; margin:10px 0 0 0; }"
     ".eh-sub { margin-top:8px; font-size:0.75rem; font-weight:700; letter-spacing:0.1em; text-transform:uppercase; color:#6B7280; }"
     ".eh-sello { display:inline-flex; align-items:center; gap:7px; font-size:0.76rem; color:#6B7280;"
@@ -124,6 +126,7 @@ def _nodo(icono: str, color: str, rotulo: str = "") -> str:
 
 
 _L = '<span class="l"></span>'
+_AZUL_MOTOR_IBERICO = "#1E2B5E"   # azul del logo de Motor Ibérico: punto final de la ruta de Pagos
 
 
 def _ruta_transito() -> str:
@@ -135,7 +138,7 @@ def _ruta_pagos() -> str:
     c = "#1F5FA8"
     return (f'<div class="eh-ruta rotulos">{_punto("#D80C27")}{_L}{_nodo(_BARCO, c, "Llegada")}{_L}'
             f'{_nodo(_FACTURA, c, "Factura")}{_L}{_nodo(_APROBADO, c, "Aprobación")}{_L}'
-            f'{_nodo(_MONEDA, c, "Pagado")}{_L}{_punto("#9CA3AF")}</div>')
+            f'{_nodo(_MONEDA, c, "Pagado")}{_L}{_punto(_AZUL_MOTOR_IBERICO)}</div>')
 
 
 def encabezado_html(titulo: str, ruta: str, anio: int, sello: str, subtitulo_extra: str = "") -> str:

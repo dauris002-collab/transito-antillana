@@ -367,34 +367,54 @@ def main():
             st.rerun()
     mostrar_avisos_pendientes()
 
-    if seccion == "Dashboard":
-        mostrar_dashboard(datos)
-    elif seccion == "Analítica":
-        # Con el Sheet del histórico configurado, Analítica tiene dos vistas (decisión #36).
-        # Sin el secret HISTORICO_SHEET_ID se ve exactamente como antes.
-        if historico_configurado():
-            fuente = selector_horizontal("Analítica de", ["Embarques en tránsito", "Declaraciones SIGA"],
-                                         key="analitica_fuente", ancho="content")
-            if fuente == "Declaraciones SIGA":
-                panel_declaraciones(es_admin)
+    # Al cambiar de sección, la pantalla anterior desaparece de una vez en vez de
+    # quedarse atenuada y mezclarse con la nueva mientras carga. Streamlit conserva
+    # lo que había en una posición hasta que llega su reemplazo, así que la sección
+    # nueva se pinta en el OTRO de dos huecos fijos y el que tenía la vieja recibe un
+    # st.empty(), que la borra entera de inmediato. Dentro de la misma sección
+    # (filtros, botones) el hueco no cambia y todo se reemplaza como siempre, sin
+    # dejar la pantalla en blanco a cada clic.
+    hueco = st.session_state.get("_hueco_seccion", 0)
+    if st.session_state.get("_seccion_pintada", seccion) != seccion:
+        hueco = 1 - hueco
+    st.session_state["_hueco_seccion"] = hueco
+    st.session_state["_seccion_pintada"] = seccion
+    cuerpo = None
+    for i in (0, 1):
+        if i == hueco:
+            cuerpo = st.container()
+        else:
+            st.empty()
+
+    with cuerpo:
+        if seccion == "Dashboard":
+            mostrar_dashboard(datos)
+        elif seccion == "Analítica":
+            # Con el Sheet del histórico configurado, Analítica tiene dos vistas (decisión #36).
+            # Sin el secret HISTORICO_SHEET_ID se ve exactamente como antes.
+            if historico_configurado():
+                fuente = selector_horizontal("Analítica de", ["Embarques en tránsito", "Declaraciones SIGA"],
+                                             key="analitica_fuente", ancho="content")
+                if fuente == "Declaraciones SIGA":
+                    panel_declaraciones(es_admin)
+                else:
+                    panel_analitica(datos)
             else:
                 panel_analitica(datos)
-        else:
-            panel_analitica(datos)
-    elif seccion == "Agregar":
-        form_alta_manual(datos)
-    elif seccion == "Editar":
-        form_editar(datos)
-    elif seccion == "Carga masiva":
-        form_carga_masiva(datos)
-    elif seccion == "Histórico":
-        mostrar_historico(datos, "admin" if es_admin else "viewer")
-    elif seccion == "Estatus de Pago":
-        panel_pagos(datos, es_admin, taller_escribe)
-    elif seccion == SECCION_ORDENES:
-        _vista_ordenes(st.session_state.rol, str(datos.get("hora") or ""))
-    elif seccion == "Herramientas":
-        herramientas(datos)
+        elif seccion == "Agregar":
+            form_alta_manual(datos)
+        elif seccion == "Editar":
+            form_editar(datos)
+        elif seccion == "Carga masiva":
+            form_carga_masiva(datos)
+        elif seccion == "Histórico":
+            mostrar_historico(datos, "admin" if es_admin else "viewer")
+        elif seccion == "Estatus de Pago":
+            panel_pagos(datos, es_admin, taller_escribe)
+        elif seccion == SECCION_ORDENES:
+            _vista_ordenes(st.session_state.rol, str(datos.get("hora") or ""))
+        elif seccion == "Herramientas":
+            herramientas(datos)
 
 
 if __name__ == "__main__":

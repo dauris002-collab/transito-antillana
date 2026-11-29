@@ -6,7 +6,7 @@ Solo HTML/CSS: no lee datos ni toca Sheets. Capa igual que ui_login.py:
 puede importar hacia abajo (nada de logica ni sheets_io).
 
 Fila de marca (emblema + nombre de Antillana, TecniCaribe y Motor Ibérico, con separadores),
-una ruta decorativa, el título, el año y el sello de actualización.
+una ruta decorativa, el título y el año (la línea «Información actualizada…» se quitó en v5.39).
 
 Los logos viven en assets/emblema_antillana.png,
 assets/login_tecnicaribe.png y assets/motor_iberico.png. Si falta una imagen, se muestra el nombre en texto: el
@@ -60,9 +60,6 @@ _CSS = (
     ".eh-ruta.ancha { width:min(36rem,100%); }"
     ".eh-titulo { font-size:2.5rem; font-weight:800; letter-spacing:-0.02em; line-height:1.1; color:#111827; margin:10px 0 0 0; }"
     ".eh-sub { margin-top:8px; font-size:0.75rem; font-weight:700; letter-spacing:0.1em; text-transform:uppercase; color:#6B7280; }"
-    ".eh-sello { display:inline-flex; align-items:center; gap:7px; font-size:0.76rem; color:#6B7280;"
-    " margin-top:8px; flex-wrap:wrap; justify-content:center; }"
-    ".eh-dot { width:8px; height:8px; border-radius:50%; background:#22C55E; display:inline-block; }"
     "@media (max-width:900px) { .eh-vs { display:none; } .eh-marca { flex-direction:column; } }"
     "@media (max-width:640px) { .eh-titulo { font-size:2rem; } }"
     "</style>"
@@ -139,12 +136,12 @@ def _ruta_pagos() -> str:
 
 
 def encabezado_html(titulo: str, ruta: str, anio: int, sello: str, subtitulo_extra: str = "") -> str:
-    """ruta: 'transito', 'pagos' o 'taller' (sin ruta). El sello ya viene armado por quien llama."""
+    """ruta: 'transito', 'pagos' o 'taller' (sin ruta). `sello` ya no se muestra (v5.39, pedido de
+    Dauris); el parámetro se conserva para no tocar a los cinco que llaman a esta función."""
     bloque_ruta = "" if ruta == "taller" else (_ruta_pagos() if ruta == "pagos" else _ruta_transito())
     return (f'{_CSS}<div class="eh">{_marca()}{bloque_ruta}'
             f'<div class="eh-titulo">{escape(titulo)}</div>'
-            f'<div class="eh-sub">Logística e Importaciones {anio}{escape(subtitulo_extra)}</div>'
-            f'<div class="eh-sello"><span class="eh-dot"></span> {escape(sello)}</div></div>')
+            f'<div class="eh-sub">Logística e Importaciones {anio}{escape(subtitulo_extra)}</div></div>')
 
 
 def restaurar_filtro(clave: str, opciones: list, defecto="Todos") -> None:

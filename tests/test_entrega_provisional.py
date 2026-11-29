@@ -209,7 +209,7 @@ def test_pestanas_de_origen_en_orden_y_todas_se_dibujan_en_una_pasada(libros):
     assert not [x for x in at.selectbox if x.label == "Origen"], "ya no hay desplegable Origen"
     assert "Pendientes por antigüedad" in _html(at, 0)                      # Embarques
     assert 'Pendientes</div><div class="n">3</div>' in _html(at, 1)          # Entrega Provisional
-    assert "Sheet de Repuesto y Taller leído" in _html(at, 2)                # Repuesto y Taller
+    assert "Importaciones 2026 · Repuesto y Taller" in _html(at, 2)        # Repuesto y Taller (v5.39: sin «leído a las»)
 
 
 def test_sin_taller_solo_dos_pestanas(libros, monkeypatch):

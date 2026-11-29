@@ -33,10 +33,10 @@ from sheets_io import (
     ESTADO_PAGO_PAGADO, ESTADO_PAGO_PENDIENTE, MESES_ES_CORTO, MONEDA_CONCEPTO,
     NOMBRE_TALLER, ORDEN_SIN_PRIORIDAD, PRIORIDAD_MAX,
     color_prioridad,
-    _norm, a_numero, aplicar_selectores_pagos, fecha_llegada_fila, fijar_prioridad_pago,
+    _norm, a_numero, fecha_llegada_fila, fijar_prioridad_pago,
     formato_eta,
     guardar_pago, hoy_rd, invalidar_caches, marcar_estado_pago,
-    mover_empresa_primera_columna, parsear_fecha, parsear_marca, registrar_log,
+    parsear_fecha, parsear_marca, registrar_log,
     igualar_llegadas_pagos, registrar_pago_realizado, registrar_sin_mora, sincronizar_pagos_con_transito,
 )
 from logica import (PALETA_PAISES, clave_bl, enriquecer_pagos, esc, llegadas_desfasadas,
@@ -1290,20 +1290,6 @@ def _panel_embarques(datos: dict, es_admin: bool):
             st.dataframe(sin_emp, hide_index=True, width="stretch")
             st.download_button("Descargar lista (CSV)", sin_emp.to_csv(index=False).encode("utf-8-sig"),
                                file_name="pagos_sin_empresa.csv", mime="text/csv", key="dl_pagos_sin_empresa")
-    with st.expander("Activar selectores en Sheets (fechas, Empresa y Prioridad)"):
-        st.caption("Solo hace falta correrlo una vez. Agrega el ícono de calendario nativo de Google "
-                  "Sheets en las fechas, una lista desplegable en Empresa y una regla de número entero en Prioridad, "
-                  "para elegir con clic en vez de teclear. Si la columna 'Prioridad' todavía no "
-                  "existe en la pestaña Pagos, este botón también la crea.")
-        if st.button("Activar selectores", key="btn_selector_fecha"):
-            ok, mensaje = aplicar_selectores_pagos()
-            (st.success if ok else st.error)(mensaje)
-        st.divider()
-        st.caption("Puramente cosmético — la app siempre busca las columnas por nombre, nunca por "
-                  "posición. Esto solo cambia cómo se VE la hoja al trabajar directo en Sheets.")
-        if st.button("Mover 'Empresa' antes de BL", key="btn_mover_empresa"):
-            ok, mensaje = mover_empresa_primera_columna()
-            (st.success if ok else st.error)(mensaje)
 
 
 @st.fragment

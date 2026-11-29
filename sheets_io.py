@@ -2412,53 +2412,6 @@ def _obtener_o_crear_ws_pagos():
     return ws
 
 
-def aplicar_selectores_pagos():
-    """Aplica (o reintenta) los selectores de calendario y de Empresa sobre la
-    pestaña Pagos que YA EXISTE. Para correrlo a mano una vez sobre una
-    pestaña creada antes de que estos selectores existieran — la creación
-    automática solo los aplica a pestañas nuevas. Se asegura primero de que
-    las columnas existan (por si Empresa nunca se llegó a crear)."""
-    ws = get_worksheet(PAGOS_SHEET)
-    if ws is None:
-        return False, f"No existe la pestaña '{PAGOS_SHEET}' todavía."
-    _asegurar_columnas(ws, COLUMNAS_PAGOS)
-    return _aplicar_validaciones_pagos(ws)
-
-
-def mover_empresa_primera_columna():
-    """Mueve la columna Empresa a la posición A (antes de BL) en una pestaña
-    Pagos que ya existía de antes. Puramente cosmético: la app siempre busca
-    las columnas por NOMBRE, nunca por posición, así que esto no cambia nada
-    funcionalmente — es solo para que se vea como Logística lo pidió al
-    trabajar directo en el Sheet. Pensado para correrlo una sola vez.
-
-    Se asegura primero de que la columna exista: si nadie ha guardado nada
-    desde que Empresa se agregó al esquema, la columna todavía no está en el
-    Sheet, y sin esto el botón no encontraba nada que mover."""
-    ws = get_worksheet(PAGOS_SHEET)
-    if ws is None:
-        return False, f"No existe la pestaña '{PAGOS_SHEET}' todavía."
-    try:
-        headers = _asegurar_columnas(ws, COLUMNAS_PAGOS)
-        idx = _columna_indice(headers, COL_EMPRESA)
-        if not idx:
-            return False, "No se pudo crear ni encontrar la columna 'Empresa'."
-        idx0 = idx - 1
-        if idx0 == 0:
-            return True, "'Empresa' ya es la primera columna."
-        get_spreadsheet().batch_update({"requests": [{
-            "moveDimension": {
-                "source": {"sheetId": ws.id, "dimension": "COLUMNS",
-                          "startIndex": idx0, "endIndex": idx0 + 1},
-                "destinationIndex": 0,
-            },
-        }]})
-        _refrescar_estructura()
-        return True, "'Empresa' movida a la primera columna (A)."
-    except Exception as e:  # noqa: BLE001
-        return False, f"No se pudo mover la columna: {e}"
-
-
 @_con_manejo_apierror
 def guardar_pago(bl: str, conceptos: dict, estado: str = None, empresa: str = None, referencia: dict = None,
                  sello_esperado=None, llegada: str = None):

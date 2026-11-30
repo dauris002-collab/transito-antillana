@@ -58,3 +58,21 @@ def test_ningun_encabezado_muestra_informacion_actualizada():
     for ruta in ("transito", "pagos", "taller"):
         html = ui_encabezado.encabezado_html("Título", ruta, 2026, "Información actualizada: 28 nov 2026")
         assert "Información actualizada" not in html and "eh-sello" not in html and "eh-dot" not in html
+
+
+def test_cambiar_de_categoria_alterna_el_hueco_y_borra_la_vista_vieja(libros):
+    # v5.40: al pasar de Todos a Puerto/Aeropuerto, los botones y avisos de Todos se quedaban
+    # dentro de las columnas de Puerto (texto en vertical). Cada cambio de categoría pinta en el
+    # otro de dos huecos y el viejo se vacía con st.empty(); filtrar dentro de la misma
+    # categoría no cambia de hueco.
+    at = abrir_app("1111")
+    ir(at, "Dashboard")
+    sc = at.segmented_control(key="categoria_activa")
+    h0 = at.session_state["_hueco_categoria"]
+    sc.set_value(sc.options[1]).run()
+    assert at.session_state["_hueco_categoria"] == 1 - h0
+    at.run()
+    assert at.session_state["_hueco_categoria"] == 1 - h0, "misma categoría: mismo hueco"
+    at.segmented_control(key="categoria_activa").set_value(sc.options[0]).run()
+    assert at.session_state["_hueco_categoria"] == h0
+    assert not at.exception

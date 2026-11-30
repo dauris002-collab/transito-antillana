@@ -42,7 +42,7 @@ from logica import (
 # ---------------------------------------------------------------------------
 # CONFIGURACIÓN GENERAL
 # ---------------------------------------------------------------------------
-VERSION_APP = "5.39"
+VERSION_APP = "5.40"
 
 
 VISTA_EN_PROCESO_PUERTO = "Puerto/Aeropuerto · Estatus"
@@ -1771,75 +1771,93 @@ def mostrar_dashboard(datos: dict):
               if k.startswith("confirmar_del_") and k != f"confirmar_del_{seleccion}"]:
         st.session_state.pop(k, None)
 
-    if seleccion == VISTA_EN_PROCESO_PUERTO:
-        # Filtros de la vista: Empresa manda y Categoría la sigue. Las opciones de Empresa
-        # salen de todo lo que hay en puerto; las de Categoría, solo de lo que tiene la
-        # Empresa elegida (así nunca ofrece una categoría vacía). Si al cambiar de Empresa
-        # la Categoría elegida ya no existe en ella, vuelve a «Todas». Los conteos de cada
-        # selector: Empresa siempre cuenta el total de lo que hay en puerto (así 'Todas · 13'
-        # no se vuelve 'Todas · 1' al elegir una categoría y no parece un error) y Categoría
-        # cuenta dentro de la Empresa elegida. Lo que se ve filtrado lo dicen la línea
-        # «Mostrando N de M» y los botones Todos · N.
-        # selectbox_sincronizado: las etiquetas llevan conteos que cambian y, con clave
-        # fija, el navegador dejaba el texto viejo ('Todas · 13' con 8 filas); además
-        # conserva el valor tras ↻ Actualizar (que hace st.rerun() antes de dibujarlos).
-        existentes_emp = set(en_proceso_df["EmpresaTransito"]) if "EmpresaTransito" in en_proceso_df.columns else set()
-        emp_puerto = [e for e in EMPRESAS_PAGO if e in existentes_emp]
-        emp_puerto += sorted(e for e in existentes_emp if e not in EMPRESAS_PAGO and e != EMPRESA_SIN_ASIGNAR)
-        if EMPRESA_SIN_ASIGNAR in existentes_emp:
-            emp_puerto.append(EMPRESA_SIN_ASIGNAR)
-        opciones_emp = ["Todas"] + emp_puerto
-        emp_vigente = valor_previo("puerto_empresa", opciones_emp, "Todas")
+    # Al cambiar de categoría (sobre todo de una categoría a Puerto/Aeropuerto, que tiene otra
+    # distribución), la vista anterior desaparece de una vez en vez de quedarse atenuada y mezclarse
+    # con la nueva: sus botones y avisos acababan dentro de las columnas de la otra vista, con el
+    # texto en vertical. Misma técnica que el cambio de sección en app.main (dos huecos que se turnan;
+    # el de la vista vieja recibe un st.empty(), que la borra de inmediato). v5.40.
+    hueco = st.session_state.get("_hueco_categoria", 0)
+    if st.session_state.get("_categoria_pintada", seleccion) != seleccion:
+        hueco = 1 - hueco
+    st.session_state["_hueco_categoria"] = hueco
+    st.session_state["_categoria_pintada"] = seleccion
+    cuerpo = None
+    for i in (0, 1):
+        if i == hueco:
+            cuerpo = st.container()
+        else:
+            st.empty()
 
-        de_la_empresa = (en_proceso_df if emp_vigente == "Todas" or "EmpresaTransito" not in en_proceso_df.columns
-                         else en_proceso_df[en_proceso_df["EmpresaTransito"] == emp_vigente])
-        existentes_cat = set(de_la_empresa["Categoria"])
-        cats_puerto = [c for c in CATEGORIAS if c in existentes_cat]
-        cats_puerto += sorted(c for c in existentes_cat if c not in CATEGORIAS)
-        opciones_cat = ["Todas"] + cats_puerto
-        cat_vigente = valor_previo("puerto_categoria", opciones_cat, "Todas")
+    with cuerpo:
+        if seleccion == VISTA_EN_PROCESO_PUERTO:
+            # Filtros de la vista: Empresa manda y Categoría la sigue. Las opciones de Empresa
+            # salen de todo lo que hay en puerto; las de Categoría, solo de lo que tiene la
+            # Empresa elegida (así nunca ofrece una categoría vacía). Si al cambiar de Empresa
+            # la Categoría elegida ya no existe en ella, vuelve a «Todas». Los conteos de cada
+            # selector: Empresa siempre cuenta el total de lo que hay en puerto (así 'Todas · 13'
+            # no se vuelve 'Todas · 1' al elegir una categoría y no parece un error) y Categoría
+            # cuenta dentro de la Empresa elegida. Lo que se ve filtrado lo dicen la línea
+            # «Mostrando N de M» y los botones Todos · N.
+            # selectbox_sincronizado: las etiquetas llevan conteos que cambian y, con clave
+            # fija, el navegador dejaba el texto viejo ('Todas · 13' con 8 filas); además
+            # conserva el valor tras ↻ Actualizar (que hace st.rerun() antes de dibujarlos).
+            existentes_emp = set(en_proceso_df["EmpresaTransito"]) if "EmpresaTransito" in en_proceso_df.columns else set()
+            emp_puerto = [e for e in EMPRESAS_PAGO if e in existentes_emp]
+            emp_puerto += sorted(e for e in existentes_emp if e not in EMPRESAS_PAGO and e != EMPRESA_SIN_ASIGNAR)
+            if EMPRESA_SIN_ASIGNAR in existentes_emp:
+                emp_puerto.append(EMPRESA_SIN_ASIGNAR)
+            opciones_emp = ["Todas"] + emp_puerto
+            emp_vigente = valor_previo("puerto_empresa", opciones_emp, "Todas")
 
-        def _recorte_puerto(cat, emp):
-            d = en_proceso_df
-            if cat != "Todas":
-                d = d[d["Categoria"] == cat]
-            if emp != "Todas" and "EmpresaTransito" in d.columns:
-                d = d[d["EmpresaTransito"] == emp]
-            return d
+            de_la_empresa = (en_proceso_df if emp_vigente == "Todas" or "EmpresaTransito" not in en_proceso_df.columns
+                             else en_proceso_df[en_proceso_df["EmpresaTransito"] == emp_vigente])
+            existentes_cat = set(de_la_empresa["Categoria"])
+            cats_puerto = [c for c in CATEGORIAS if c in existentes_cat]
+            cats_puerto += sorted(c for c in existentes_cat if c not in CATEGORIAS)
+            opciones_cat = ["Todas"] + cats_puerto
+            cat_vigente = valor_previo("puerto_categoria", opciones_cat, "Todas")
 
-        base_cat = _recorte_puerto("Todas", emp_vigente)    # conteos de Categoría: con Empresa aplicada
-        base_emp = en_proceso_df                             # conteos de Empresa: SIEMPRE el total (Empresa manda)
-        conteo_cat = base_cat["Categoria"].value_counts().to_dict()
-        conteo_emp = (base_emp["EmpresaTransito"].value_counts().to_dict()
-                      if "EmpresaTransito" in base_emp.columns else {})
+            def _recorte_puerto(cat, emp):
+                d = en_proceso_df
+                if cat != "Todas":
+                    d = d[d["Categoria"] == cat]
+                if emp != "Todas" and "EmpresaTransito" in d.columns:
+                    d = d[d["EmpresaTransito"] == emp]
+                return d
 
-        # Empresa primero y Categoría al lado, del mismo tamaño y a la izquierda; la
-        # tercera columna queda vacía a propósito para que no se estiren.
-        fe, fc, _resto = st.columns([1, 1, 2])
-        with fe:
-            emp_sel = selectbox_sincronizado(
-                "Empresa", opciones_emp, "puerto_empresa",
-                lambda e: (f"Todas · {len(base_emp)}" if e == "Todas" else f"{e} · {conteo_emp.get(e, 0)}"),
-                emp_vigente)
-        with fc:
-            cat_sel = selectbox_sincronizado(
-                "Categoría", opciones_cat, "puerto_categoria",
-                lambda c: (f"Todas · {len(base_cat)}" if c == "Todas" else f"{c} · {conteo_cat.get(c, 0)}"),
-                cat_vigente)
-        vista_puerto = _recorte_puerto(cat_sel, emp_sel)
-        if vista_puerto.empty:
-            st.info("No hay embarques en puerto/aeropuerto con esa combinación de Categoría y Empresa.")
+            base_cat = _recorte_puerto("Todas", emp_vigente)    # conteos de Categoría: con Empresa aplicada
+            base_emp = en_proceso_df                             # conteos de Empresa: SIEMPRE el total (Empresa manda)
+            conteo_cat = base_cat["Categoria"].value_counts().to_dict()
+            conteo_emp = (base_emp["EmpresaTransito"].value_counts().to_dict()
+                          if "EmpresaTransito" in base_emp.columns else {})
+
+            # Empresa primero y Categoría al lado, del mismo tamaño y a la izquierda; la
+            # tercera columna queda vacía a propósito para que no se estiren.
+            fe, fc, _resto = st.columns([1, 1, 2])
+            with fe:
+                emp_sel = selectbox_sincronizado(
+                    "Empresa", opciones_emp, "puerto_empresa",
+                    lambda e: (f"Todas · {len(base_emp)}" if e == "Todas" else f"{e} · {conteo_emp.get(e, 0)}"),
+                    emp_vigente)
+            with fc:
+                cat_sel = selectbox_sincronizado(
+                    "Categoría", opciones_cat, "puerto_categoria",
+                    lambda c: (f"Todas · {len(base_cat)}" if c == "Todas" else f"{c} · {conteo_cat.get(c, 0)}"),
+                    cat_vigente)
+            vista_puerto = _recorte_puerto(cat_sel, emp_sel)
+            if vista_puerto.empty:
+                st.info("No hay embarques en puerto/aeropuerto con esa combinación de Categoría y Empresa.")
+                return
+            if emp_sel != "Todas" or cat_sel != "Todas":
+                filtros_txt = " · ".join(t for t in (f"Empresa: {emp_sel}" if emp_sel != "Todas" else "",
+                                                     f"Categoría: {cat_sel}" if cat_sel != "Todas" else "") if t)
+                st.caption(f"Mostrando {len(vista_puerto)} de {len(en_proceso_df)} en puerto/aeropuerto · {filtros_txt}")
+            st.markdown(html_chips(vista_puerto["EtapaActual"].value_counts().to_dict()),
+                        unsafe_allow_html=True)
+            html_atraso_puerto(vista_puerto, contexto=VISTA_EN_PROCESO_PUERTO)
+            st.divider()
+            _panel_en_proceso(vista_puerto, rol, contexto=VISTA_EN_PROCESO_PUERTO)
             return
-        if emp_sel != "Todas" or cat_sel != "Todas":
-            filtros_txt = " · ".join(t for t in (f"Empresa: {emp_sel}" if emp_sel != "Todas" else "",
-                                                 f"Categoría: {cat_sel}" if cat_sel != "Todas" else "") if t)
-            st.caption(f"Mostrando {len(vista_puerto)} de {len(en_proceso_df)} en puerto/aeropuerto · {filtros_txt}")
-        st.markdown(html_chips(vista_puerto["EtapaActual"].value_counts().to_dict()),
-                    unsafe_allow_html=True)
-        html_atraso_puerto(vista_puerto, contexto=VISTA_EN_PROCESO_PUERTO)
-        st.divider()
-        _panel_en_proceso(vista_puerto, rol, contexto=VISTA_EN_PROCESO_PUERTO)
-        return
 
-    sub = df_transito if seleccion == "Todos" else df_transito[df_transito["Categoria"] == seleccion]
-    _render_categoria(sub, rol, seleccion, recibidas_mes)
+        sub = df_transito if seleccion == "Todos" else df_transito[df_transito["Categoria"] == seleccion]
+        _render_categoria(sub, rol, seleccion, recibidas_mes)

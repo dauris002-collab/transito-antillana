@@ -76,3 +76,25 @@ def test_cambiar_de_categoria_alterna_el_hueco_y_borra_la_vista_vieja(libros):
     at.segmented_control(key="categoria_activa").set_value(sc.options[0]).run()
     assert at.session_state["_hueco_categoria"] == h0
     assert not at.exception
+
+
+def test_pantalla_de_pin_pesa_poco():
+    # v5.41: la pantalla del PIN (la primera que abre el celular) mandaba los tres logos completos en
+    # base64: ~223 KB. Reducidos igual que el encabezado (v5.35): ~40 KB. Medido en Chrome: 245 -> 66 KB.
+    import ui_login
+    html = ui_login.html_tarjeta()
+    assert len(html.encode()) < 80_000, len(html.encode())
+    assert html.count("data:image/png;base64,") == 3
+
+
+def test_pagos_sin_recorridos_fila_por_fila_en_cada_pasada():
+    # v5.41: iterrows y .iloc[i] arman una Serie de pandas por fila. Pagos no se vacía nunca (una fila por
+    # BL histórico), así que esto crecía sin tope: con 900 expedientes, 634 -> 282 ms por pasada de
+    # Estatus de Pago (admin). El resultado en pantalla es idéntico (comprobado con 6 libros al azar).
+    import logica
+    import pagos
+    for f in (logica.enriquecer_pagos, logica.llegadas_desfasadas, logica.pagos_sin_empresa,
+              logica._llegadas_confirmadas, logica._etas_activos, pagos._plan_captura,
+              pagos.mostrar_dashboard_pagos, pagos._tabla_antiguedad_pendientes):
+        codigo = "\n".join(linea.split("#")[0] for linea in inspect.getsource(f).splitlines())   # sin comentarios
+        assert "iterrows" not in codigo and ".iloc[i]" not in codigo, f.__name__

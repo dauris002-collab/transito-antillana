@@ -528,7 +528,9 @@ def form_carga_masiva(datos: dict):
         if ok:
             registrar_log("Carga masiva", "", categoria, f"{len(nuevos)} embarque(s)")
             invalidar_caches()
-            ok_pago, msg_pago = sincronizar_pagos_con_transito(nuevos, pd.DataFrame())
+            # Con su categoría: sin ella la empresa de las categorías de empresa fija (Generadores,
+            # Elevadores, Agrícola…) quedaba en blanco en Pagos, y en Pagos blanco cuenta como Antillana.
+            ok_pago, msg_pago = sincronizar_pagos_con_transito(nuevos.assign(Categoria=categoria), pd.DataFrame())
             if not ok_pago:
                 avisar_tras_recarga(f"Los embarques se cargaron, pero no se pudieron reflejar en Pagos "
                                     f"automáticamente ({msg_pago}). Se sincronizarán solos la próxima vez "

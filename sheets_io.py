@@ -1122,28 +1122,38 @@ def _cargar_todo_remoto() -> dict:
     except Exception as e:
         raise RuntimeError(f"No se pudo conectar con el Google Sheet: {e}") from e
 
-    objetivos = []  # (etiqueta, titulo_real)
-    for cat in CATEGORIAS:
-        ws = indice.get(_norm(cat))
-        if ws is not None:
-            objetivos.append((cat, ws.title))
-    ws_rec = indice.get(_norm(RECIBIDO_SHEET))
-    if ws_rec is not None:
-        objetivos.append((RECIBIDO_SHEET, ws_rec.title))
-    # Pagos es opcional a propósito: si nadie ha registrado un cargo todavía,
-    # la pestaña ni existe. Se crea sola con el primer guardar_pago().
-    ws_pagos = indice.get(_norm(PAGOS_SHEET))
-    if ws_pagos is not None:
-        objetivos.append((PAGOS_SHEET, ws_pagos.title))
+    for intento in (1, 2):
+        objetivos = []  # (etiqueta, titulo_real)
+        for cat in CATEGORIAS:
+            ws = indice.get(_norm(cat))
+            if ws is not None:
+                objetivos.append((cat, ws.title))
+        ws_rec = indice.get(_norm(RECIBIDO_SHEET))
+        if ws_rec is not None:
+            objetivos.append((RECIBIDO_SHEET, ws_rec.title))
+        # Pagos es opcional a propósito: si nadie ha registrado un cargo todavía,
+        # la pestaña ni existe. Se crea sola con el primer guardar_pago().
+        ws_pagos = indice.get(_norm(PAGOS_SHEET))
+        if ws_pagos is not None:
+            objetivos.append((PAGOS_SHEET, ws_pagos.title))
 
-    if not objetivos:
-        raise RuntimeError("El Google Sheet no tiene ninguna de las pestañas esperadas.")
+        if not objetivos:
+            raise RuntimeError("El Google Sheet no tiene ninguna de las pestañas esperadas.")
 
-    rangos = [f"'{titulo}'!A1:AZ{MAX_FILAS_LECTURA}" for _, titulo in objetivos]
-    try:
-        respuesta = _con_reintento(lambda: ss.values_batch_get(rangos))
-    except gspread.exceptions.APIError as e:
-        raise RuntimeError(f"Google Sheets no respondió (posible límite de cuota): {e}") from e
+        rangos = [f"'{titulo}'!A1:AZ{MAX_FILAS_LECTURA}" for _, titulo in objetivos]
+        try:
+            respuesta = _con_reintento(lambda: ss.values_batch_get(rangos))
+            break
+        except gspread.exceptions.APIError as e:
+            # 400 = Google no reconoce el título de alguna pestaña: alguien la borró o la renombró
+            # después de que la app guardó el índice de pestañas en memoria. Antes eso dejaba TODA
+            # lectura fallando hasta reiniciar el servidor (↻ Actualizar no limpia el índice).
+            # Se relee el índice (una llamada) y se reintenta una sola vez.
+            if _codigo_api(e) == 400 and intento == 1:
+                _refrescar_estructura()
+                indice = _indice_hojas()
+                continue
+            raise RuntimeError(f"Google Sheets no respondió (posible límite de cuota): {e}") from e
 
     bloques = respuesta.get("valueRanges", [])
     frames, historico, avisos = [], pd.DataFrame(columns=COLUMNAS_RECIBIDO), []

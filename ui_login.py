@@ -25,10 +25,18 @@ from pathlib import Path
 
 import streamlit as st
 
+from ui_encabezado import _png_reducido
+
 _ASSETS = Path(__file__).parent / "assets"
 _FUENTE = "'Barlow Condensed','Arial Narrow',sans-serif"
 # La mitad blanca arranca en el hueco entre las dos columnas (1.5 : 1, gap grande).
 _CORTE = "59%"
+
+
+# Alto máximo (px de CSS) de cada logo en esta pantalla (ver LOGIN_CSS: .lg-main, .lg-sec, .lg-mi). Igual
+# que el encabezado (v5.35), se reducen una vez a 3x ese alto y 256 colores: la pantalla del PIN, la
+# primera que abre el celular, bajaba ~220 KB de logos; ahora ~40 KB. Los archivos de assets/ no cambian.
+_ALTO_LOGO = {"login_antillana.png": 200, "login_tecnicaribe.png": 34, "motor_iberico.png": 31}
 
 
 @st.cache_data(show_spinner=False)
@@ -36,7 +44,10 @@ def _logo_uri(nombre: str) -> str:
     ruta = _ASSETS / nombre
     if not ruta.exists():
         return ""
-    return "data:image/png;base64," + base64.b64encode(ruta.read_bytes()).decode()
+    datos = ruta.read_bytes()
+    if nombre in _ALTO_LOGO:
+        datos = _png_reducido(datos, _ALTO_LOGO[nombre])
+    return "data:image/png;base64," + base64.b64encode(datos).decode()
 
 
 def _logo(nombre: str, alt: str, clase: str) -> str:

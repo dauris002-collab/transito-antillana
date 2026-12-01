@@ -28,7 +28,7 @@ from sheets_io import (
     INDICE_ETAPA, MESES_ES_CORTO, MONEDA_CONCEPTO,
     _fecha_de_tokens, _interpretar_tokens, _norm, _slug_css, _tokenizar_fecha,
     a_numero, columna_de_valor, es_llego_no, es_llego_si,
-    es_numero, fecha_llegada_fila, hoy_rd, parsear_fecha, sla_etapas,
+    es_numero, hoy_rd, parsear_fecha, sla_etapas,
     _validar_orden_flujo,
 )
 
@@ -725,6 +725,13 @@ def clave_bl(bl) -> str:
     return _norm(str(bl if bl is not None else "").strip())
 
 
+def _columna_o_vacia(df: pd.DataFrame, nombre: str):
+    """La columna, o "" por fila si el cuadro no la trae (lo mismo que fila.get(nombre, "")).
+    Recorrer columnas con zip en vez de iterrows: iterrows arma una Serie por fila y en Pagos,
+    que nunca se vacía, era la mayor parte del tiempo de cada pasada (v5.41)."""
+    return df[nombre] if nombre in df.columns else [""] * len(df)
+
+
 def _llegadas_confirmadas(activos: pd.DataFrame, historico: pd.DataFrame) -> dict:
     """BL -> fecha de llegada CONFIRMADA, leída en vivo de tránsito (no del
     valor guardado en Pagos, que se sincroniza una sola vez y puede quedar
@@ -733,19 +740,21 @@ def _llegadas_confirmadas(activos: pd.DataFrame, historico: pd.DataFrame) -> dic
     pasado por la confirmación de llegada."""
     mapa = {}
     if activos is not None and not activos.empty:
-        for _, r in activos.iterrows():
-            bl = clave_bl(r.get(COL_BL, ""))
+        for b, llego, eta in zip(_columna_o_vacia(activos, COL_BL), _columna_o_vacia(activos, COL_LLEGO),
+                                 _columna_o_vacia(activos, COL_ETA)):
+            bl = clave_bl(b)
             if not bl:
                 continue
-            llegada = fecha_llegada_fila(r)
+            # = fecha_llegada_fila(fila): el ETA, solo si '¿Llegó?' dice SI.
+            llegada = parsear_fecha(eta) if es_llego_si(llego) else None
             if llegada:
                 mapa[bl] = llegada
     if historico is not None and not historico.empty:
-        for _, r in historico.iterrows():
-            bl = clave_bl(r.get(COL_BL, ""))
+        for b, f in zip(_columna_o_vacia(historico, COL_BL), _columna_o_vacia(historico, COL_FECHA_LLEGADA_PUERTO)):
+            bl = clave_bl(b)
             if not bl or bl in mapa:
                 continue
-            llegada = parsear_fecha(r.get(COL_FECHA_LLEGADA_PUERTO, ""))
+            llegada = parsear_fecha(f)
             if llegada:
                 mapa[bl] = llegada
     return mapa
@@ -760,11 +769,11 @@ def _etas_activos(activos: pd.DataFrame) -> dict:
     mapa = {}
     if activos is None or activos.empty:
         return mapa
-    for _, r in activos.iterrows():
-        bl = clave_bl(r.get(COL_BL, ""))
+    for b, e in zip(_columna_o_vacia(activos, COL_BL), _columna_o_vacia(activos, COL_ETA)):
+        bl = clave_bl(b)
         if not bl or bl in mapa:
             continue
-        eta = parsear_fecha(r.get(COL_ETA, ""))
+        eta = parsear_fecha(e)
         if eta:
             mapa[bl] = eta
     return mapa
@@ -783,10 +792,10 @@ def llegadas_desfasadas(df_pagos: pd.DataFrame, activos: pd.DataFrame,
     etas = _etas_activos(activos)
     etas_hist = {}
     if historico is not None and not historico.empty:
-        for _, r in historico.iterrows():
-            bl = clave_bl(r.get(COL_BL, ""))
+        for b, e in zip(_columna_o_vacia(historico, COL_BL), _columna_o_vacia(historico, COL_ETA)):
+            bl = clave_bl(b)
             if bl and bl not in etas_hist:
-                f = parsear_fecha(r.get(COL_ETA, ""))
+                f = parsear_fecha(e)
                 if f:
                     etas_hist[bl] = f
     bls = df_pagos[COL_BL].astype(str).str.strip()
@@ -820,21 +829,22 @@ def pagos_sin_empresa(df_pagos: pd.DataFrame, activos: pd.DataFrame,
         out = {}
         if fuente is None or fuente.empty:
             return out
-        for _, r in fuente.iterrows():
-            clave = _norm(r.get(COL_BL, ""))
+        for b, cat, emp in zip(_columna_o_vacia(fuente, COL_BL), _columna_o_vacia(fuente, col_cat),
+                               _columna_o_vacia(fuente, COL_EMPRESA_EMBARQUE)):
+            clave = _norm(b)
             if clave and clave not in out:
-                out[clave] = empresa_de_embarque(r.get(col_cat, ""), r.get(COL_EMPRESA_EMBARQUE, ""))
+                out[clave] = empresa_de_embarque(cat, emp)
         return out
 
     en_transito = _indice(historico, "Categoria_Origen")
     en_transito.update(_indice(activos, "Categoria"))      # el activo manda sobre el archivo
 
     filas = []
-    for _, r in df_pagos.iterrows():
-        crudo = r.get(COL_EMPRESA, "")
+    for crudo, b, desc in zip(_columna_o_vacia(df_pagos, COL_EMPRESA), _columna_o_vacia(df_pagos, COL_BL),
+                              _columna_o_vacia(df_pagos, COL_DESC)):
         if str(crudo if crudo is not None else "").strip().lower() not in ("", "nan"):
             continue
-        bl = str(r.get(COL_BL, "") or "").strip()
+        bl = str(b or "").strip()
         if not bl:
             continue
         asigna = en_transito.get(_norm(bl))
@@ -845,7 +855,7 @@ def pagos_sin_empresa(df_pagos: pd.DataFrame, activos: pd.DataFrame,
         else:
             accion = "Confirmar" if asigna == EMPRESA_ANTILLANA else "Cambiar"
             asigna_txt = asigna
-        filas.append({COL_BL: bl, COL_DESC: str(r.get(COL_DESC, "") or "").strip(),
+        filas.append({COL_BL: bl, COL_DESC: str(desc or "").strip(),
                       "Hoy cuenta como": EMPRESA_ANTILLANA, "Tránsito asigna": asigna_txt, "Acción": accion})
     orden = {"Cambiar": 0, "Revisar": 1, "Confirmar": 2}
     filas.sort(key=lambda f: orden[f["Acción"]])
@@ -926,7 +936,11 @@ def enriquecer_pagos(df_pagos: pd.DataFrame, activos: pd.DataFrame,
         for bl, emp in zip(claves_bl, empresas_efectivas)
     ]
 
-    totales_actuales = [totales_conceptos(r) for _, r in df.iterrows()]
+    # Las filas como dict, una sola vez (v5.41): antes cada uno de los cuatro cálculos de abajo volvía
+    # a recorrer la tabla con iterrows, que arma una Serie por fila. Solo leen columnas del Sheet
+    # (conceptos, Conceptos_Pagados, PagoRealizado_*), que df_pagos ya trae.
+    registros = df_pagos.to_dict("records")
+    totales_actuales = [totales_conceptos(r) for r in registros]
     df["TotalActual"] = totales_actuales
     df["TieneMontos"] = [t is not None for t in totales_actuales]
 
@@ -934,11 +948,11 @@ def enriquecer_pagos(df_pagos: pd.DataFrame, activos: pd.DataFrame,
     # TODOS los conceptos y de él sale el costo final de lo ya pagado—; lo que
     # se debe todavía es TotalPendiente = TotalActual sin los conceptos
     # cotejados. Con la columna vacía o ausente, TotalPendiente == TotalActual.
-    cotejos = [conceptos_cotejados(r) for _, r in df.iterrows()]
+    cotejos = [conceptos_cotejados(r) for r in registros]
     df["ConceptosPagados"] = [c[0] for c in cotejos]
     df["ConceptosNoReconocidos"] = [c[1] for c in cotejos]
     pendientes_por_concepto = [totales_conceptos(r, excluir=set(c[0]))
-                               for (_, r), c in zip(df.iterrows(), cotejos)]
+                               for r, c in zip(registros, cotejos)]
     df["TotalPendiente"] = pendientes_por_concepto
     # Todo cotejado: hay al menos un concepto marcado y no queda nada por pagar.
     # El expediente sigue Pendiente hasta que tenga Fecha_PagoRealizado (el
@@ -986,7 +1000,7 @@ def enriquecer_pagos(df_pagos: pd.DataFrame, activos: pd.DataFrame,
         for bl, cruda in zip(claves_bl, df.get(COL_PAGO_LLEGADA, []))
     ]
 
-    df["MontoExtra"] = [monto_extra(r) for _, r in df.iterrows()]
+    df["MontoExtra"] = [monto_extra(r) for r in registros]
     # Costo final = conceptos + el extra que Logística escribió a mano. Solo
     # tiene sentido una vez pagado; para lo pendiente queda en None, porque
     # todavía no hay un extra que sumar.

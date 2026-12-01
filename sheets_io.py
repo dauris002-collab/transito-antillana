@@ -1451,9 +1451,29 @@ def usuario_actual() -> str:
     return st.session_state.get("usuario", "desconocido")
 
 
+@st.cache_resource
+def estado_bitacora() -> dict:
+    """Último resultado de registrar_log, compartido por todo el servidor: {"error": texto o "",
+    "desde": hora del primer fallo seguido, "fallos": cuántos seguidos}. v5.42: la bitácora estuvo
+    4 meses sin escribir (pestaña Log protegida) y nadie lo supo porque el fallo se tragaba en silencio;
+    ahora el administrador lo ve en pantalla."""
+    return {"error": "", "desde": None, "fallos": 0}
+
+
+def _anotar_bitacora(error: str = ""):
+    estado = estado_bitacora()
+    if not error:
+        estado.update(error="", desde=None, fallos=0)
+        return
+    if not estado["error"]:
+        estado["desde"] = ahora_rd()
+    estado["error"], estado["fallos"] = error, estado["fallos"] + 1
+
+
 def registrar_log(accion: str, bl: str = "", categoria: str = "", detalle: str = ""):
     """Bitácora de quién hizo qué. Nunca debe romper la operación principal:
-    si el log falla, la acción ya se ejecutó y eso es lo que importa."""
+    si el log falla, la acción ya se ejecutó y eso es lo que importa. El fallo sí
+    queda anotado (estado_bitacora) para que el administrador lo vea."""
     try:
         ws = get_worksheet(LOG_SHEET)
         if ws is None:
@@ -1468,8 +1488,17 @@ def registrar_log(accion: str, bl: str = "", categoria: str = "", detalle: str =
             value_input_option="RAW",
         )
         _leer_log.clear()
-    except Exception:
-        pass
+        _anotar_bitacora()
+    except Exception as e:  # noqa: BLE001 - la acción principal ya se hizo; el fallo se anota
+        if isinstance(e, gspread.exceptions.APIError) and _codigo_api(e) == 403:
+            texto = ("Google rechazó escribir en la pestaña 'Log' (403). Lo usual: la pestaña está protegida y "
+                     "la cuenta de servicio de la app no está entre sus editores.")
+        else:
+            texto = f"{type(e).__name__}: {e}"
+        try:
+            _anotar_bitacora(texto)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 # --- Taller: escrituras (rol taller y admin) ---------------------------------

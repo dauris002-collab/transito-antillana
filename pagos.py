@@ -62,6 +62,7 @@ COLOR_MORA_PROMEDIO = "#B45309"
 # coincida con el Sheet no debe cambiarle el color a ningún concepto. Un
 # concepto nuevo (que no esté aquí) recibe el siguiente color, sin KeyError.
 DIAS_ROJO_PAGOS = 15   # pendiente con 15 días o más sin pagar: el número sale en rojo (v5.6)
+TARJETAS_POR_PAGINA = 20   # tarjetas de expedientes que se dibujan de una vez (v5.42)
 _ORDEN_COLORES = ["ADUANAS", "DPH", "DPW", "TRANSPORTE", "HIT", "FDA", "VECONINTER", "ALMACENAJE",
                   "PORTCOLLECT", "FLETE", "GESTION ADUANAL", "CARGOS LOCALES", "SAN SOUCI"]
 COLOR_CONCEPTO = {c: PALETA_PAISES[i % len(PALETA_PAISES)] for i, c in enumerate(
@@ -874,8 +875,27 @@ def mostrar_dashboard_pagos(enriquecido: pd.DataFrame, es_admin: bool = False):
     st.markdown(PAGOS_CSS, unsafe_allow_html=True)
     if not filas:
         st.caption("Ningún expediente coincide con este filtro.")
-    else:
-        st.markdown("".join(_html_expediente(filas[i]) for i in orden), unsafe_allow_html=True)
+        return
+    # Paginadas (v5.42): mismo orden y mismas tarjetas, pero de TARJETAS_POR_PAGINA en
+    # TARJETAS_POR_PAGINA. Pagos no se vacía nunca (~40 expedientes al mes) y dibujarlas todas en cada
+    # clic era lo que más pesaba de la sección, sobre todo en el celular. Cambiar Empresa, Mes o la
+    # tarjeta de filtro vuelve a la primera página.
+    firma = (empresa_sel, mes_sel, filtro_activo)
+    if st.session_state.get("pago_tarjetas_firma") != firma:
+        st.session_state["pago_tarjetas_firma"] = firma
+        st.session_state["pago_tarjetas_n"] = TARJETAS_POR_PAGINA
+    n = max(TARJETAS_POR_PAGINA, int(st.session_state.get("pago_tarjetas_n", TARJETAS_POR_PAGINA)))
+    st.markdown("".join(_html_expediente(filas[i]) for i in orden[:n]), unsafe_allow_html=True)
+    if len(orden) > n:
+        resto = len(orden) - n
+        st.caption(f"Mostrando {n} de {len(orden)} expedientes.")
+        b1, b2, _ = st.columns([1, 1, 2])
+        if b1.button(f"Mostrar {min(TARJETAS_POR_PAGINA, resto)} más", key="pago_tarjetas_mas", width="stretch"):
+            st.session_state["pago_tarjetas_n"] = n + TARJETAS_POR_PAGINA
+            rerun_fragmento()
+        if b2.button(f"Mostrar todos ({len(orden)})", key="pago_tarjetas_todos", width="stretch"):
+            st.session_state["pago_tarjetas_n"] = len(orden)
+            rerun_fragmento()
 
 
 # ---------------------------------------------------------------------------

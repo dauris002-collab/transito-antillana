@@ -17,6 +17,7 @@ from secrets import token_urlsafe
 
 import streamlit as st
 
+import sheets_io as _sio
 from sheets_io import cargar_todo, invalidar_caches, registrar_log, taller_configurado
 from ui_componentes import CUSTOM_CSS, VERSION_APP, mostrar_dashboard, selector_horizontal
 from ui_encabezado import mostrar_avisos_pendientes
@@ -300,6 +301,9 @@ def main():
             invalidar_caches()
             st.rerun()
     mostrar_avisos_pendientes()
+    # v5.42: si la bitácora no se puede escribir, el administrador lo ve (antes fallaba en silencio).
+    if es_admin and getattr(_sio, "estado_bitacora", lambda: {})().get("error"):
+        st.warning("La bitácora no se está guardando. Detalle en Herramientas → Bitácora.")
 
     # Al cambiar de sección, la pantalla anterior desaparece de una vez en vez de
     # quedarse atenuada y mezclarse con la nueva mientras carga. Streamlit conserva

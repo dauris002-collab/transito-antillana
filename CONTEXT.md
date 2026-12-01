@@ -7,7 +7,7 @@ Repo PÚBLICO: aquí no van credenciales, PINs, correos de cuentas de servicio n
 
 ## Qué es
 
-App Streamlit (v5.41 [L]) sobre un Google Sheet vía gspread. Secciones: Dashboard (tránsito), Analítica (solo lectura), Histórico, Estatus de Pago y, solo para admin, Agregar, Editar, Carga masiva y Herramientas.
+App Streamlit (v5.42 [L]) sobre un Google Sheet vía gspread. Secciones: Dashboard (tránsito), Analítica (solo lectura), Histórico, Estatus de Pago y, solo para admin, Agregar, Editar, Carga masiva y Herramientas.
 Despliegue: Streamlit Community Cloud, gratis, rama `main` [D]. No hay README.
 - OJO (17 nov 2026): al subir a `main`, Community Cloud recarga los módulos cambiados en caliente y puede quedarse con la versión VIEJA de `sheets_io.py` en memoria. Si un módulo nuevo importa nombres nuevos de `sheets_io`, la app cae con ImportError hasta reiniciarla: después de un push así, Reboot desde share.streamlit.io (pasó con la v5.15, ~4 min caída).
 
@@ -28,6 +28,7 @@ Otros archivos: `tests/` (pruebas; Streamlit Cloud no las usa), `VERIFICAR.md`, 
 
 Pestañas que usa la app [L]:
 - 9 categorías de embarques activos: Montacargas, Construcción y Minería, Agrícola, Elevadores, Generadores, General, Aéreos, Carga Suelta, Consolidados.
+- `Log AAAA` (v5.42): bitácora de años cerrados, movida desde `Log` con «Archivar años anteriores» (Herramientas). Se consulta en Herramientas → Bitácora → Año y sale en el respaldo.
 - `Recibido (Mes)` (histórico), `Entrega Provisional` (decisión #29; se crea sola, antes de Pagos, cuando un admin abre esa pestaña de Estatus de Pago), `Pagos` y `Log` (bitácora). Pagos y Log se crean solas si no existen.
 - Aéreo vs. marítimo es un dato de la FILA (`Via_Transporte`), no de la pestaña; vacío se trata como marítimo.
 - Existe una pestaña vacía "En Puerto" en el Sheet que el código no usa [D]. [?] ¿se borra?

@@ -739,3 +739,138 @@ def test_purgar_sesiones_aguanta_altas_al_mismo_tiempo():
         sys.setswitchinterval(previo)
         sesiones.clear()
     assert not errores, errores[:1]
+
+
+# ------------------------------------------- v5.42: tarjetas paginadas y bitácora
+def _tarjetas_pago(at):
+    return sum(m.value.count('<div class="pago-tarjeta">') for m in at.markdown)
+
+
+def _libro_con_pagos(libros, n):
+    import datos
+    p = libros.LIBRO.hoja("Pagos")
+    p.append_rows([datos._pago(f"PAG-{i:03d}", ADUANAS=str(1000 + i), **({"Prioridad": "1"} if i % 7 == 0 else {}))
+                   for i in range(n)])
+
+
+def test_tarjetas_de_pagos_se_dibujan_de_20_en_20_con_el_mismo_orden(libros):
+    _libro_con_pagos(libros, 45)
+    at = abrir_app("2222", "Estatus de Pago")
+    sin_errores(at)
+    total = 45 + 7          # 45 nuevos + los 7 del libro base que tienen montos
+    assert _tarjetas_pago(at) == 20
+    assert any(f"Mostrando 20 de {total}" in c.value for c in at.caption)
+    primeras = [m.value for m in at.markdown if "pago-tarjeta" in m.value]
+    boton(at, "Mostrar 20 más").click()
+    at.run()
+    assert _tarjetas_pago(at) == 40
+    boton(at, "Mostrar todos").click()
+    at.run()
+    sin_errores(at)
+    assert _tarjetas_pago(at) == total and not [b for b in at.button if "Mostrar todos" in str(b.label)]
+    todas = next(m.value for m in at.markdown if "pago-tarjeta" in m.value)
+    assert todas.startswith(primeras[0]), "las primeras 20 son las mismas y en el mismo orden"
+
+
+def test_cambiar_un_filtro_vuelve_a_la_primera_pagina(libros):
+    _libro_con_pagos(libros, 45)
+    at = abrir_app("2222", "Estatus de Pago")
+    boton(at, "Mostrar todos").click()
+    at.run()
+    at.selectbox(key="pago_filtro_empresa").set_value("Antillana Comercial").run()
+    sin_errores(at)
+    assert _tarjetas_pago(at) == 20
+
+
+def test_bitacora_que_no_se_puede_escribir_se_avisa_al_admin(libros):
+    # v5.42: la pestaña Log real estaba protegida (solo el dueño edita) y la bitácora llevaba 4 meses sin
+    # guardar nada sin que nadie lo supiera: el fallo se tragaba en silencio.
+    import fake_gspread
+    log = libros.LIBRO.hoja("Log")
+    original = log.append_row
+    log.append_row = lambda *a, **k: (_ for _ in ()).throw(fake_gspread.api_error(403))
+    at = abrir_app("1111")            # el inicio de sesión intenta escribir en la bitácora
+    sin_errores(at)
+    assert any("bitácora no se está guardando" in w.value for w in at.warning)
+    ir(at, "Herramientas")
+    boton(at, "Ver bitácora").click()
+    at.run()
+    assert any("protegida" in e.value for e in at.error)
+    log.append_row = original
+    at2 = abrir_app("1111")           # vuelve a escribir bien: el aviso desaparece
+    assert not any("bitácora no se está guardando" in w.value for w in at2.warning)
+
+
+def _log_con_anios(libros, n_viejo=3, n_actual=2):
+    log = libros.LIBRO.hoja("Log")
+    a = HOY().year
+    filas = [[f"{a - 1}-12-{20 + i:02d} 10:00:00", "Dauris", "Edición", f"BL-V{i}", "General", "x"] for i in range(n_viejo)]
+    filas += [[f"{a}-01-0{1 + i} 09:00:00", "Dauris", "Edición", f"BL-A{i}", "General", "y"] for i in range(n_actual)]
+    log.append_rows(filas)
+    return log
+
+
+def _ver_bitacora(at):
+    ir(at, "Herramientas")
+    boton(at, "Ver bitácora").click()
+    at.run()
+    return at
+
+
+def test_archivar_bitacora_mueve_los_anios_anteriores_sin_perder_nada(libros):
+    log = _log_con_anios(libros)
+    a = HOY().year
+    at = _ver_bitacora(abrir_app("1111"))
+    sin_errores(at)
+    boton(at, "Archivar años anteriores").click()
+    at.run()
+    sin_errores(at)
+    assert not [e.value for e in at.error if "ETA" not in e.value], "solo el aviso de ETA ilegible del libro de prueba"
+    arch = libros.LIBRO.hoja(f"Log {a - 1}")
+    assert [r[3] for r in arch.matriz()[1:]] == ["BL-V0", "BL-V1", "BL-V2"]
+    assert arch.matriz()[0] == log.matriz()[0], "mismo encabezado"
+    vivos = [r[3] for r in log.matriz()[1:]]
+    assert not any(b.startswith("BL-V") for b in vivos) and "BL-A0" in vivos and "BL-A1" in vivos
+    # se consulta en el selector «Año» y repetir no duplica
+    at = _ver_bitacora(at)
+    assert str(a - 1) in at.selectbox(key="bitacora_anio").options
+    assert not [b for b in at.button if "Archivar años anteriores" in str(b.label)]
+    at.selectbox(key="bitacora_anio").set_value(f"Log {a - 1}").run()
+    sin_errores(at)
+    assert len(arch.matriz()) == 4
+
+
+def test_archivar_bitacora_con_fallo_al_borrar_no_duplica_al_repetir(libros):
+    log = _log_con_anios(libros)
+    a = HOY().year
+    original = log.delete_rows
+    log.delete_rows = lambda *a_, **k: (_ for _ in ()).throw(__import__("fake_gspread").api_error(503))
+    at = _ver_bitacora(abrir_app("1111"))
+    boton(at, "Archivar años anteriores").click()
+    at.run()
+    sin_errores(at)
+    assert any("No se borró nada" in e.value for e in at.error)
+    assert sum(1 for r in log.matriz()[1:] if r[3].startswith("BL-V")) == 3, "Log intacto"
+    log.delete_rows = original
+    at = _ver_bitacora(at)
+    boton(at, "Archivar años anteriores").click()
+    at.run()
+    sin_errores(at)
+    assert [r[3] for r in libros.LIBRO.hoja(f"Log {a - 1}").matriz()[1:]] == ["BL-V0", "BL-V1", "BL-V2"]
+    assert not any(r[3].startswith("BL-V") for r in log.matriz()[1:])
+
+
+def test_respaldo_incluye_pestanas_de_mas_de_20000_filas(libros, monkeypatch):
+    # v5.41 y antes: el respaldo leía A1:AZ20000 y cortaba en silencio una pestaña más larga.
+    import io
+    import openpyxl
+    import vistas_admin
+    import estado_prueba
+    log = libros.LIBRO.hoja("Log")
+    log.append_rows([["2026-01-01 00:00:00", "x", "Inicio de sesión", "", "", str(i)] for i in range(20_005)])
+    estado_prueba.LIBRO = libros.LIBRO
+    monkeypatch.setattr(vistas_admin, "get_spreadsheet", lambda: estado_prueba.LIBRO)
+    contenido, error, _ = vistas_admin.respaldo_completo()
+    assert not error
+    wb = openpyxl.load_workbook(io.BytesIO(contenido), read_only=True)
+    assert wb["Log"].max_row == 20_006

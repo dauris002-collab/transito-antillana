@@ -10,18 +10,22 @@ from __future__ import annotations
 
 import hashlib
 import io
+import threading
 from datetime import date
 
+import gspread
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+import sheets_io as _sio
 from sheets_io import (
     CACHE_TTL, CATEGORIAS, COL_ACTUALIZACION, COL_BL, COL_CANT, COL_CLIENTE_STOCK, COL_DESC,
     COL_EE, COL_EMPRESA_EMBARQUE, COL_ETA, COL_FECHA_ALMACEN, COL_FECHA_DECLARACION,
     COL_FECHA_LLEGADA_PUERTO, COL_FECHA_SALIDA, COL_LLEGO, COL_MODELO, COL_OC,
-    COL_PAIS, COL_VIA, MAX_FILAS_LECTURA, MESES_ES, MESES_ES_CORTO, NO_ESPECIFICADO,
+    COL_PAIS, COL_VIA, MESES_ES, MESES_ES_CORTO, NO_ESPECIFICADO,
     REQUIRED_COLUMNS, VIA_AEREA, VIA_MARITIMA,
+    COLUMNAS_LOG, LOG_SHEET, _codigo_api, _df_desde_valores, get_worksheet,
     _con_reintento, _leer_log, _norm, _norm_encabezado, _refrescar_estructura, _validar_orden_flujo,
     actualizar_embarque, ahora_rd, append_row, append_rows_bulk, es_llego_si,
     corregir_fechas_recibido, es_numero, get_spreadsheet, hoy_rd, invalidar_caches, normalizar_etas,
@@ -32,7 +36,7 @@ from logica import (
     CATEGORIAS_CON_CLIENTE_STOCK, CATEGORIAS_CON_MODELO, CATEGORIAS_CON_OC_EE,
     EMPRESA_POR_CATEGORIA, EMPRESAS_POR_CATEGORIA_FILA,
     EST_SIN_FECHA, ETIQUETA_CORTA_ETAPA, _columna_fechas, _etiquetas_desambiguadas,
-    analizar_eta, canonizar_empresa,
+    analizar_eta, canonizar_empresa, esc,
 )
 from ui_componentes import (
     COLOR_RECIBIDAS_MES, COLOR_TOTAL, VERSION_APP, _df_a_excel,
@@ -1088,8 +1092,10 @@ def respaldo_completo() -> tuple:
     except Exception as e:  # noqa: BLE001
         return None, f"No se pudo leer el Google Sheet: {e}", 0
     try:
+        # La pestaña COMPLETA (solo el nombre, sin rango): antes A1:AZ20000, y una pestaña más larga
+        # (la bitácora, con los años) salía cortada en el respaldo sin avisar (v5.42).
         respuesta = _con_reintento(lambda: get_spreadsheet().values_batch_get(
-            [f"'{h.title}'!A1:AZ{MAX_FILAS_LECTURA}" for h in hojas]))
+            ["'" + h.title.replace("'", "''") + "'" for h in hojas]))
     except Exception as e:  # noqa: BLE001
         return None, f"Falló la lectura del Google Sheet: {e}", 0
     bloques = respuesta.get("valueRanges", [])
@@ -1132,6 +1138,172 @@ def _herramienta_respaldo():
         )
 
 
+# --- Bitácora: archivo anual (v5.42) -----------------------------------------
+# La pestaña 'Log' crece sin tope y la vista la lee entera. Los años ya cerrados se MUEVEN a una
+# pestaña 'Log AAAA' del mismo Sheet: nada se borra, la pestaña viva queda con el año en curso y los
+# años archivados se consultan aquí mismo (selector «Año») y salen en el respaldo. Vive aquí y no en
+# sheets_io a propósito: solo usa nombres que sheets_io ya tenía (ver el OJO del 17 nov en CONTEXT.md).
+PREFIJO_LOG_ARCHIVO = f"{LOG_SHEET} "
+COL_FECHA_HORA_LOG = COLUMNAS_LOG[0]
+MAX_FILAS_BITACORA_PANTALLA = 300
+
+
+@st.cache_resource
+def _lock_bitacora():
+    return threading.Lock()
+
+
+def _anio_de_marca(valor):
+    """Año de un sello 'AAAA-MM-DD HH:MM:SS' de la bitácora, o None si no se reconoce."""
+    texto = str(valor or "").strip()
+    return int(texto[:4]) if len(texto) >= 4 and texto[:4].isdigit() and texto[4:5] == "-" else None
+
+
+def _titulos_bitacora() -> list:
+    """['Log', 'Log 2027', 'Log 2026', ...]: la viva primero y los archivos del más nuevo al más viejo."""
+    titulos = [h.title for h in _con_reintento(lambda: get_spreadsheet().worksheets())]
+    archivos = sorted((t for t in titulos if t.startswith(PREFIJO_LOG_ARCHIVO)
+                       and t[len(PREFIJO_LOG_ARCHIVO):].strip().isdigit()), reverse=True)
+    return ([LOG_SHEET] if any(_norm(t) == _norm(LOG_SHEET) for t in titulos) else []) + archivos
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _leer_bitacora(titulo: str) -> pd.DataFrame:
+    """Una pestaña de bitácora completa (la viva o un año archivado), la más reciente arriba."""
+    rango = "'" + titulo.replace("'", "''") + "'"
+    valores = _con_reintento(lambda: get_spreadsheet().values_get(rango)).get("values", [])
+    return _df_desde_valores(valores, COLUMNAS_LOG).iloc[::-1].reset_index(drop=True)
+
+
+def archivar_bitacora():
+    """Mueve las filas de AÑOS ANTERIORES de 'Log' a 'Log AAAA'. Devuelve (ok, mensaje).
+
+    Seguro de repetir: (1) solo toma el bloque del principio con fecha de un año anterior (la
+    bitácora se escribe en orden, así que es ahí donde están); (2) a cada archivo le agrega solo lo
+    que no tenga ya, así que si algo falla a medias, volver a pulsar no duplica; (3) antes de borrar
+    de 'Log' relee ese bloque y comprueba que sigue igual; (4) borra únicamente si el archivo quedó
+    completo."""
+    if st.session_state.get("rol") != "admin":
+        return False, "Solo un administrador puede archivar la bitácora."
+    try:
+        with _lock_bitacora():
+            ss = get_spreadsheet()
+            ws = get_worksheet(LOG_SHEET)
+            if ws is None:
+                return True, "No hay pestaña 'Log' que archivar."
+            valores = _con_reintento(lambda: ws.get_all_values()) or []
+            if len(valores) < 2:
+                return True, "La bitácora está vacía."
+            encabezado, filas = valores[0], valores[1:]
+            anio_actual = hoy_rd().year
+            k = 0
+            while k < len(filas) and (_anio_de_marca(filas[k][0] if filas[k] else "") or anio_actual) < anio_actual:
+                k += 1
+            if k == 0:
+                return True, f"No hay registros de años anteriores a {anio_actual}: no hay nada que archivar."
+            bloque = filas[:k]
+            por_anio = {}
+            for f in bloque:
+                por_anio.setdefault(_anio_de_marca(f[0]), []).append(f)
+
+            ancho = len(encabezado)
+
+            def _fila(f):
+                return tuple((list(f) + [""] * ancho)[:ancho])
+
+            for anio, lista in sorted(por_anio.items()):
+                titulo = f"{PREFIJO_LOG_ARCHIVO}{anio}"
+                destino = get_worksheet(titulo)
+                if destino is None:
+                    destino = _con_reintento(lambda: ss.add_worksheet(title=titulo, rows=len(lista) + 10, cols=ancho))
+                    _con_reintento(lambda: destino.update(range_name="A1", values=[encabezado],
+                                                          value_input_option="RAW"))
+                    _refrescar_estructura()
+                ya = {_fila(f) for f in (_con_reintento(lambda: destino.get_all_values()) or [])[1:]}
+                faltan = [list(_fila(f)) for f in lista if _fila(f) not in ya]
+                if faltan:
+                    _con_reintento(lambda: destino.append_rows(faltan, value_input_option="RAW"))
+                copiadas = {_fila(f) for f in (_con_reintento(lambda: destino.get_all_values()) or [])[1:]}
+                if any(_fila(f) not in copiadas for f in lista):
+                    return False, (f"No se pudo comprobar la copia en '{titulo}'. No se borró nada de 'Log'; "
+                                   "repite la acción (no duplica).")
+
+            vigente = _con_reintento(lambda: ws.get_all_values()) or []
+            if [_fila(f) for f in vigente[1:k + 1]] != [_fila(f) for f in bloque]:
+                return False, ("La bitácora cambió mientras se archivaba. La copia quedó hecha y no se borró nada "
+                               "de 'Log'; actualiza y repite la acción (no duplica).")
+            _con_reintento(lambda: ws.delete_rows(2, k + 1))
+    except gspread.exceptions.APIError as e:
+        if _codigo_api(e) == 403:
+            return False, ("Google rechazó la operación (403): la pestaña 'Log' está protegida y la cuenta de "
+                           "servicio no está entre sus editores. No se borró nada.")
+        return False, f"Google Sheets rechazó la operación ({e}). No se borró nada de 'Log' que no estuviera copiado."
+    _leer_bitacora.clear()
+    _leer_log.clear()
+    anios = ", ".join(f"{a} ({len(v)})" for a, v in sorted(por_anio.items()))
+    registrar_log("Bitácora archivada", detalle=f"{k} registro(s) movidos a 'Log AAAA': {anios}")
+    return True, f"{k} registro(s) archivados por año: {anios}."
+
+
+def _herramienta_bitacora():
+    st.markdown("**Bitácora**")
+    st.caption("Movimientos registrados en el Sheet: quién cargó, editó, confirmó una llegada, archivó o "
+               "borró, y cuándo. Los años cerrados se guardan en su propia pestaña («Log 2026», …) y se "
+               "consultan aquí mismo.")
+    estado = getattr(_sio, "estado_bitacora", lambda: {})()
+    if estado.get("error"):
+        desde = estado.get("desde")
+        st.error("La bitácora NO se está guardando"
+                 + (f" (desde {desde.strftime('%d/%m/%Y %I:%M %p').lower()}, {estado.get('fallos', 0)} intento(s))"
+                    if desde else "") + f": {estado['error']}")
+    if st.button("Ver bitácora"):
+        st.session_state["ver_log"] = True
+    if not st.session_state.get("ver_log"):
+        return
+    try:
+        titulos = _titulos_bitacora()
+    except Exception as e:  # noqa: BLE001
+        st.error(f"No se pudo leer la lista de pestañas: {e}")
+        return
+    if not titulos:
+        st.info("Todavía no hay movimientos registrados.")
+        return
+    c1, c2 = st.columns([1, 3])
+    titulo = c1.selectbox("Año", titulos, key="bitacora_anio",
+                          format_func=lambda t: "Año en curso" if t == LOG_SHEET else t[len(PREFIJO_LOG_ARCHIVO):])
+    try:
+        registros = _leer_bitacora(titulo)
+    except Exception as e:  # noqa: BLE001
+        st.error(f"No se pudo leer '{titulo}': {e}")
+        return
+    if registros.empty:
+        st.info("Todavía no hay movimientos registrados.")
+    else:
+        c2.markdown(f"<div style='padding-top:1.9rem; color:#6B7280; font-size:0.9rem;'>{len(registros):,} "
+                    f"registro(s) en '{esc(titulo)}'" + (f" · se ven los {MAX_FILAS_BITACORA_PANTALLA} más recientes"
+                                                         if len(registros) > MAX_FILAS_BITACORA_PANTALLA else "")
+                    + "</div>", unsafe_allow_html=True)
+        st.dataframe(registros.head(MAX_FILAS_BITACORA_PANTALLA), width="stretch", hide_index=True, height=340)
+        st.download_button(f"Descargar '{titulo}' completa (CSV)", registros.to_csv(index=False).encode("utf-8-sig"),
+                           file_name=f"bitacora_{titulo.replace(' ', '_')}.csv", mime="text/csv",
+                           key=f"dl_bitacora_{titulo}")
+    if titulo != LOG_SHEET:
+        return
+    anteriores = [f for f in registros[COL_FECHA_HORA_LOG] if (_anio_de_marca(f) or hoy_rd().year) < hoy_rd().year] \
+        if not registros.empty else []
+    if anteriores:
+        st.caption(f"{len(anteriores):,} registro(s) de años anteriores siguen en la pestaña 'Log'. Archivarlos los "
+                   "mueve a 'Log AAAA' (nada se borra: se consultan en el selector «Año» y salen en el respaldo).")
+        if st.button("Archivar años anteriores", key="btn_archivar_bitacora"):
+            with st.spinner("Archivando la bitácora…"):
+                ok, mensaje = archivar_bitacora()
+            if ok:
+                avisar_tras_recarga(mensaje)
+                st.rerun()
+            else:
+                st.error(mensaje)
+
+
 def herramientas(datos: dict):
     st.subheader("Herramientas")
     df = datos["activos"]
@@ -1147,17 +1319,7 @@ def herramientas(datos: dict):
     _herramienta_respaldo()
     st.divider()
 
-    st.markdown("**Bitácora**")
-    st.caption("Últimos movimientos registrados en la pestaña 'Log' del Sheet: quién cargó, editó, "
-               "confirmó una llegada, archivó o borró, y cuándo.")
-    if st.button("Ver bitácora"):
-        st.session_state["ver_log"] = True
-    if st.session_state.get("ver_log"):
-        registros = _leer_log()
-        if registros.empty:
-            st.info("Todavía no hay movimientos registrados.")
-        else:
-            st.dataframe(registros, width="stretch", hide_index=True, height=340)
+    _herramienta_bitacora()
 
     st.divider()
     st.markdown("**Estructura del Google Sheet**")

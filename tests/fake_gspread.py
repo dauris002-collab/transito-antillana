@@ -129,18 +129,21 @@ class FakeWorksheet:
             "updatedRange": f"'{self.title}'!{rowcol_to_a1(n + 1, 1)}:{rowcol_to_a1(n + len(filas), ancho)}",
             "updatedRows": len(filas)}}
 
-    def delete_rows(self, fila):
+    def delete_rows(self, fila, hasta=None):
+        """Como gspread: borra de `fila` a `hasta` (incluidas); sin `hasta`, solo `fila`."""
         self.libro._revisar_fallo()
         self.libro._escritura()
+        hasta = fila if hasta is None else hasta
+        n = hasta - fila + 1
         nuevas, pant = {}, {}
         for (r, c), v in self.celdas.items():
-            if r == fila:
+            if fila <= r <= hasta:
                 continue
-            nuevas[(r - 1 if r > fila else r, c)] = v
+            nuevas[(r - n if r > hasta else r, c)] = v
         for (r, c), v in self.pantalla.items():
-            if r == fila:
+            if fila <= r <= hasta:
                 continue
-            pant[(r - 1 if r > fila else r, c)] = v
+            pant[(r - n if r > hasta else r, c)] = v
         self.celdas, self.pantalla = nuevas, pant
 
     def add_cols(self, n):
@@ -207,22 +210,28 @@ class FakeSpreadsheet:
         return ws
 
     def _hoja_de_rango(self, rango):
-        m = re.match(r"^'(.*)'!", rango)
+        m = re.match(r"^'(.*)'(?:!|$)", rango)   # 'Hoja'!A1:Z9 o la pestaña completa: 'Hoja'
         titulo = m.group(1).replace("''", "'")
         for h in self.hojas:
             if h.title == titulo:
                 return h
         raise api_error(400)
 
+    def _valores(self, rango, real):
+        """Como la API: 'Hoja'!A1:Z9 devuelve hasta la fila 9; 'Hoja' sola, la pestaña completa."""
+        filas = self._hoja_de_rango(rango).matriz(real=real)
+        tope = re.search(r"!.*?:[A-Z]+(\d+)$", rango)
+        return filas[:int(tope.group(1))] if tope else filas
+
     def values_batch_get(self, rangos, params=None):
         self._lectura()
         real = (params or {}).get("valueRenderOption") == "UNFORMATTED_VALUE"
-        return {"valueRanges": [{"range": r, "values": self._hoja_de_rango(r).matriz(real=real)} for r in rangos]}
+        return {"valueRanges": [{"range": r, "values": self._valores(r, real)} for r in rangos]}
 
     def values_get(self, rango, params=None):
         self._lectura()
         real = (params or {}).get("valueRenderOption") == "UNFORMATTED_VALUE"
-        return {"range": rango, "values": self._hoja_de_rango(rango).matriz(real=real)}
+        return {"range": rango, "values": self._valores(rango, real)}
 
     def batch_update(self, body):
         self._revisar_fallo()

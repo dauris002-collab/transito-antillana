@@ -212,12 +212,14 @@ def _campos(prefijo: str, ini: dict) -> dict:
     sol_ini = ini.get("Solicitud") or hoy_rd()
     solicitud = c5.date_input("Fecha de la solicitud", value=sol_ini,
                               max_value=max(hoy_rd(), sol_ini), format="DD/MM/YYYY", key=f"{prefijo}_sol")
-    usd = c6.number_input("USD pendiente (solo dólares)", min_value=0.0, step=0.01, format="%.2f",
-                          value=_ini_monto(ini.get("USD")),
-                          key=f"{prefijo}_usd")
-    dop = c7.number_input("DOP pendiente (solo pesos)", min_value=0.0, step=0.01, format="%.2f",
-                          value=_ini_monto(ini.get("DOP")),
-                          key=f"{prefijo}_dop")
+    # Un monto negativo solo puede venir tecleado en el Sheet (p. ej. una nota de crédito). Con mínimo 0
+    # fijo, seleccionar ese renglón tumbaba la pestaña; ahora el campo lo muestra y guardar lo sigue
+    # rechazando con su mensaje (_validar_taller). Mismo arreglo que Pagos (DECISIONS #28).
+    usd_ini, dop_ini = _ini_monto(ini.get("USD")), _ini_monto(ini.get("DOP"))
+    usd = c6.number_input("USD pendiente (solo dólares)", min_value=0.0 if usd_ini >= 0 else None, step=0.01,
+                          format="%.2f", value=usd_ini, key=f"{prefijo}_usd")
+    dop = c7.number_input("DOP pendiente (solo pesos)", min_value=0.0 if dop_ini >= 0 else None, step=0.01,
+                          format="%.2f", value=dop_ini, key=f"{prefijo}_dop")
     return {"empresa": empresa, "proveedor": proveedor, "prioridad": prioridad, "cliente": cliente,
             "solicitud": solicitud, "usd": _num_o_none(usd), "dop": _num_o_none(dop)}
 

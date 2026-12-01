@@ -633,3 +633,109 @@ def test_analitica_clic_en_categoria_filtra(libros):
     at.run()
     sin_errores(at)
     assert any("Clic en categoría" in m.value and "Generadores" in m.value for m in at.markdown)
+
+
+# ------------------------------------------- revisión del 30 nov 2026 (v5.41)
+@pytest.mark.parametrize("categoria,empresa", [("Generadores", "Tecnicaribe"), ("Agrícola", "Motor Ibérico"),
+                                               ("Montacargas", "Antillana Comercial")])
+def test_carga_masiva_en_categoria_de_empresa_fija_llena_la_empresa_en_pagos(libros, categoria, empresa):
+    # v5.40: la carga masiva mandaba a Pagos las filas SIN su categoría y la empresa quedaba en blanco
+    # (en Pagos, blanco = Antillana Comercial): un generador de Tecnicaribe salía cobrado a Antillana.
+    cols = ["BL", "Descripcion", "Cantidad", "Pais_Origen", "Llegada a Puerto (ETA)"]
+    contenido = _excel([["MAS-EMP-1", "Equipo", "1", "USA", (HOY() + timedelta(days=9)).isoformat()]], cols)
+    at = abrir_app("1111", "Carga masiva")
+    at.selectbox(key="masiva_categoria").set_value(categoria).run()
+    at.file_uploader(key="masiva_archivo").upload("lote.xlsx", contenido,
+                                                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet").run()
+    boton(at, "Confirmar carga de 1").click()
+    at.run()
+    sin_errores(at)
+    p = libros.LIBRO.hoja("Pagos")
+    assert p.valor(fila_de(p, "MAS-EMP-1"), "Empresa") == empresa
+
+
+def _sustituir_pestana(libro, titulo, nuevo_titulo=None):
+    """Lo que pasa en Google cuando alguien borra (nuevo_titulo=None) o renombra una pestaña: el objeto
+    Worksheet que la app guardó en memoria conserva el título VIEJO y Google ya no lo reconoce (400)."""
+    import copy
+    i = next(n for n, h in enumerate(libro.hojas) if h.title == titulo)
+    if nuevo_titulo is None:
+        libro.hojas.pop(i)
+    else:
+        nueva = copy.copy(libro.hojas[i])
+        nueva.title = nuevo_titulo
+        libro.hojas[i] = nueva
+
+
+@pytest.mark.parametrize("nuevo_titulo", [None, "Agricola"])
+def test_pestana_borrada_o_renombrada_no_deja_la_app_caida(libros, nuevo_titulo):
+    # v5.40: el índice de pestañas vivía en memoria hasta reiniciar el servidor. Con una pestaña borrada o
+    # renombrada en el Sheet, TODA lectura fallaba (400) para todos, ↻ Actualizar no lo arreglaba y el
+    # botón «Releer estructura» de Herramientas no se dibujaba (sin datos, la sección termina antes).
+    import streamlit as st
+    at = abrir_app("1111")
+    _sustituir_pestana(libros.LIBRO, "Agrícola", nuevo_titulo)
+    st.cache_data.clear()                     # = pasaron los 45 s de caché de lectura
+    at.run()
+    sin_errores(at)
+    assert not at.error, [e.value for e in at.error]
+    assert any("Estatus de Cargas" in m.value for m in at.markdown)
+    hay_agricola = any("Agrícola" in str(o) for o in at.segmented_control(key="categoria_activa").options)
+    assert hay_agricola == (nuevo_titulo is not None)
+
+
+def test_taller_monto_negativo_en_el_sheet_no_tumba_el_formulario(libros):
+    # v5.40: un monto negativo tecleado en el Sheet de Repuesto y Taller (p. ej. una nota de crédito)
+    # hacía fallar la pestaña al seleccionar ese renglón para editarlo (campo con mínimo 0).
+    t = libros.TALLER.hoja("Repuesto y Taller")
+    t.celdas[(2, 8)] = -50.0
+    at = _ir_taller("333333")
+    v = at.session_state["taller_v"] if "taller_v" in at.session_state else 0
+    at.selectbox(key=f"taller_sel_{v}").set_value(2).run()
+    sin_errores(at)
+    assert at.number_input(key=f"ted_{v}_2_usd").value == -50.0
+    boton(at, "Guardar cambios").click()
+    at.run()
+    sin_errores(at)
+    assert any("mayor o igual a 0" in e.value for e in at.error), "guardar lo sigue rechazando, con mensaje"
+    assert t.real(2, 8) == -50.0
+
+
+def test_purgar_sesiones_aguanta_altas_al_mismo_tiempo():
+    # v5.40: _purgar_sesiones recorría el diccionario de sesiones mientras otro hilo (otro usuario entrando)
+    # lo modificaba: «dictionary changed size during iteration» y la página caía.
+    import sys
+    import threading
+    import time
+    import app
+    sesiones = app._sesiones_activas()
+    sesiones.clear()
+    errores, alto = [], threading.Event()
+
+    def purgar():
+        while not alto.is_set():
+            try:
+                app._purgar_sesiones(time.time())
+            except RuntimeError as e:
+                errores.append(e)
+                alto.set()
+
+    def altas():
+        i = 0
+        while not alto.is_set():
+            sesiones[f"t{i}"] = {"expira": time.time() + 60}
+            sesiones.pop(f"t{i - 40}", None)
+            i += 1
+
+    previo = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        hilos = [threading.Thread(target=purgar), threading.Thread(target=altas)]
+        [h.start() for h in hilos]
+        time.sleep(1.5)
+        alto.set()
+        [h.join() for h in hilos]
+    finally:
+        sys.setswitchinterval(previo)
+        sesiones.clear()
+    assert not errores, errores[:1]

@@ -98,7 +98,9 @@ def _huella_cliente() -> str:
 
 
 def _purgar_sesiones(ahora: float):
-    for token in [t for t, d in _sesiones_activas().items() if d["expira"] < ahora]:
+    # list(...) copia el diccionario de una vez (sin ceder el turno a otro hilo): recorrerlo directo
+    # fallaba con «dictionary changed size during iteration» si otra persona entraba en ese instante.
+    for token in [t for t, d in list(_sesiones_activas().items()) if d["expira"] < ahora]:
         _sesiones_activas().pop(token, None)
 
 

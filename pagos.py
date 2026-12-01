@@ -476,7 +476,7 @@ def _tabla_antiguedad_pendientes(con_montos: pd.DataFrame, filtro_activo: str):
         return
 
     filas = []
-    for _, r in pendientes.iterrows():
+    for r in pendientes.to_dict("records"):
         dias = r.get("DiasSinPagar")
         dias = None if dias is None or pd.isna(dias) else int(dias)
         total = r.get("TotalPendiente") or r.get("TotalActual") or {}
@@ -632,11 +632,14 @@ def _plan_captura(enriquecido: pd.DataFrame):
     pend = pend[pend[COL_BL].astype(str).str.strip() != ""]
     if pend.empty and not st.session_state.get("plan_captura"):
         return
-    orden = sorted(range(len(pend)), key=lambda i: _clave_antiguedad(
-        pend.iloc[i].get("PrioridadPago"), pend.iloc[i].get("DiasSinPagar"), pend.iloc[i].get("LlegadaEfectiva")))
+    # Filas como dict y llave de orden por columnas (v5.41): .iloc[i] dentro de la llave armaba tres
+    # Series por fila en cada pasada de Pagos. Mismo orden que antes.
+    filas_pend = pend.to_dict("records")
+    orden = sorted(range(len(filas_pend)), key=[_clave_antiguedad(
+        r.get("PrioridadPago"), r.get("DiasSinPagar"), r.get("LlegadaEfectiva")) for r in filas_pend].__getitem__)
     datos = {}
     for i in orden:
-        r = pend.iloc[i]
+        r = filas_pend[i]
         bl = str(r[COL_BL]).strip()
         if bl in datos:
             continue
@@ -863,16 +866,16 @@ def mostrar_dashboard_pagos(enriquecido: pd.DataFrame, es_admin: bool = False):
     # Mismo orden que 'Pendientes por antigüedad' (ver _clave_antiguedad):
     # prioridad primero (1 arriba, sin prioridad al final) y, dentro de cada
     # nivel, más días sin pagar primero.
-    if not filtrado.empty:
-        orden = sorted(range(len(filtrado)), key=lambda i: _clave_antiguedad(
-            filtrado.iloc[i].get("PrioridadPago"), filtrado.iloc[i].get("DiasSinPagar"),
-            filtrado.iloc[i].get("LlegadaEfectiva")))
-        filtrado = filtrado.iloc[orden]
+    # Llave por columnas y tarjetas desde dicts (v5.41): antes .iloc[i] e iterrows armaban una Serie por
+    # fila en cada pasada; con Pagos creciendo sin vaciarse era lo más lento de la sección. Mismo orden.
+    filas = filtrado.to_dict("records")
+    orden = sorted(range(len(filas)), key=[_clave_antiguedad(
+        r.get("PrioridadPago"), r.get("DiasSinPagar"), r.get("LlegadaEfectiva")) for r in filas].__getitem__)
     st.markdown(PAGOS_CSS, unsafe_allow_html=True)
-    if filtrado.empty:
+    if not filas:
         st.caption("Ningún expediente coincide con este filtro.")
     else:
-        st.markdown("".join(_html_expediente(r) for _, r in filtrado.iterrows()), unsafe_allow_html=True)
+        st.markdown("".join(_html_expediente(filas[i]) for i in orden), unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------

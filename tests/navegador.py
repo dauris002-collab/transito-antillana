@@ -65,11 +65,11 @@ async def recorrer(pw, ancho, alto, nombre) -> int:
         print(f"{nombre:10} {seccion:16} excepciones en pantalla: {n}")
         await pg.screenshot(path=str(SALIDA / f"{nombre}_3_{seccion.replace(' ', '_')}.png"),
                             full_page=seccion == "Analítica")
-    # Repuesto y Taller (otro Sheet): se entra por Estatus de Pago → origen.
+    # Repuesto y Taller (otro Sheet): pestaña dentro de Estatus de Pago (desde v5.18 ya no hay
+    # desplegable «Origen»; este paso lo seguía buscando y el recorrido se caía aquí).
     await pg.get_by_text("Estatus de Pago", exact=True).first.click()
     await pg.wait_for_timeout(2000)
-    await pg.get_by_label("Origen").first.click()
-    await pg.get_by_role("option", name="Repuesto y Taller").first.click()
+    await pg.get_by_role("tab", name="Repuesto y Taller").first.click()
     await pg.wait_for_selector("text=Repuesto y Taller", timeout=30000)
     await pg.wait_for_timeout(3000)
     n = await _errores(pg)

@@ -1107,7 +1107,10 @@ def formato_dinero(monto: float) -> str:
     return f"US$ {monto:,.0f}"
 
 
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+# refresh_mode="background" (v5.43): pasado CACHE_TTL se entrega la copia vencida al instante y se relee en
+# segundo plano; solo después de 2×CACHE_TTL sin releer alguien espera a Google. calentador.py la mantiene
+# siempre dentro de esa ventana, así que entrar tras un rato sin uso ya no espera la lectura completa.
+@st.cache_data(ttl=CACHE_TTL, show_spinner=False, refresh_mode="background")
 def _cargar_todo_remoto() -> dict:
     """UNA sola llamada a la API trae las 5 pestañas de categoría + el histórico.
 
@@ -1251,12 +1254,27 @@ def cargar_todo() -> dict:
     siguiente rerun reintenta contra Google al instante.
     """
     try:
-        return _cargar_todo_remoto()
+        return {**_cargar_todo_remoto(), "token": token_lectura()}
     except Exception as e:  # noqa: BLE001 - la UI muestra este mensaje; nunca un traceback
-        return {**_tablero_vacio(), "error": str(e)}
+        return {**_tablero_vacio(), "error": str(e), "token": token_lectura()}
+
+
+@st.cache_resource
+def _generacion_lectura() -> dict:
+    """Contador del servidor que sube con cada invalidar_caches() (una escritura de la app o ↻ Actualizar)."""
+    return {"n": 0}
+
+
+def token_lectura() -> str:
+    """Llave de caché de Entrega Provisional y Órdenes de compra (v5.43). Antes era la hora de la lectura
+    principal, que ahora se renueva sola en segundo plano cada ~45 s: con esa llave, cada renovación
+    obligaba a esas vistas a esperar a Google. Este token cambia solo cuando alguien guarda o pulsa
+    ↻ Actualizar, que es cuando de verdad hay que releerlas al momento."""
+    return f"g{_generacion_lectura()['n']}"
 
 
 def invalidar_caches():
+    _generacion_lectura()["n"] += 1
     _cargar_todo_remoto.clear()
     _headers.clear()
     _cargar_taller_remoto.clear()
@@ -1382,7 +1400,7 @@ def _leer_pestana_taller(ss) -> tuple:
                        + ", ".join(f"'{t}'" for t in titulos) + f". Renombra la correcta a '{NOMBRE_TALLER}'.")
 
 
-@st.cache_data(ttl=TTL_TALLER, show_spinner=False)
+@st.cache_data(ttl=TTL_TALLER, show_spinner=False, refresh_mode="background")   # v5.43, ver _cargar_todo_remoto
 def _cargar_taller_remoto() -> dict:
     """UNA llamada a la API. No atrapa errores: st.cache_data solo guarda retornos
     exitosos, así que un fallo no queda cacheado y el siguiente rerun reintenta.

@@ -710,9 +710,12 @@ _NOMBRE_EP = "Entrega Provisional"
 
 
 def _token_lectura(datos: dict) -> str:
-    """Hora de la última lectura del Sheet principal: parte la caché de Entrega Provisional, así
-    ↻ Actualizar y cada recarga de Tránsito también la recargan, sin tocar sheets_io."""
-    return str((datos or {}).get("hora") or "")
+    """Llave de la caché de Entrega Provisional: datos["token"] (v5.43), que sube con cada escritura de
+    la app o ↻ Actualizar. Antes era la hora de la lectura principal; ahora esa lectura se renueva sola
+    en segundo plano y con la hora cada renovación hacía esperar a Google. Sin token (versión vieja de
+    sheets_io aún en memoria tras un push), la hora como antes."""
+    datos = datos or {}
+    return str(datos.get("token") or datos.get("hora") or "")
 
 
 def _vista_taller(escribe: bool) -> None:

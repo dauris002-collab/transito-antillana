@@ -103,10 +103,10 @@ def _vacio() -> pd.DataFrame:
     return pd.DataFrame(columns=COLUMNAS_EP + ["FilaSheet"])
 
 
-@st.cache_data(ttl=TTL_EP, show_spinner=False)
+@st.cache_data(ttl=TTL_EP, show_spinner=False, refresh_mode="background")   # v5.43: ver calentador.py
 def _cargar_ep_remoto(token: str = "") -> dict:
-    """`token` no se usa dentro: solo parte la caché. pagos.py pasa la hora de la última lectura
-    del Sheet principal, así ↻ Actualizar (y cualquier recarga de Tránsito) también recarga esta
+    """`token` no se usa dentro: solo parte la caché. pagos.py pasa datos["token"] del Sheet principal
+    (sube con cada escritura de la app o ↻ Actualizar), así esas acciones también recargan esta
     vista sin tocar sheets_io.invalidar_caches. UNA llamada a la API (más abrir el libro). No atrapa errores de lectura:
     st.cache_data solo guarda retornos exitosos, así que un fallo no queda cacheado.
     Lee valores SIN formato (números y fechas seriales): no depende de la configuración

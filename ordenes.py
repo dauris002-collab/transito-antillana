@@ -431,10 +431,11 @@ def _leer_valores(ss) -> dict:
     return {"o": vo, "t_o": t_o, "d": d, "resp": resp, "sin_hoja": sin_hoja, "hay_listas": t_l is not None}
 
 
-@st.cache_data(ttl=TTL, show_spinner=False)
+@st.cache_data(ttl=TTL, show_spinner=False, refresh_mode="background")   # v5.43: ver calentador.py
 def _leer_remoto(token: str = "") -> dict:
-    """`token` solo parte la caché (la app pasa la hora de la última lectura del Sheet principal, así
-    ↻ Actualizar también recarga esta vista). No atrapa errores: un fallo no queda cacheado."""
+    """`token` solo parte la caché (la app pasa datos["token"] del Sheet principal, que sube con cada
+    escritura o ↻ Actualizar; así esas acciones
+    también recargan esta vista). No atrapa errores: un fallo no queda cacheado."""
     ss = get_spreadsheet_ordenes()
     return {**_leer_valores(ss), "hora": ahora_rd(), "libro": str(getattr(ss, "title", "") or "")}
 

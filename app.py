@@ -229,7 +229,18 @@ def login_screen():
 # ---------------------------------------------------------------------------
 # MAIN
 # ---------------------------------------------------------------------------
+def _iniciar_calentador() -> None:
+    """v5.43: mantiene la lectura de Google caliente en el servidor (ver calentador.py). Importado al
+    usarse y sin dejar escapar nada: si falla, la app lee como antes."""
+    try:
+        import calentador
+        calentador.iniciar()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def main():
+    _iniciar_calentador()
     restaurar_sesion()
 
     if "rol" not in st.session_state:
@@ -340,7 +351,7 @@ def main():
         elif seccion == "Estatus de Pago":
             panel_pagos(datos, es_admin, taller_escribe)
         elif seccion == SECCION_ORDENES:
-            _vista_ordenes(st.session_state.rol, str(datos.get("hora") or ""))
+            _vista_ordenes(st.session_state.rol, str(datos.get("token") or datos.get("hora") or ""))
         elif seccion == "Herramientas":
             herramientas(datos)
 

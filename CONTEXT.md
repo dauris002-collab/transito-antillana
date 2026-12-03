@@ -7,13 +7,14 @@ Repo PÚBLICO: aquí no van credenciales, PINs, correos de cuentas de servicio n
 
 ## Qué es
 
-App Streamlit (v5.42 [L]) sobre un Google Sheet vía gspread. Secciones: Dashboard (tránsito), Analítica (solo lectura), Histórico, Estatus de Pago y, solo para admin, Agregar, Editar, Carga masiva y Herramientas.
+App Streamlit (v5.43 [L]) sobre un Google Sheet vía gspread. Secciones: Dashboard (tránsito), Analítica (solo lectura), Histórico, Estatus de Pago y, solo para admin, Agregar, Editar, Carga masiva y Herramientas.
 Despliegue: Streamlit Community Cloud, gratis, rama `main` [D]. No hay README.
 - OJO (17 nov 2026): al subir a `main`, Community Cloud recarga los módulos cambiados en caliente y puede quedarse con la versión VIEJA de `sheets_io.py` en memoria. Si un módulo nuevo importa nombres nuevos de `sheets_io`, la app cae con ImportError hasta reiniciarla: después de un push así, Reboot desde share.streamlit.io (pasó con la v5.15, ~4 min caída).
 
 ## Capas (los imports solo van hacia abajo) [L]
 
 ```
+calentador.py    hilo que mantiene calientes las lecturas (v5.43); lo arranca app.py.
 sheets_io.py     constantes de columnas/pestañas, acceso a Sheets, caché, reintentos, bitácora. No importa módulos propios.
   ← logica.py        reglas de negocio puras, sin Streamlit.
   ← ui_componentes.py  HTML/CSS, dashboard, ficha del embarque.
@@ -54,6 +55,7 @@ El código de la vista (`declaraciones.py` y la lectura en `sheets_io.py`) se bo
 ## Lectura y escritura [L]
 
 - Lectura: UNA llamada `values_batch_get` trae todas las pestañas (`A1:AZ20000`), con caché de 45 s (`CACHE_TTL`). Un error de lectura no se cachea. Tope de 20.000 filas por pestaña, con aviso.
+- Lectura caliente (v5.43, DECISIONS #48): esa caché y las de Taller, Entrega Provisional y Órdenes usan `refresh_mode="background"` (vencida se entrega y se relee aparte; tras 2×ttl se espera). `calentador.py` las toca cada 20 s desde un hilo del servidor. Llave de Entrega Provisional y Órdenes: `datos["token"]`, que sube solo con `invalidar_caches`. Tras subir a `main`, Reboot (el hilo viejo se detiene solo, pero el OJO del 17 nov sigue valiendo).
 - Reintentos ante 429/500/502/503: hasta 5 intentos con esperas de 2, 4, 8 y 16 s.
 - Escritura: por número de fila del Sheet, verificado contra el BL (`_localizar_fila`), y SOLO las celdas que cambian (`_peticiones_celdas`, v5.11): nunca se reescribe la fila entera. Si el BL está repetido y la pantalla quedó desactualizada, se niega a escribir. Después de escribir se invalidan las cachés. Encabezados: caché de 120 s.
 - Estado en memoria del servidor (`st.cache_resource`): cliente gspread, índice de hojas y sesiones activas. Se pierde al reiniciar o redesplegar.

@@ -1,0 +1,62 @@
+# .github/workflows/verificar.yml
+# Corre tests/verificar.sh (ver VERIFICAR.md) en cada PR y en cada push a main.
+# No usa secrets, no toca el Google Sheet real y no despliega nada: solo lee el
+# código y corre las pruebas con un Sheet falso. Streamlit Community Cloud no
+# lee esta carpeta, así que no cambia nada en producción.
+name: verificar
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Si se sube otro commit a la misma rama, cancela la corrida anterior.
+concurrency:
+  group: verificar-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verificar:
+    # Este nombre es el que se marca como "requerido" en la protección de la rama.
+    name: verificar
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Descargar el código con todo el historial
+        uses: actions/checkout@v4
+        with:
+          # tests/verificar.sh compara contra origin/main con `git archive`;
+          # sin historial completo esa referencia no existe.
+          fetch-depth: 0
+
+      - name: Instalar Python
+        uses: actions/setup-python@v5
+        with:
+          # La única pista del repo es .devcontainer (3.11). Si Streamlit Cloud
+          # usa otra versión, cámbiala aquí.
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            tests/requirements-dev.txt
+
+      - name: Instalar dependencias de prueba
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r tests/requirements-dev.txt
+
+      - name: Comprobar que existe la versión base (origin/main)
+        # Si falta, el paso 4 de verificar.sh se OMITE en silencio (pytest.skip)
+        # y la verificación pasaría sin comparar nada. Aquí se convierte en error.
+        run: git rev-parse --verify origin/main
+
+      - name: Verificación completa
+        env:
+          PYTHON: python
+          BASE_REF: origin/main
+        run: bash tests/verificar.sh

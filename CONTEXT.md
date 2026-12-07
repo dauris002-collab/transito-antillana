@@ -86,9 +86,12 @@ Todo corre sin red y sin credenciales, contra un Google Sheet falso en memoria (
 - `tests/navegador.py` (opcional) — servidor Streamlit real + Chrome sin ventana, con capturas de escritorio y celular.
 - SIN pruebas, porque no se pueden hacer desde aquí: el Google Sheet real (permisos, cuotas, formatos y fórmulas reales), Apps Script, los secrets y el despliegue en Streamlit Cloud.
 
-## Apps Script [?]
+## Apps Script [L/D]
 
-Del respaldo automático no hay ningún `.gs` en el repo (la app ya no lo menciona desde v5.35). El último diseño del que hay registro (ago 2026 [D]) era por hora (7-19 h). [?] Confirmar qué está instalado y subir el código al repo (o versionarlo con `clasp`).
+Verificado en la cuenta dueña del Sheet el 6 dic 2026 (solo lectura): «Mis activadores» mostraba **0** y el único proyecto era «Limpieza tránsito» (2 oct 2026, ligado al Sheet principal; menú manual, sin activadores; sus copias RESPALDO solo se hacen al ejecutarlo). **No había respaldo automático instalado.**
+
+- `apps_script/respaldo.gs` (DECISIONS #49): copia diaria del Sheet a la carpeta «Respaldos Tránsito Antillana» de Drive, conserva 14, correo si falla. **Se instala a mano** (`resp_instalarActivador`); estar en el repo NO significa que esté corriendo. [?] Confirmar con `resp_estado()` que hay activador y un «último respaldo bueno» reciente.
+- `apps_script/ordenes_onedit.gs`: CONTEXT dice que su activador «Al editar» está instalado, pero el 6 dic 2026 ese script no aparecía ni como proyecto ni como activador en la cuenta dueña. [?] Confirmar dónde está instalado, o si falta.
 
 ## Comentarios del código que NO hay que creer (desactualizados) [L]
 

@@ -335,3 +335,12 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 - **Medido** (servidor Streamlit real + Chrome, Sheet falso frenado 3 s por lectura): ver PR. **Sin verificar:** latencia real de Google, comportamiento del hilo en Community Cloud.
 - **Pruebas:** `tests/test_calentador.py` (13; las de comportamiento fallan en la v5.42), incluida una que comprueba el supuesto de Streamlit (copia vencida sin esperar).
 - **Para volver atrás:** revertir el PR; no toca el Sheet.
+
+49. **Respaldo automático diario del Sheet por Apps Script (6 dic 2026).** El 6 dic se comprobó que no había ninguno instalado (0 activadores; única copia del Sheet principal: 5 sep 2026). Aprobado por Dauris: diario y 14 copias.
+- **Cambio:** `apps_script/respaldo.gs`. Un activador diario (1–2 a. m.) copia el Sheet a la carpeta «Respaldos Tránsito Antillana», verifica que la copia traiga las mismas pestañas, y rota: lo que pase de 14 va a la Papelera (nunca borrado definitivo; solo toca archivos de esa carpeta con el prefijo del script). Si falla, correo a la cuenta dueña y la ejecución queda en rojo; el «último respaldo bueno» se guarda en las propiedades del script (`resp_estado()`).
+- **No cambia la app ni el esquema del Sheet.** Sin onOpen ni menús: no choca con «Limpieza tránsito». Costo $0 (el Sheet pesa decenas de KB).
+- **Límite aceptado:** la copia vive en la misma cuenta de Google; no protege contra perder la cuenta (por eso sigue el botón de .xlsx en Herramientas). Si el activador se apaga o nunca corre NO hay correo.
+- **Probado:** con un simulador de las APIs de Apps Script (rotación, fallo, activador sin duplicados). **Sin verificar:** ejecución real en Google, permisos y que el activador dispare.
+- **Pendiente (decisión de Dauris):** mostrar «último respaldo» dentro de la app. Tocaría el Sheet (una celda o pestaña) o la lectura; hoy no se hizo.
+- **Para volver atrás:** quitar el activador en Apps Script y borrar el archivo; no toca la app.
+

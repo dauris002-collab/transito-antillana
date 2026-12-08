@@ -1304,6 +1304,12 @@ COL_T_USD = "USD PENDIENTE"             # solo dólares
 COL_T_DOP = "DOP PENDIENTE"             # solo pesos
 COLUMNAS_TALLER = [COL_T_EMPRESA, COL_T_PROVEEDOR, COL_T_PRIORIDAD, COL_T_CLIENTE,
                    COL_T_SOLICITUD, COL_T_DIAS, COL_T_CORTE, COL_T_USD, COL_T_DOP]
+# Abonos (v5.44): acumulado de pagos parciales por renglón. Son OPCIONALES: sin estas
+# columnas la sección funciona como antes. Las columnas RESTANTE del Sheet son fórmulas:
+# la app no las lee ni las escribe, calcula el restante ella misma.
+COL_T_ABONO_USD = "ABONADO US"
+COL_T_ABONO_DOP = "ABONADO RD$"
+COLUMNAS_TALLER_ABONO = [COL_T_ABONO_USD, COL_T_ABONO_DOP]
 MAX_FILAS_TALLER = 5000
 
 
@@ -1423,7 +1429,9 @@ def _cargar_taller_remoto() -> dict:
     valores = respuesta.get("values", [])
     if valores and valores[0]:
         valores = [_canonizar_encabezados_taller(valores[0])] + valores[1:]
-    df = _df_desde_valores(valores, COLUMNAS_TALLER)
+    # Las de abono solo si el Sheet las tiene: así la vista sabe si puede ofrecerlas.
+    abonos = [c for c in COLUMNAS_TALLER_ABONO if valores and _columna_indice(valores[0], c)]
+    df = _df_desde_valores(valores, COLUMNAS_TALLER + abonos)
     df["FilaSheet"] = range(2, len(df) + 2)   # fila real = índice + 2 (encabezado + base 1)
     return {"df": df, "hora": ahora_rd()}
 
@@ -1544,10 +1552,10 @@ def _canon_celda(v) -> str:
 
 
 def snapshot_taller(fila) -> tuple:
-    """Huella de los 8 campos editables de un renglón (Series/dict con los nombres
-    del Sheet). La UI la toma al SELECCIONAR el renglón; la escritura la compara con
+    """Huella de los campos que la app escribe en un renglón (los 8 editables y los
+    2 de abono; Series/dict con los nombres del Sheet). La UI la toma al SELECCIONAR el renglón; la escritura la compara con
     lo que hay en vivo y se niega si alguien lo cambió en medio."""
-    return tuple(_canon_celda(fila.get(c, "")) for c in _DATOS_TALLER)
+    return tuple(_canon_celda(fila.get(c, "")) for c in _DATOS_TALLER + COLUMNAS_TALLER_ABONO)
 
 
 def _validar_taller(d: dict, hoy: date):
@@ -1616,6 +1624,7 @@ def _taller_en_vivo():
     faltan = [c for c, p in pos.items() if p is None]
     if faltan:
         raise ValueError("Faltan columnas en el Sheet de Repuesto y Taller: " + ", ".join(faltan))
+    pos.update({c: p for c in COLUMNAS_TALLER_ABONO if (p := _columna_indice(headers, c))})
     filas = {}
     for i, f in enumerate(valores[1:], start=2):
         filas[i] = {c: (f[p - 1] if p - 1 < len(f) else "") for c, p in pos.items()}
@@ -1635,7 +1644,10 @@ def _taller_operar(accion: str, fila, snapshot, construir):
         ws, pos, filas = _taller_en_vivo()
         vivo = None
         if fila is None:                        # agregar: primer renglón preparado y en blanco
-            n = next((i for i in sorted(filas) if not any(_canon_celda(filas[i][c]) for c in _DATOS_TALLER)), None)
+            # Un renglón con abono escrito no está libre: el nuevo lo heredaría.
+            n = next((i for i in sorted(filas)
+                      if not any(_canon_celda(filas[i].get(c, "")) for c in _DATOS_TALLER + COLUMNAS_TALLER_ABONO)),
+                     None)
             if n is None:
                 n = (max(filas) + 1) if filas else 2
             if n > MAX_FILAS_TALLER or n > ws.row_count:
@@ -1658,7 +1670,22 @@ def _taller_operar(accion: str, fila, snapshot, construir):
 
 
 def _resumen_taller(vals: dict) -> str:
-    return "; ".join(f"{c}={_canon_celda(vals.get(c, ''))}" for c in _DATOS_TALLER)
+    columnas = _DATOS_TALLER + [c for c in COLUMNAS_TALLER_ABONO if c in vals]
+    return "; ".join(f"{c}={_canon_celda(vals.get(c, ''))}" for c in columnas)
+
+
+_MONEDAS_TALLER = (("US$", COL_T_USD, COL_T_ABONO_USD), ("RD$", COL_T_DOP, COL_T_ABONO_DOP))
+
+
+def _numero_celda(v):
+    """Monto de una celda: 0.0 si está vacía; None si tiene algo que no es un número."""
+    if hasattr(v, "item"):
+        v = v.item()
+    if v is None or str(v).strip() == "":
+        return 0.0
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return float(v)
+    return a_numero(v)
 
 
 @_con_manejo_apierror
@@ -1673,7 +1700,14 @@ def taller_agregar(datos: dict):
 def taller_editar(fila: int, snapshot: tuple, datos: dict):
     def construir(vivo):
         error, v = _validar_taller(datos, hoy_rd())
-        return error, v, ("antes: " + _resumen_taller(vivo) + " | después: " + _resumen_taller(v)) if v else ""
+        if error:
+            return error, None, ""
+        for etq, col, col_ab in _MONEDAS_TALLER:
+            abonado = _numero_celda(vivo.get(col_ab, "")) or 0
+            if abonado > 0 and round(abonado - (v[col] or 0), 2) > 0:
+                return (f"El renglón ya tiene {etq} {abonado:,.2f} abonados: el monto no puede ser menor. "
+                        "Si el abono está mal, bórralo primero."), None, ""
+        return None, v, "antes: " + _resumen_taller(vivo) + " | después: " + _resumen_taller({**vivo, **v})
     return _taller_operar("Repuesto y Taller: editar", fila, snapshot, construir)
 
 
@@ -1691,16 +1725,83 @@ def taller_marcar_pago(fila: int, snapshot: tuple, fecha):
             if fecha > hoy:
                 return "La fecha de pago no puede ser futura.", None, ""
         nuevo = "" if fecha is None else (fecha - EPOCH_SHEETS).days
-        return None, {COL_T_CORTE: nuevo}, f"{COL_T_CORTE}: {_canon_celda(vivo.get(COL_T_CORTE))} -> {_canon_celda(nuevo)}"
+        detalle = f"{COL_T_CORTE}: {_canon_celda(vivo.get(COL_T_CORTE))} -> {_canon_celda(nuevo)}"
+        abonos = [f"{c}={_canon_celda(vivo.get(c))}" for c in COLUMNAS_TALLER_ABONO if _canon_celda(vivo.get(c, ""))]
+        if abonos:
+            detalle += "; abonos previos: " + ", ".join(abonos)
+        return None, {COL_T_CORTE: nuevo}, detalle
     return _taller_operar("Repuesto y Taller: pago" if fecha else "Repuesto y Taller: quitar pago", fila, snapshot, construir)
 
 
 @_con_manejo_apierror
-def taller_limpiar(fila: int, snapshot: tuple):
-    """'Eliminar' = vaciar los 8 campos del renglón (no se desplazan filas ni se toca
-    la fórmula de DÍAS). Lo anterior queda en la bitácora."""
+def taller_abonar(fila: int, snapshot: tuple, usd, dop, fecha):
+    """Suma un pago parcial a lo ya abonado. No admite más que el restante. Si con él
+    no queda nada por pagar, escribe la fecha de pago (la de este abono). Cada abono
+    queda en la bitácora con su fecha."""
     def construir(vivo):
-        return None, {c: "" for c in _DATOS_TALLER}, "borrado: " + _resumen_taller(vivo)
+        if _canon_celda(vivo.get(COL_T_CORTE)):
+            return "Ese renglón ya tiene un dato en la fecha de pago: no admite abonos.", None, ""
+        sol = parsear_fecha(vivo.get(COL_T_SOLICITUD))
+        if sol is None:
+            return "El renglón no tiene fecha de solicitud válida.", None, ""
+        if not isinstance(fecha, date):
+            return "La fecha del abono no es válida.", None, ""
+        if fecha < sol:
+            return "La fecha del abono no puede ser anterior a la solicitud.", None, ""
+        if fecha > hoy_rd():
+            return "La fecha del abono no puede ser futura.", None, ""
+        cambios, partes, restantes = {}, [], []
+        for (etq, col, col_ab), valor in zip(_MONEDAS_TALLER, (usd, dop)):
+            pendiente, abonado = _numero_celda(vivo.get(col)), _numero_celda(vivo.get(col_ab, ""))
+            if pendiente is None or abonado is None:
+                return f"En el Sheet, el monto o el abonado en {etq} no es un número. Corrígelo allí.", None, ""
+            try:
+                abono = round(float(valor or 0), 2)
+            except (TypeError, ValueError):
+                return f"El abono en {etq} no es un número.", None, ""
+            if not 0 <= abono < float("inf"):
+                return f"El abono en {etq} debe ser un número mayor o igual a 0.", None, ""
+            restante = round(pendiente - abonado, 2)
+            if abono:
+                if col_ab not in vivo:
+                    return f"El Sheet no tiene la columna {col_ab}.", None, ""
+                if abono > restante:
+                    return (f"El abono ({etq} {abono:,.2f}) es mayor que el restante "
+                            f"({etq} {max(restante, 0):,.2f})."), None, ""
+                cambios[col_ab] = round(abonado + abono, 2)
+                restante = round(pendiente - cambios[col_ab], 2)
+                partes.append(f"{etq} {abono:,.2f} (abonado {etq} {cambios[col_ab]:,.2f}, "
+                              f"restante {etq} {restante:,.2f})")
+            restantes.append(restante)
+        if not cambios:
+            return "Indica un abono mayor que 0.", None, ""
+        detalle = (f"{_canon_celda(vivo.get(COL_T_PROVEEDOR))}: abono del {fecha.strftime('%d/%m/%Y')}: "
+                   + "; ".join(partes))
+        if all(r <= 0 for r in restantes):
+            cambios[COL_T_CORTE] = (fecha - EPOCH_SHEETS).days
+            detalle += " -> queda Pagado"
+        return None, cambios, detalle
+    return _taller_operar("Repuesto y Taller: abono", fila, snapshot, construir)
+
+
+@_con_manejo_apierror
+def taller_quitar_abonos(fila: int, snapshot: tuple):
+    """Para corregir un abono mal registrado: deja el acumulado vacío (queda en la bitácora)."""
+    def construir(vivo):
+        cambios = {c: "" for c in COLUMNAS_TALLER_ABONO if _canon_celda(vivo.get(c, ""))}
+        if not cambios:
+            return "Ese renglón no tiene abonos.", None, ""
+        return None, cambios, "abonos quitados: " + "; ".join(f"{c}={_canon_celda(vivo.get(c))}" for c in cambios)
+    return _taller_operar("Repuesto y Taller: quitar abonos", fila, snapshot, construir)
+
+
+@_con_manejo_apierror
+def taller_limpiar(fila: int, snapshot: tuple):
+    """'Eliminar' = vaciar los 8 campos del renglón y sus abonos (no se desplazan filas
+    ni se tocan las fórmulas de DÍAS y RESTANTE). Lo anterior queda en la bitácora."""
+    def construir(vivo):
+        columnas = _DATOS_TALLER + [c for c in COLUMNAS_TALLER_ABONO if c in vivo]
+        return None, {c: "" for c in columnas}, "borrado: " + _resumen_taller(vivo)
     return _taller_operar("Repuesto y Taller: eliminar", fila, snapshot, construir)
 
 

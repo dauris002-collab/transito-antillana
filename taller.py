@@ -18,6 +18,9 @@ Reglas (decididas el 12 oct 2026):
  - Prioridad entera desde 1, sin tope de 4 (decisión 11); varias filas pueden compartirla; vacía va debajo.
    Orden: prioridad y, dentro de cada nivel, más días sin pagar primero.
  - USD y DOP son columnas separadas: nunca se suman entre sí.
+ - Abonos (v5.44, columnas opcionales ABONADO US / ABONADO RD$): restante = monto
+   pendiente - abonado (0 si ya está pagado). El monto pendiente es el original y no
+   se reescribe. «Total por pagar» suma restantes.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ import pandas as pd
 import streamlit as st
 
 from sheets_io import (
+    COL_T_ABONO_DOP, COL_T_ABONO_USD, COLUMNAS_TALLER_ABONO, taller_abonar, taller_quitar_abonos,
     COL_T_CLIENTE, COL_T_CORTE, COL_T_DOP, COL_T_EMPRESA, COL_T_PRIORIDAD,
     COL_T_PROVEEDOR, COL_T_SOLICITUD, COL_T_USD, EMPRESA_ANTILLANA,
     EMPRESA_MOTOR_IBERICO, EMPRESA_TECNICARIBE, EMPRESAS_PAGO, MESES_ES_CORTO,
@@ -46,7 +50,8 @@ _EMPRESAS = {
     "tecnicaribe": EMPRESA_TECNICARIBE, "motor iberico": EMPRESA_MOTOR_IBERICO,
 }
 _COLUMNAS = ["Fila", "Empresa", "Proveedor", "Prioridad", "Cliente", "Solicitud",
-             "Pago", "Pagado", "Dias", "USD", "DOP", "Descripcion", "Departamento", "Local"]
+             "Pago", "Pagado", "Dias", "USD", "DOP", "Descripcion", "Departamento", "Local",
+             "AbonadoUSD", "AbonadoDOP", "RestanteUSD", "RestanteDOP"]
 
 
 _DIAS_SEMANA = r"(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|lun|mar|mi[eé]|jue|vie|s[aá]b|dom)"
@@ -122,6 +127,16 @@ def _prioridad(texto):
         return None
 
 
+def _restante(monto, abonado, pagado: bool):
+    """Lo que falta por pagar en una moneda (None si el renglón no usa esa moneda)."""
+    if monto is None and not abonado:
+        return None
+    if pagado:
+        return 0.0
+    resto = round((monto or 0.0) - (abonado or 0.0), 2)
+    return max(resto, 0.0) if abonado else resto
+
+
 def enriquecer_taller(df: pd.DataFrame, hoy):
     """Devuelve (DataFrame limpio, avisos sobre los datos del Sheet)."""
     filas, avisos = [], []
@@ -153,15 +168,31 @@ def enriquecer_taller(df: pd.DataFrame, hoy):
         if usd is None and dop is None:
             avisos.append(f"Fila {n}: sin monto.")
         dias = None if sol is None else max(0, ((pago or hoy) - sol).days)
+        abonos = {}
+        for etq, col, monto in (("US$", COL_T_ABONO_USD, usd), ("RD$", COL_T_ABONO_DOP, dop)):
+            texto = _texto(r.get(col))
+            abonado = _monto(r.get(col)) if texto else None
+            if texto and (abonado is None or abonado < 0):
+                avisos.append(f"Fila {n}: abonado en {etq} '{texto}' no válido; no se descuenta.")
+                abonado = None
+            elif abonado and round(abonado - (monto or 0.0), 2) > 0:
+                avisos.append(f"Fila {n}: lo abonado en {etq} es mayor que el monto pendiente.")
+            abonos[etq] = abonado
+        rest_usd = _restante(usd, abonos["US$"], pago is not None)
+        rest_dop = _restante(dop, abonos["RD$"], pago is not None)
+        if pago is None and any(abonos.values()) and (rest_usd or 0) <= 0 and (rest_dop or 0) <= 0:
+            avisos.append(f"Fila {n}: los abonos cubren todo el monto pero no tiene fecha de pago.")
         filas.append({"Fila": n, "Empresa": emp or "Sin empresa",
                       "Proveedor": prov or "(sin proveedor)", "Prioridad": prio,
                       "Cliente": cli, "Solicitud": sol, "Pago": pago,
                       "Pagado": pago is not None, "Dias": dias, "USD": usd, "DOP": dop,
                       "Descripcion": _texto(r.get(col_desc)) if col_desc else "",
                       "Departamento": _texto(r.get(col_dep)) if col_dep else "",
-                      "Local": _texto(r.get(col_loc)) if col_loc else ""})
+                      "Local": _texto(r.get(col_loc)) if col_loc else "",
+                      "AbonadoUSD": abonos["US$"], "AbonadoDOP": abonos["RD$"],
+                      "RestanteUSD": rest_usd, "RestanteDOP": rest_dop})
     out = pd.DataFrame(filas, columns=_COLUMNAS)
-    for c in ("Prioridad", "Dias", "USD", "DOP"):
+    for c in ("Prioridad", "Dias", "USD", "DOP", "AbonadoUSD", "AbonadoDOP", "RestanteUSD", "RestanteDOP"):
         out[c] = pd.to_numeric(out[c], errors="coerce")
     return out, avisos
 
@@ -224,15 +255,90 @@ def _campos(prefijo: str, ini: dict) -> dict:
             "solicitud": solicitud, "usd": _num_o_none(usd), "dop": _num_o_none(dop)}
 
 
+def _sin_formula(texto: str) -> str:
+    """Streamlit lee dos signos $ en un mensaje como una fórmula matemática."""
+    return texto.replace("$", "\\$")
+
+
+def _cifras(fila: dict, campo: str) -> list:
+    """['US$ 1.00', 'RD$ 2.00'] con lo que haya en '<campo>USD' / '<campo>DOP' mayor que 0."""
+    return [f"{etq} {fila[campo + m]:,.2f}" for etq, m in (("US$", "USD"), ("RD$", "DOP"))
+            if not pd.isna(fila.get(campo + m)) and fila[campo + m] > 0]
+
+
+def _abono(datos_raw: pd.DataFrame, df: pd.DataFrame, v: int):
+    """Pestaña «Registrar abono»: solo renglones pendientes. La huella del renglón se
+    toma al seleccionarlo, igual que al editar."""
+    pend = ordenar_taller(df[~df["Pagado"]]) if not df.empty else df
+    if pend.empty:
+        st.info("No hay renglones pendientes.")
+        return
+    etiquetas = {r.Fila: f"Fila {r.Fila} · {r.Proveedor} · {r.Empresa}" for r in pend.itertuples()}
+    n = st.selectbox("Renglón", list(pend["Fila"]), index=None, format_func=etiquetas.get,
+                     placeholder="Elige un renglón", key=f"tbo_sel_{v}")
+    if n is None:
+        st.session_state.pop("taller_snap_abono", None)
+        return
+    sel = st.session_state.get("taller_snap_abono")
+    if not sel or sel["fila"] != n:
+        crudo = datos_raw[datos_raw["FilaSheet"] == n]
+        if crudo.empty:
+            st.warning("Ese renglón ya no está. Pulsa Actualizar datos.")
+            return
+        sel = {"fila": n, "snap": snapshot_taller(crudo.iloc[0]), "vals": df[df["Fila"] == n].iloc[0].to_dict()}
+        st.session_state["taller_snap_abono"] = sel
+    if st.button("Recargar este renglón", key=f"tbo_rec_{v}"):
+        st.session_state.pop("taller_snap_abono", None)
+        st.rerun()
+    ini = sel["vals"]
+    monedas = [(etq, clave, ini["Restante" + clave]) for etq, clave, col in
+               (("US$", "USD", COL_T_ABONO_USD), ("RD$", "DOP", COL_T_ABONO_DOP))
+               if col in datos_raw.columns and not pd.isna(ini["Restante" + clave]) and ini["Restante" + clave] > 0]
+    if not monedas:
+        st.info("Este renglón no tiene restante por abonar.")
+    else:
+        columnas = st.columns(len(monedas) + 1)
+        montos = {}
+        for columna, (etq, clave, _) in zip(columnas, monedas):
+            montos[clave] = columna.number_input(f"Abono {etq}", min_value=0.0, step=0.01, format="%.2f",
+                                                 value=0.0, key=f"tbo_{clave}_{v}_{n}")
+        fecha = columnas[-1].date_input("Fecha del abono", value=hoy_rd(), max_value=hoy_rd(),
+                                        format="DD/MM/YYYY", key=f"tbo_fec_{v}_{n}")
+        lineas, excede = [], False
+        for etq, clave, resto in monedas:
+            despues = round(resto - (montos[clave] or 0), 2)
+            excede = excede or despues < 0
+            lineas.append(f"Restante actual: **{etq} {resto:,.2f}** → después de este abono: "
+                          f"**{etq} {max(despues, 0):,.2f}**")
+        if excede:
+            st.warning("El abono es mayor que el restante.")
+        else:
+            total = sum(round(resto - (montos[clave] or 0), 2) for _, clave, resto in monedas)
+            if total <= 0:
+                lineas.append("Con este abono el renglón queda **Pagado** con la fecha del abono.")
+            st.info(_sin_formula("  \n".join(lineas)))
+        if st.button("Registrar abono", type="primary", key=f"tbo_ok_{v}_{n}"):
+            _resultado(*taller_abonar(n, sel["snap"], montos.get("USD"), montos.get("DOP"), fecha))
+    abonado = _cifras(ini, "Abonado")
+    if abonado:
+        st.caption(_sin_formula("Abonado hasta ahora: " + " · ".join(abonado)
+                                + ". La fecha de cada abono queda en la bitácora."))
+        confirmo = st.checkbox("Confirmo borrar los abonos de este renglón (para corregir un error)",
+                               key=f"tbo_del_ok_{v}_{n}")
+        if st.button("Borrar abonos", disabled=not confirmo, key=f"tbo_del_{v}_{n}"):
+            _resultado(*taller_quitar_abonos(n, sel["snap"]))
+
+
 def _resultado(ok: bool, msg: str):
     """Tras escribir: sube la versión (reinicia formularios y selección) y recarga."""
     if ok:
         st.session_state["taller_v"] = st.session_state.get("taller_v", 0) + 1
         st.session_state.pop("taller_snap", None)
+        st.session_state.pop("taller_snap_abono", None)
         st.session_state["taller_msg"] = msg
         st.rerun()
     else:
-        st.error(msg)
+        st.error(_sin_formula(msg))
 
 
 def _gestion(datos_raw: pd.DataFrame, df: pd.DataFrame):
@@ -242,7 +348,13 @@ def _gestion(datos_raw: pd.DataFrame, df: pd.DataFrame):
     if st.session_state.get("taller_msg"):
         st.success(st.session_state.pop("taller_msg"))
     st.markdown("#### Gestionar Repuesto y Taller")
-    t_add, t_edit = st.tabs(["Agregar", "Editar / pagar / vaciar"])
+    con_abonos = any(c in datos_raw.columns for c in COLUMNAS_TALLER_ABONO)
+    nombres = ["Agregar"] + (["Registrar abono"] if con_abonos else []) + ["Editar / pagar / vaciar"]
+    pestanas = st.tabs(nombres)
+    t_add, t_edit = pestanas[0], pestanas[-1]
+    if con_abonos:
+        with pestanas[1]:
+            _abono(datos_raw, df, v)
     with t_add:
         with st.form(f"taller_form_add_{v}"):
             nuevo = _campos(f"tad_{v}", {})
@@ -276,6 +388,10 @@ def _gestion(datos_raw: pd.DataFrame, df: pd.DataFrame):
         ini = sel["vals"]
         st.caption("Datos tal como estaban al seleccionar el renglón. Si alguien lo cambia en el Sheet, "
                    "guardar se rechaza para no pisar su cambio.")
+        abonado = _cifras(ini, "Abonado")
+        if abonado:
+            st.caption(_sin_formula("Este renglón tiene abonos (" + " · ".join(abonado) + "). El monto pendiente "
+                                    "es el original: no le restes los abonos."))
         with st.form(f"taller_form_edit_{v}_{n}"):
             datos = _campos(f"ted_{v}_{n}", ini)
             if st.form_submit_button("Guardar cambios", type="primary"):
@@ -311,6 +427,7 @@ _CSS = (
     ".tl-tabla tbody tr:hover { background:#EFF6FF; }"
     ".tl-tabla td.d { font-weight:800; } .tl-tabla td.v { color:#9CA3AF; }"
     ".tl-tabla td.rojo { font-weight:800; color:#B91C1C; }"
+    ".tl-tabla td.ab { font-weight:700; color:#2E7D32; }"
     ".tl-card { border:1px solid #E5E7EB; border-radius:12px; padding:16px 20px; margin-bottom:14px;"
     " background:#fff; box-shadow:0 1px 4px rgba(17,24,39,0.06); }"
     ".tl-cabeza { display:flex; justify-content:center; align-items:baseline; flex-wrap:wrap; gap:8px 16px;"
@@ -372,13 +489,30 @@ def _celda(x, clase: str = "") -> str:
     return '<td class="v">—</td>' if vacio else f'<td class="{clase}">{_esc(str(x))}</td>'
 
 
-def _tabla(df: pd.DataFrame, pagados: bool) -> str:
+def _celdas_abono(r) -> list:
+    """Monto, Abonado y Restante. Cada cifra lleva su moneda; si el renglón tiene las
+    dos, van una debajo de otra (nunca sumadas)."""
+    monto, abonado, restante = [], [], []
+    for etq, m, a, resto in (("US$", r.USD, r.AbonadoUSD, r.RestanteUSD), ("RD$", r.DOP, r.AbonadoDOP, r.RestanteDOP)):
+        hay_monto, hay_abono = not pd.isna(m) and bool(m), not pd.isna(a) and bool(a)
+        if hay_monto:
+            monto.append(f"{etq} {m:,.2f}")
+        if hay_abono:
+            abonado.append(f"− {etq} {a:,.2f}")
+        if hay_monto or hay_abono:
+            restante.append(f"{etq} {resto:,.2f}")
+    celda = lambda lineas, clase: (f'<td class="{clase}">{"<br>".join(lineas)}</td>' if lineas
+                                   else '<td class="v">—</td>')
+    return [celda(monto, ""), celda(abonado, "ab"), celda(restante, "d")]
+
+
+def _tabla(df: pd.DataFrame, pagados: bool, abonos: bool = False) -> str:
     if pagados:
         cab = ["Empresa", "Proveedor", "Prioridad", "Cliente", "Solicitud", "Fecha de pago",
                "Días de pago", "USD pagado", "DOP pagado"]
     else:
-        cab = ["Empresa", "Proveedor", "Prioridad", "Cliente", "Solicitud", "Días sin pagar",
-               "USD pendiente", "DOP pendiente"]
+        cab = ["Empresa", "Proveedor", "Prioridad", "Cliente", "Solicitud", "Días sin pagar"]
+        cab += ["Monto", "Abonado", "Restante"] if abonos else ["USD pendiente", "DOP pendiente"]
     filas = []
     for r in df.itertuples():
         dias = "" if pd.isna(r.Dias) else int(r.Dias)
@@ -387,8 +521,12 @@ def _tabla(df: pd.DataFrame, pagados: bool) -> str:
         if pagados:
             celdas.append(_celda(_fd(r.Pago) if r.Pago is not None else ""))
         rojo = (not pagados) and dias != "" and dias > DIAS_ROJO
-        celdas += [_celda(dias, "rojo" if rojo else "d"), _celda(_usd(r.USD) if _usd(r.USD) != "—" else ""),
-                   _celda(_dop(r.DOP) if _dop(r.DOP) != "—" else "")]
+        celdas.append(_celda(dias, "rojo" if rojo else "d"))
+        if abonos and not pagados:
+            celdas += _celdas_abono(r)
+        else:
+            celdas += [_celda(_usd(r.USD) if _usd(r.USD) != "—" else ""),
+                       _celda(_dop(r.DOP) if _dop(r.DOP) != "—" else "")]
         filas.append("<tr>" + "".join(celdas) + "</tr>")
     return ('<div class="tl-wrap"><table class="tl-tabla"><thead><tr>'
             + "".join(f"<th>{c}</th>" for c in cab) + "</tr></thead><tbody>" + "".join(filas)
@@ -439,7 +577,7 @@ def _lista_pagados(df: pd.DataFrame) -> str:
 def _tarjetas(pagados: pd.DataFrame, pend: pd.DataFrame) -> str:
     con_ambas = pagados[pagados["Dias"].notna()]
     prom = f"{con_ambas['Dias'].mean():.0f} d" if len(con_ambas) else "—"
-    total = (f"US$ {pend['USD'].sum():,.2f} · RD$ {pend['DOP'].sum():,.2f}")
+    total = (f"US$ {pend['RestanteUSD'].sum():,.2f} · RD$ {pend['RestanteDOP'].sum():,.2f}")
     t = lambda color, etq, val: (f'<div class="tl-t" style="background:{color};"><div class="e">{etq}</div>'
                                  f'<div class="n">{val}</div></div>')
     return ('<div class="tl-tarjetas">' + t("#17A2B8", "Pagados", len(pagados))
@@ -458,7 +596,7 @@ def _diagnostico(crudo: pd.DataFrame) -> None:
     qué encabezados no reconoció. Solo lo ven admin y Repuesto y Taller; sirve para
     separar 'el Sheet no tiene el dato' de 'la app no lo está leyendo'."""
     reconocidas = [COL_T_EMPRESA, COL_T_PROVEEDOR, COL_T_PRIORIDAD, COL_T_CLIENTE,
-                   COL_T_SOLICITUD, "DÍAS SIN PAGAR", COL_T_CORTE, COL_T_USD, COL_T_DOP]
+                   COL_T_SOLICITUD, "DÍAS SIN PAGAR", COL_T_CORTE, COL_T_USD, COL_T_DOP] + COLUMNAS_TALLER_ABONO
     with st.expander("Diagnóstico de lectura"):
         filas = []
         for c in reconocidas:
@@ -527,7 +665,8 @@ def panel_taller(puede_escribir: bool):
         if pend.empty:
             st.caption("No hay pendientes con esta selección.")
         else:
-            st.markdown(_tabla(ordenar_taller(pend), False), unsafe_allow_html=True)
+            con_abonos = any(c in datos["df"].columns for c in COLUMNAS_TALLER_ABONO)
+            st.markdown(_tabla(ordenar_taller(pend), False, con_abonos), unsafe_allow_html=True)
     if estatus in ("Todos", "Pagado"):
         st.markdown("**Pagados**")
         if pagados.empty:

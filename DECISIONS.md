@@ -344,3 +344,9 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 - **Pendiente (decisión de Dauris):** mostrar «último respaldo» dentro de la app. Tocaría el Sheet (una celda o pestaña) o la lectura; hoy no se hizo.
 - **Para volver atrás:** quitar el activador en Apps Script y borrar el archivo; no toca la app.
 
+50. **v5.44 (8 dic 2026): abonos (pagos parciales) en Repuesto y Taller.** Pedido y aprobado por Dauris (Opción 1: Monto, Abonado, Restante).
+- **Sheet:** columnas nuevas `ABONADO US` y `ABONADO RD$` (acumulado, lo escribe la app) y `RESTANTE US` / `RESTANTE RD$` (fórmulas de matriz en la fila 1: no escribir nada debajo; la app no las lee). `PENDIENTE US/RD$` es el monto original y no se reescribe.
+- **App:** pestaña «Registrar abono» (admin y taller). Rechaza un abono mayor que el restante, fechas futuras o anteriores a la solicitud y renglones con dato en la fecha de pago. Cuando no queda restante escribe la fecha de pago (la de ese abono). «Total por pagar» suma restantes. «Borrar abonos» corrige un error. Editar no admite un monto menor que lo abonado; «Vaciar renglón» borra también los abonos; «Agregar» no usa un renglón con abono.
+- **Historia por abono:** solo en la bitácora (`Log`), una línea por abono con su fecha. Se descartó una pestaña de historial: los renglones se identifican por número de fila y las filas vaciadas se reutilizan.
+- **Columnas opcionales:** sin ellas la sección se ve y funciona como antes.
+- **Límites:** un abono tecleado a mano en el Sheet no queda en la bitácora y no marca Pagado solo (sale un aviso en «Datos por revisar»). Si la bitácora falla (ver #47), el abono se guarda igual y su fecha se pierde.

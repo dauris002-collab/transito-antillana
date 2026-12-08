@@ -45,6 +45,10 @@ Columnas: la fuente de verdad son las constantes de `sheets_io.py` (`REQUIRED_CO
 
 El código de la vista (`declaraciones.py` y la lectura en `sheets_io.py`) se borró en la v5.35 (DECISIONS #40). Queda solo `scripts/generar_historico_plataforma.py`, herramienta local que la app no usa. Para recuperarla: revertir el commit de la v5.35.
 
+## Sheet de Repuesto y Taller: abonos (decisión #50)
+
+- `ABONADO US` / `ABONADO RD$`: opcionales, acumulado de pagos parciales. `RESTANTE US` / `RESTANTE RD$`: fórmulas del Sheet (`ARRAYFORMULA` en la fila 1) que la app ignora. La app lee `A1:Z5000`.
+
 ## Sheet de órdenes de compra (decisión #37)
 
 - Sheet aparte, la cuenta de servicio como EDITOR. Pestañas: `Órdenes` (llave: Orden de Compras), una pestaña POR RESPONSABLE (llave: Orden de Compras + Posición; sus nombres salen de `Listas → RESPONSABLE`) y, si existe, el `Desglose` heredado; `Instrucciones` y `Listas` no se leen como líneas. Columnas y alias en `ordenes.COLUMNAS_O` / `COLUMNAS_D` (23 columnas, dos «ESTATUS»: la 2.ª es `estatus2`).

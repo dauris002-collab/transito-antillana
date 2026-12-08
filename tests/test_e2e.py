@@ -421,6 +421,151 @@ def test_viewer_en_taller_no_tiene_formularios(libros):
     assert not [b for b in at.button if "Marcar pagado" in str(b.label) or str(b.label) == "Agregar"]
 
 
+# ------------------------------------------------ taller: abonos (v5.44)
+def _con_abonos(libros):
+    """Agrega al Sheet falso las columnas ABONADO US (13) y ABONADO RD$ (14).
+    Fila 2: US$ 1,500.50. Fila 3: RD$ 85,000 (solicitud hace 10 días)."""
+    t = libros.TALLER.hoja("Repuesto y Taller")
+    t.celdas[(1, 13)], t.celdas[(1, 14)] = "ABONADO US", "ABONADO RD$"
+    t.col_count = 14
+    return t
+
+
+def _v(at):
+    return at.session_state["taller_v"] if "taller_v" in at.session_state else 0
+
+
+def _abonar(at, fila, monto, moneda="DOP", fecha=None):
+    v = _v(at)
+    at.selectbox(key=f"tbo_sel_{v}").set_value(fila).run()
+    at.number_input(key=f"tbo_{moneda}_{v}_{fila}").set_value(monto)
+    if fecha:
+        at.date_input(key=f"tbo_fec_{v}_{fila}").set_value(fecha)
+    at.run()
+    at.button(key=f"tbo_ok_{v}_{fila}").click()
+    at.run()
+    sin_errores(at)
+    return at
+
+
+def _html(at):
+    return " ".join(m.value for m in at.markdown)
+
+
+def test_abono_parcial_se_suma_se_descuenta_y_queda_en_la_bitacora(libros):
+    t = _con_abonos(libros)
+    at = _abonar(_ir_taller("333333"), 3, 3500.0)
+    assert not at.error, [e.value for e in at.error]
+    assert t.real(3, 14) == 3500 and t.real(3, 9) == 85000, "el monto original no se reescribe"
+    assert t.real(3, 7) == "", "con restante sigue Pendiente"
+    assert "RD$ 81,500.00" in _html(at) and "− RD$ 3,500.00" in _html(at)
+    assert "RD$ 81,500.00</div>" in _html(at), "Total por pagar suma restantes"
+    _abonar(at, 3, 1500.0)
+    assert t.real(3, 14) == 5000, "los abonos se acumulan"
+    log = [str(x) for x in libros.LIBRO.hoja("Log").celdas.values()]
+    assert any("abono del " in x and "restante RD$ 80,000.00" in x for x in log)
+
+
+def test_abono_mayor_que_el_restante_o_antes_de_la_solicitud_no_escribe(libros):
+    from datetime import timedelta
+    t = _con_abonos(libros)
+    at = _abonar(_ir_taller("1111"), 3, 85000.01)
+    assert any("mayor que el restante" in e.value for e in at.error)
+    assert t.real(3, 14) in ("", None) and t.real(3, 7) == ""
+    at = _abonar(_ir_taller("1111"), 3, 100.0, fecha=HOY() - timedelta(days=11))
+    assert any("anterior a la solicitud" in e.value for e in at.error)
+    assert t.real(3, 14) in ("", None)
+
+
+def test_abono_que_salda_marca_pagado_con_la_fecha_del_abono(libros):
+    from datetime import timedelta
+    t = _con_abonos(libros)
+    t.celdas[(2, 13)] = 500.5
+    ayer = HOY() - timedelta(days=1)
+    at = _abonar(_ir_taller("333333"), 2, 1000.0, moneda="USD", fecha=ayer)
+    assert not at.error, [e.value for e in at.error]
+    assert t.real(2, 13) == 1500.5 and t.real(2, 7) == (ayer - sio.EPOCH_SHEETS).days
+
+
+def test_abono_se_rechaza_si_otro_cambio_el_abonado(libros):
+    t = _con_abonos(libros)
+    at = _ir_taller("1111")
+    v = _v(at)
+    at.selectbox(key=f"tbo_sel_{v}").set_value(3).run()
+    at.number_input(key=f"tbo_DOP_{v}_3").set_value(100.0).run()
+    t.celdas[(3, 14)] = 900.0                    # alguien lo teclea directo en el Sheet
+    at.button(key=f"tbo_ok_{v}_3").click()
+    at.run()
+    assert any("cambió en el Sheet" in e.value for e in at.error)
+    assert t.real(3, 14) == 900
+
+
+def test_quitar_abonos_editar_y_vaciar_respetan_el_abonado(libros):
+    t = _con_abonos(libros)
+    t.celdas[(3, 14)] = 3500.0
+    at = _ir_taller("1111")
+    v = _v(at)
+    at.selectbox(key=f"taller_sel_{v}").set_value(3).run()
+    at.number_input(key=f"ted_{v}_3_dop").set_value(3000.0)
+    boton(at, "Guardar cambios").click()
+    at.run()
+    assert any("no puede ser menor" in e.value for e in at.error)
+    assert t.real(3, 9) == 85000
+    at.number_input(key=f"ted_{v}_3_dop").set_value(90000.0)
+    boton(at, "Guardar cambios").click()
+    at.run()
+    assert t.real(3, 9) == 90000 and t.real(3, 14) == 3500, "editar no toca el abono"
+
+    v = _v(at)
+    at.selectbox(key=f"tbo_sel_{v}").set_value(3).run()
+    at.checkbox(key=f"tbo_del_ok_{v}_3").check().run()
+    at.button(key=f"tbo_del_{v}_3").click()
+    at.run()
+    sin_errores(at)
+    assert t.real(3, 14) == "" and t.real(3, 9) == 90000
+
+    t.celdas[(3, 14)] = 10.0
+    sio.invalidar_taller()                       # editado fuera de la app: releer
+    at = _ir_taller("1111")
+    v = _v(at)
+    at.selectbox(key=f"taller_sel_{v}").set_value(3).run()
+    at.checkbox(key=f"tel_ok_{v}_3").check().run()
+    at.button(key=f"tel_{v}_3").click()
+    at.run()
+    sin_errores(at)
+    assert t.real(3, 14) == "", "un renglón vaciado no deja abono para el siguiente"
+
+
+def test_agregar_no_reutiliza_un_renglon_con_abono(libros):
+    t = _con_abonos(libros)
+    t.celdas[(7, 14)] = 50.0                     # abono suelto en el primer renglón en blanco
+    at = _ir_taller("333333")
+    v = _v(at)
+    at.selectbox(key=f"tad_{v}_emp").set_value("Tecnicaribe")
+    at.text_input(key=f"tad_{v}_prov").set_value("Proveedor Nuevo")
+    at.number_input(key=f"tad_{v}_dop").set_value(100.0)
+    boton(at, "Agregar").click()
+    at.run()
+    sin_errores(at)
+    assert t.real(8, 2) == "Proveedor Nuevo" and t.real(7, 14) == 50
+
+
+def test_sin_columnas_de_abono_la_seccion_queda_como_antes(libros):
+    at = _ir_taller("1111")
+    sin_errores(at)
+    assert "DOP pendiente" in _html(at) and "Restante" not in _html(at)
+    assert not [s for s in at.selectbox if str(s.key).startswith("tbo_")]
+
+
+def test_viewer_ve_el_restante_pero_no_puede_abonar(libros):
+    t = _con_abonos(libros)
+    t.celdas[(3, 14)] = 3500.0
+    at = _ir_taller("2222")
+    sin_errores(at)
+    assert "RD$ 81,500.00" in _html(at)
+    assert not [b for b in at.button if str(b.label) in ("Registrar abono", "Borrar abonos")]
+
+
 # ----------------------------------------------------------- fallos de Google
 def test_fallo_de_lectura_muestra_mensaje_y_no_traza(libros):
     import fake_gspread

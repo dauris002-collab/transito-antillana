@@ -306,8 +306,9 @@ def html_cinta(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "", f
     """La ruta del embarque: Llegada → Declaración → Impuestos (o Entrega Provisional) → Adicionales → Almacén →
     Liquidado / Sin liquidar. `siguiente` ("Declaración" o "Almacén") marca el paso que el administrador puede dar."""
     cargo = cargo or {"impuestos": None, "adicionales": []}
-    if cargo.get("ep"):                 # entrega provisional: verde sin texto de pago (puede no estar pagada)
-        impuestos = ("Entrega Provisional", "ok", "", "")
+    if cargo.get("ep"):                 # entrega provisional: verde, cubierto con crédito (pagada o no)
+        impuestos = ("Entrega Provisional", "ok", "Cubierto con crédito",
+                     "Los impuestos se cubrieron con crédito (Entrega Provisional)")
     elif cargo["impuestos"] is None:    # sin ADUANAS en Pagos: gris; el ✓ sale al pagarse
         impuestos = ("Impuestos", "no", "", "")
     elif cargo["impuestos"]:

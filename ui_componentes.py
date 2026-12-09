@@ -43,7 +43,7 @@ from logica import (
 # ---------------------------------------------------------------------------
 # CONFIGURACIÓN GENERAL
 # ---------------------------------------------------------------------------
-VERSION_APP = "5.45"
+VERSION_APP = "5.46"
 
 
 VISTA_EN_PROCESO_PUERTO = "Puerto/Aeropuerto · Estatus"
@@ -1876,7 +1876,7 @@ def mostrar_dashboard(datos: dict):
             # El rol "compras" no ve Estatus de Pago: conserva el diagrama de siempre.
             cargos = None
             if rol != "compras":
-                cargos, aviso_cargos = tz.leer_cargos(datos)
+                cargos, aviso_cargos = tz.leer_cargos(datos, vista_puerto[COL_BL])
                 if aviso_cargos:
                     st.caption(aviso_cargos)
             _panel_en_proceso(vista_puerto, rol, contexto=VISTA_EN_PROCESO_PUERTO, cargos=cargos)

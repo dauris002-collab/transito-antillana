@@ -59,14 +59,25 @@ def liquidacion_de(fila):
     return (fecha, "") if fecha else (None, texto)
 
 
-def cargos_por_bl(df_pagos, entregas=()) -> dict:
+def fechas_liquidacion(df: pd.DataFrame) -> list:
+    """[date|None] de cada fila. Lee solo esa columna: convertir la tabla entera costaba más."""
+    if COL_FECHA_LIQUIDADO not in df.columns:
+        return [None] * len(df)
+    return [liquidacion_de({COL_FECHA_LIQUIDADO: v})[0] for v in df[COL_FECHA_LIQUIDADO]]
+
+
+def cargos_por_bl(df_pagos, entregas=(), bls=None) -> dict:
     """{clave_bl: {"impuestos": True|False|None, "nota": str, "adicionales": [(concepto, pagado)]}}.
 
     Un concepto está pagado si está cotejado (Conceptos_Pagados) o si el expediente está Pagado
     (mismo criterio que Estatus de Pago). Si el BL aparece en más de un sitio, algo solo cuenta
     como pagado cuando TODOS lo dan por pagado: el error cae del lado de mostrar pendiente.
-    `entregas` = [(bl, pagada, fecha_limite)] de Entrega Provisional (son impuestos a crédito)."""
+    `entregas` = [(bl, pagada, fecha_limite)] de Entrega Provisional (son impuestos a crédito).
+    `bls` limita el cálculo a esos BL (los que se van a dibujar): Pagos crece cada mes."""
     impuestos, notas, adicionales = {}, {}, {}
+    if df_pagos is not None and bls is not None and not df_pagos.empty:
+        pedidos = {clave_bl(b) for b in bls}
+        df_pagos = df_pagos[[clave_bl(b) in pedidos for b in df_pagos[COL_BL]]]
     registros = [] if df_pagos is None or df_pagos.empty else df_pagos.to_dict("records")
     for r in registros:
         clave = clave_bl(r.get(COL_BL, ""))
@@ -100,7 +111,7 @@ def cargos_por_bl(df_pagos, entregas=()) -> dict:
     }
 
 
-def leer_cargos(datos: dict) -> tuple:
+def leer_cargos(datos: dict, bls=None) -> tuple:
     """(cargos, aviso). Un fallo de Entrega Provisional no tumba la vista: se avisa que
     Impuestos puede estar incompleto."""
     entregas, aviso = [], ""
@@ -114,7 +125,7 @@ def leer_cargos(datos: dict) -> tuple:
             entregas = [(r.BL, bool(r.Pagado), r.Limite) for r in df.itertuples()]
     except Exception:  # noqa: BLE001
         aviso = "No se pudo leer Entrega Provisional: el estado de Impuestos puede estar incompleto."
-    return cargos_por_bl(datos.get("pagos"), entregas), aviso
+    return cargos_por_bl(datos.get("pagos"), entregas, bls), aviso
 
 
 def pendientes_de(cargo) -> list:
@@ -180,22 +191,22 @@ def html_estatus(fecha) -> str:
 def _paso(clase: str, nombre: str, valor: str, titulo: str = "", extra: str = "") -> str:
     marca = {"ok": "✓", "parcial": "½"}.get(clase, "")
     ayuda = f' title="{escape(titulo)}"' if titulo else ""
-    return (f'<div class="tz-paso {clase}"{ayuda}><span class="tz-ic">{marca}</span><b>{nombre}</b>'
-            f'<span class="v">{escape(valor)}</span>{extra}</div>')
+    texto = f'<span class="v">{escape(valor)}</span>' if valor else ""
+    return f'<div class="tz-paso {clase}"{ayuda}><span class="tz-ic">{marca}</span><b>{nombre}</b>{texto}{extra}</div>'
 
 
-def _paso_fecha(nombre: str, fecha) -> str:
+def _paso_fecha(nombre: str, fecha, pendiente: str = "Pendiente") -> str:
     if _hay(fecha):
         return _paso("ok", nombre, f"{fecha:%d/%m}", f"{fecha:%d/%m/%Y}")
-    return _paso("no", nombre, "Pendiente")
+    return _paso("no", nombre, pendiente)
 
 
 def html_riel(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "") -> str:
     """El riel de cinco pasos y, debajo, los adicionales (verde = pagado, rojo = pendiente).
     En celular el riel pasa a lista vertical y los adicionales quedan dentro de su paso."""
     cargo = cargo or {"impuestos": None, "nota": "", "adicionales": []}
-    if cargo["impuestos"] is None:
-        impuestos = _paso("no", "Impuestos", "Sin dato", "Sin monto de ADUANAS en Pagos")
+    if cargo["impuestos"] is None:   # sin ADUANAS en Pagos: solo en gris; el ✓ sale al pagarse
+        impuestos = _paso("no", "Impuestos", "")
     elif cargo["impuestos"]:
         impuestos = _paso("ok", "Impuestos", "Pagado")
     else:
@@ -207,14 +218,14 @@ def html_riel(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "") ->
         for c, pagado in conceptos)
     dentro = f'<div class="tz-chips">{chips}</div>' if chips else ""
     n, hechos = len(conceptos), sum(1 for _, pagado in conceptos if pagado)
-    if not n:
-        adicionales = _paso("no", "Adicionales", "Sin dato", "Sin conceptos adicionales en Pagos")
+    if not n:   # sin adicionales en Pagos: paso listo, sin texto (pedido de Dauris, v5.46)
+        adicionales = _paso("ok", "Adicionales", "")
     else:
         clase = "ok" if hechos == n else "parcial" if hechos else "falta"
         adicionales = _paso(clase, "Adicionales", f"{hechos} de {n}", extra=dentro)
 
     tipo = _texto_celda(tipo_recepcion)
-    ultimo = _paso("ok", "Almacén", tipo, "No entró a almacén propio") if tipo else _paso_fecha("Almacén", almacen)
+    ultimo = _paso("ok", "Almacén", tipo, "No entró a almacén propio") if tipo else _paso_fecha("Almacén", almacen, pendiente="")
 
     html = ('<div class="tz-riel">' + _paso_fecha("Llegada", llegada) + _paso_fecha("Declaración", declaracion)
             + impuestos + adicionales + ultimo + "</div>")

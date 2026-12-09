@@ -21,8 +21,7 @@ BASE_REF = os.environ.get("BASE_REF", "origin/main")
 
 # (patrón de la ruta del resultado, motivo). Vaciar esta lista cuando el cambio ya esté en la rama base.
 CAMBIOS_ESPERADOS = [
-    (r"^/enriquecer\[\d+\]/Fecha_Liquidado$", "v5.45: columna nueva de liquidación (DECISIONS #51)"),
-    (r"/sheet/Recibido \(Mes\)\[\d+\]$", "v5.45: 'Recibido (Mes)' gana la columna Fecha_Liquidado (vacía)"),
+    # Vacía: la columna de la v5.45 ya está en la rama base.
 ]
 
 

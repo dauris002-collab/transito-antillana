@@ -42,7 +42,17 @@ def test_sin_montos_no_se_afirma_nada():
     assert tz.cargos_por_bl(_pagos({"BL": "X", "Estado_Pago": "Pagado"})) == {}
     assert tz.cargos_por_bl(None) == {} and tz.pendientes_de(None) == []
     html = tz.html_riel(date(2026, 7, 31), None, None, None)
-    assert "Sin dato" in html and "Pagado" not in html and "tz-chip" not in html
+    assert '<div class="tz-paso no"><span class="tz-ic"></span><b>Impuestos</b></div>' in html, "gris, sin texto"
+    assert "Sin dato" not in html and "Pagado" not in html and "tz-chip" not in html
+
+
+def test_limitar_a_los_bl_en_pantalla_no_cambia_el_resultado():
+    df = _pagos({"BL": "ab-1", "DPH": "1"}, {"BL": "OTRO", "HIT": "2"}, {"BL": "AB-1", "ADUANAS": "3"})
+    todo = tz.cargos_por_bl(df)
+    assert tz.cargos_por_bl(df, bls=["AB-1"]) == {tz.clave_bl("AB-1"): todo[tz.clave_bl("AB-1")]}
+    assert tz.cargos_por_bl(df, bls=[]) == {}
+    assert tz.fechas_liquidacion(pd.DataFrame({"Fecha_Liquidado": ["2026-11-12", "", "SI"]})) == [date(2026, 11, 12), None, None]
+    assert tz.fechas_liquidacion(pd.DataFrame({"BL": ["a"]})) == [None]
 
 
 def test_bl_repetido_en_pagos_manda_lo_pendiente():
@@ -73,6 +83,14 @@ def test_riel_estados_y_escape():
     assert "31/07" in html and "1 de 2" in html and "tz-paso parcial" in html and "tz-paso falta" in html
     assert 'tz-chip si">✓ DPH' in html and 'tz-chip no">● HIT' in html
     assert "<i>" not in tz.html_riel(None, None, None, None, "<i>x</i>")
+
+
+def test_sin_adicionales_sale_listo_y_almacen_pendiente_sin_texto():
+    for cargo in (None, {"impuestos": True, "nota": "", "adicionales": []}):
+        html = tz.html_riel(date(2026, 7, 31), date(2026, 8, 1), None, cargo)
+        assert '<div class="tz-paso ok"><span class="tz-ic">✓</span><b>Adicionales</b></div>' in html
+        assert '<div class="tz-paso no"><span class="tz-ic"></span><b>Almacén</b></div>' in html
+        assert "tz-chip" not in html and "Pendiente" not in html
 
 
 # ------------------------------------------------------------ escritura

@@ -635,7 +635,7 @@ def _tabla_detalle(df: pd.DataFrame) -> pd.DataFrame:
         return pd.DataFrame(columns=["BL", "Descripción", "Modelo/Serie", "Cliente / Stock",
                                      "Cantidad", "Origen", "Fecha recibido", "Liquidación",
                                      "Fecha liquidado", "Categoría", "Registrado por"])
-    liquidados = [tz.liquidacion_de(r)[0] for r in df.to_dict("records")]
+    liquidados = tz.fechas_liquidacion(df)
     salida = pd.DataFrame({
         "BL": df.get(COL_BL, ""),
         "Descripción": df.get(COL_DESC, ""),
@@ -662,11 +662,8 @@ LIQUIDACION_POR_PAGINA = 10
 def _liquidacion_vista(df: pd.DataFrame, rol: str, datos: dict):
     """Pestaña «Liquidación» del Histórico: todo lo recibido (cualquier año y tipo), separado en
     sin liquidar y liquidado, con su trazabilidad. El administrador marca o quita la liquidación."""
-    cargos, aviso = tz.leer_cargos(datos)
     st.markdown(tz.CSS, unsafe_allow_html=True)
-    if aviso:
-        st.caption(aviso)
-    liquidado = pd.Series([tz.liquidacion_de(r)[0] is not None for r in df.to_dict("records")], index=df.index)
+    liquidado = pd.Series([f is not None for f in tz.fechas_liquidacion(df)], index=df.index, dtype=bool)
 
     k1, k2 = st.columns(2)
     k1.markdown(tarjeta_kpi("Sin liquidar", int((~liquidado).sum()), "#B91C1C"), unsafe_allow_html=True)
@@ -690,7 +687,11 @@ def _liquidacion_vista(df: pd.DataFrame, rol: str, datos: dict):
         st.session_state["hist_liq_n"] = LIQUIDACION_POR_PAGINA
     n = st.session_state.get("hist_liq_n", LIQUIDACION_POR_PAGINA)
 
-    for fila in vista.head(n).to_dict("records"):
+    pagina = vista.head(n)
+    cargos, aviso = tz.leer_cargos(datos, pagina[COL_BL])
+    if aviso:
+        st.caption(aviso)
+    for fila in pagina.to_dict("records"):
         bl = str(fila.get(COL_BL, "")).strip()
         categoria = str(fila.get("Categoria_Origen", "")).strip()
         cargo = cargos.get(clave_bl(bl))

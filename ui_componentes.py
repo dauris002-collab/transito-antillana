@@ -16,6 +16,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from ui_encabezado import encabezado_html, limpiar_filtro, selectbox_sincronizado, valor_previo
+import trazabilidad as tz
 
 from sheets_io import (
     CACHE_TTL, CATEGORIAS, COL_ACTUALIZACION, COL_ACTUALIZADO_POR, COL_BL, COL_CANT,
@@ -33,7 +34,7 @@ from logica import (
     ICONO_ALMACEN, ICONO_ETAPA, PALETA_PAISES, SEMANAS_HORIZONTE, STATUS_COLOR,
     STATUS_ORDER, UMBRAL_PROXIMO,
     _cumple_filtro_puerto, _en_proceso, _etiquetas_desambiguadas, _etiqueta_mes_eta, _lleno,
-    clave_fila, contar_recibidas_mes, enriquecer, es_aereo,
+    clave_bl, clave_fila, contar_recibidas_mes, enriquecer, es_aereo,
     esc, etiqueta_etapa, fechas_flujo_de_fila, formato_corto, lugar_de,
     ordenar_vista, resumen_atraso_puerto, texto_dias, texto_estado,
 )
@@ -42,7 +43,7 @@ from logica import (
 # ---------------------------------------------------------------------------
 # CONFIGURACIÓN GENERAL
 # ---------------------------------------------------------------------------
-VERSION_APP = "5.44"
+VERSION_APP = "5.45"
 
 
 VISTA_EN_PROCESO_PUERTO = "Puerto/Aeropuerto · Estatus"
@@ -1150,14 +1151,19 @@ def _panel_correccion(fila, clave: str, bl: str, categoria: str, declarado: bool
                 _listo(ok, mensaje, "Llegada deshecha")
 
 
-def _panel_en_proceso(df: pd.DataFrame, rol: str, contexto: str):
+def _panel_en_proceso(df: pd.DataFrame, rol: str, contexto: str, cargos: dict = None):
     """Un diagrama por embarque, siempre visible. El admin avanza con un solo
     botón (la etapa siguiente, que es el 95% de los casos) y corrige fechas o
     retrocede desde el desplegable, que es lo raro.
 
     'contexto' identifica desde dónde se llama: el mismo embarque puede aparecer
-    en más de una vista y sin esto las claves de sus widgets chocan."""
+    en más de una vista y sin esto las claves de sus widgets chocan.
+
+    Con `cargos` (ver trazabilidad.leer_cargos) cada embarque muestra la trazabilidad
+    de cinco pasos y su estatus de liquidación; con None, el diagrama de siempre."""
     es_admin = rol == "admin"
+    if cargos is not None:
+        st.markdown(tz.CSS, unsafe_allow_html=True)
     filtro_activo = st.session_state.get(f"filtro_puerto_{_slug_css(contexto)}", "todos")
     df = df.copy()
     # Con el filtro en "todos" (el estado por defecto) _cumple_filtro_puerto()
@@ -1194,13 +1200,22 @@ def _panel_en_proceso(df: pd.DataFrame, rol: str, contexto: str):
         raro = str(fila.get("FlujoRaro", "") or "").strip()
         cliente = str(fila.get(COL_CLIENTE_STOCK, "") or "").strip()
 
+        lado = f'<span class="flujo-desc">{esc(categoria)}</span>'
+        if cargos is None:
+            diagrama = html_flujo(fechas_flujo_de_fila(fila), etapa, es_aerea=es_aerea)
+        else:
+            cargo = cargos.get(clave_bl(bl))
+            fechas = fechas_flujo_de_fila(fila)
+            diagrama = tz.html_riel(fechas[ETAPAS_PUERTO[0]], fechas[ETAPAS_PUERTO[1]], None, cargo)
+            lado = f'<div class="tz-lado">{tz.html_estatus(tz.liquidacion_de(fila)[0])}{lado}</div>'
+
         st.markdown(
             f'<div class="flujo-cabeza"><div><span class="flujo-bl">{esc(bl) if bl else "(sin BL)"} '
             f'{marca_dup}</span>'
             f'<div class="flujo-que">{esc(fila[COL_DESC]) or "—"}</div>'
             f'<div class="flujo-cli"><b>Cliente:</b> {esc(cliente) if cliente else "—"}</div></div>'
-            f'<span class="flujo-desc">{esc(categoria)}</span></div>'
-            + html_flujo(fechas_flujo_de_fila(fila), etapa, es_aerea=es_aerea)
+            f'{lado}</div>'
+            + diagrama
             + html_contadores(fila)
             + (f'<div class="alerta-fila" style="color:#B45309;font-weight:600;">⚠ {esc(alerta)}</div>'
                if alerta else "")
@@ -1217,6 +1232,8 @@ def _panel_en_proceso(df: pd.DataFrame, rol: str, contexto: str):
             else:
                 _paso_almacen(fila, clave, bl, categoria)
             _panel_correccion(fila, clave, bl, categoria, declarado, es_aerea)
+            if cargos is not None:
+                tz.control_liquidacion(fila, clave, categoria, categoria, cargo)
         st.divider()
 
     if len(orden) > TOPE_PROCESO:
@@ -1856,7 +1873,13 @@ def mostrar_dashboard(datos: dict):
                         unsafe_allow_html=True)
             html_atraso_puerto(vista_puerto, contexto=VISTA_EN_PROCESO_PUERTO)
             st.divider()
-            _panel_en_proceso(vista_puerto, rol, contexto=VISTA_EN_PROCESO_PUERTO)
+            # El rol "compras" no ve Estatus de Pago: conserva el diagrama de siempre.
+            cargos = None
+            if rol != "compras":
+                cargos, aviso_cargos = tz.leer_cargos(datos)
+                if aviso_cargos:
+                    st.caption(aviso_cargos)
+            _panel_en_proceso(vista_puerto, rol, contexto=VISTA_EN_PROCESO_PUERTO, cargos=cargos)
             return
 
         sub = df_transito if seleccion == "Todos" else df_transito[df_transito["Categoria"] == seleccion]

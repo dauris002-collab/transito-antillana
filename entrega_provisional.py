@@ -332,6 +332,13 @@ def ordenar_pendientes(df: pd.DataFrame) -> pd.DataFrame:
     return df.loc[clave.sort_values(["s", "d", "f"]).index]
 
 
+def tiempo_promedio_pago(pagados: pd.DataFrame):
+    """(días promedio, n) entre la llegada y el pago realizado, igual que en Pagos de embarques
+    (DECISIONS #19 y #32: un pago anterior a la llegada cuenta como 0). Sin ambas fechas, no cuenta."""
+    dias = [max(0, (r.Pago - r.Llegada).days) for r in pagados.itertuples() if _hay(r.Pago) and _hay(r.Llegada)]
+    return (sum(dias) / len(dias), len(dias)) if dias else (None, 0)
+
+
 def total_por_pagar(pend: pd.DataFrame) -> float:
     return float(pend["DOP"].fillna(0).sum()) if len(pend) else 0.0
 
@@ -369,7 +376,7 @@ _CSS = (
     " text-align:center; }"
     ".ep-val { font-size:1.2rem; font-weight:800; color:#111827; display:block; text-align:center; }"
     ".ep-val.f { font-size:0.95rem; } .ep-val.rojo { color:#B91C1C; }"
-    ".ep-tarjetas { display:grid; grid-template-columns:repeat(2,1fr); gap:1rem; margin:0.4rem 0 0.8rem; }"
+    ".ep-tarjetas { display:grid; grid-template-columns:repeat(3,1fr); gap:1rem; margin:0.4rem 0 0.8rem; }"
     ".ep-t { color:#fff; border-radius:14px; min-height:92px; display:flex; flex-direction:column;"
     " align-items:center; justify-content:center; padding:14px 10px; text-align:center;"
     " box-shadow:0 2px 8px rgba(17,24,39,0.12); }"
@@ -453,10 +460,12 @@ def _tarjeta(r) -> str:
             + f'<div class="ep-totales">{"".join(totales)}</div></div>')
 
 
-def _tarjetas_resumen(pend: pd.DataFrame) -> str:
+def _tarjetas_resumen(pend: pd.DataFrame, pagados: pd.DataFrame) -> str:
     t = lambda color, etq, val: (f'<div class="ep-t" style="background:{color};"><div class="e">{etq}</div>'
                                  f'<div class="n">{val}</div></div>')
+    promedio, _n = tiempo_promedio_pago(pagados)
     return ('<div class="ep-tarjetas">' + t("#2E86DE", "Pendientes", len(pend))
+            + t("#B45309", "Tiempo promedio de pago", "—" if promedio is None else f"{promedio:.0f} d")
             + t("#0C447C", "Total por pagar", _dop(total_por_pagar(pend))) + "</div>")
 
 
@@ -538,9 +547,11 @@ def panel_entrega_provisional(es_admin: bool, token: str = ""):
         vista = vista[vista["Limite"].apply(lambda d: _hay(d) and _clave_mes(d) == mes)]
 
     pend, pagados = vista[~vista["Pagado"]], vista[vista["Pagado"]]
-    st.markdown(_tarjetas_resumen(pend), unsafe_allow_html=True)
+    st.markdown(_tarjetas_resumen(pend, pagados), unsafe_allow_html=True)
+    n_promedio = tiempo_promedio_pago(pagados)[1]
     st.caption("Días de retraso: desde la fecha de vencimiento hasta hoy, o hasta el pago realizado. "
-               f"En rojo con más de {DIAS_ROJO_EP}. Pagado = tiene fecha en {COL_PAGADO}.")
+               f"En rojo con más de {DIAS_ROJO_EP}. Pagado = tiene fecha en {COL_PAGADO}. "
+               f"Tiempo promedio de pago: de la llegada al pago ({n_promedio} pagada(s) con ambas fechas).")
 
     if estatus in ("Todos", "Pendiente"):
         if pend.empty:

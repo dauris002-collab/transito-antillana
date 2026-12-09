@@ -30,19 +30,20 @@ from sheets_io import (
     actualizar_embarque, ahora_rd, append_row, append_rows_bulk, es_llego_si,
     corregir_fechas_recibido, es_numero, get_spreadsheet, hoy_rd, invalidar_caches, normalizar_etas,
     parsear_fecha, quitar_de_recibido, registrar_log, sincronizar_pagos_con_transito,
-    sla_etapas, validar_eta_confirmado,
+    sla_etapas, validar_eta_confirmado, RECIBIDO_SHEET,
 )
 from logica import (
     CATEGORIAS_CON_CLIENTE_STOCK, CATEGORIAS_CON_MODELO, CATEGORIAS_CON_OC_EE,
     EMPRESA_POR_CATEGORIA, EMPRESAS_POR_CATEGORIA_FILA,
     EST_SIN_FECHA, ETIQUETA_CORTA_ETAPA, _columna_fechas, _etiquetas_desambiguadas,
-    analizar_eta, canonizar_empresa, esc,
+    analizar_eta, canonizar_empresa, clave_bl, clave_fila, esc,
 )
 from ui_componentes import (
     COLOR_RECIBIDAS_MES, COLOR_TOTAL, VERSION_APP, _df_a_excel,
     _enriquecer_cacheado, tarjeta_kpi,
 )
 from ui_encabezado import avisar_tras_recarga
+import trazabilidad as tz
 
 
 # ---------------------------------------------------------------------------
@@ -632,8 +633,9 @@ def _tabla_detalle(df: pd.DataFrame) -> pd.DataFrame:
     """Vista legible del histórico, con la fecha ya formateada en español."""
     if df.empty:
         return pd.DataFrame(columns=["BL", "Descripción", "Modelo/Serie", "Cliente / Stock",
-                                     "Cantidad", "Origen", "Fecha recibido", "Categoría",
-                                     "Registrado por"])
+                                     "Cantidad", "Origen", "Fecha recibido", "Liquidación",
+                                     "Fecha liquidado", "Categoría", "Registrado por"])
+    liquidados = [tz.liquidacion_de(r)[0] for r in df.to_dict("records")]
     salida = pd.DataFrame({
         "BL": df.get(COL_BL, ""),
         "Descripción": df.get(COL_DESC, ""),
@@ -642,6 +644,8 @@ def _tabla_detalle(df: pd.DataFrame) -> pd.DataFrame:
         "Cantidad": df.get(COL_CANT, ""),
         "Origen": df.get(COL_PAIS, ""),
         "Fecha recibido": [f"{f.day:02d} {MESES_ES_CORTO[f.month]} {f.year}" for f in df["FechaParsed"]],
+        "Liquidación": ["Liquidado" if f else "Sin liquidar" for f in liquidados],
+        "Fecha liquidado": [f"{f:%d/%m/%Y}" if f else "—" for f in liquidados],
         "Categoría": df.get("Categoria_Origen", ""),
         "Días puerto→almacén": df.get("CicloPuertoAlmacen", ""),
         "Días llegada→declaración": df.get("CicloLlegadaDeclaracion", ""),
@@ -650,6 +654,71 @@ def _tabla_detalle(df: pd.DataFrame) -> pd.DataFrame:
         "Registrado por": df.get("Registrado_Por", ""),
     })
     return salida.reset_index(drop=True)
+
+
+LIQUIDACION_POR_PAGINA = 10
+
+
+def _liquidacion_vista(df: pd.DataFrame, rol: str, datos: dict):
+    """Pestaña «Liquidación» del Histórico: todo lo recibido (cualquier año y tipo), separado en
+    sin liquidar y liquidado, con su trazabilidad. El administrador marca o quita la liquidación."""
+    cargos, aviso = tz.leer_cargos(datos)
+    st.markdown(tz.CSS, unsafe_allow_html=True)
+    if aviso:
+        st.caption(aviso)
+    liquidado = pd.Series([tz.liquidacion_de(r)[0] is not None for r in df.to_dict("records")], index=df.index)
+
+    k1, k2 = st.columns(2)
+    k1.markdown(tarjeta_kpi("Sin liquidar", int((~liquidado).sum()), "#B91C1C"), unsafe_allow_html=True)
+    k2.markdown(tarjeta_kpi("Liquidados", int(liquidado.sum()), COLOR_RECIBIDAS_MES), unsafe_allow_html=True)
+    st.write("")
+    c1, c2 = st.columns([1, 2])
+    ver = c1.radio("Mostrar", ["Sin liquidar", "Liquidados"], horizontal=True, key="hist_liq_ver")
+    busqueda = c2.text_input("Buscar", key="hist_liq_busca", placeholder="BL, descripción, modelo o cliente…")
+
+    vista = df[liquidado if ver == "Liquidados" else ~liquidado]
+    if busqueda and busqueda.strip():
+        vista = vista[vista["Buscar"].str.contains(_norm(busqueda), regex=False, na=False)]
+    if vista.empty:
+        st.info("No hay embarques con esta selección.")
+        return
+    vista = vista.iloc[::-1]   # lo recibido más reciente primero
+
+    firma = (ver, busqueda)
+    if st.session_state.get("hist_liq_firma") != firma:
+        st.session_state["hist_liq_firma"] = firma
+        st.session_state["hist_liq_n"] = LIQUIDACION_POR_PAGINA
+    n = st.session_state.get("hist_liq_n", LIQUIDACION_POR_PAGINA)
+
+    for fila in vista.head(n).to_dict("records"):
+        bl = str(fila.get(COL_BL, "")).strip()
+        categoria = str(fila.get("Categoria_Origen", "")).strip()
+        cargo = cargos.get(clave_bl(bl))
+        llegada = (parsear_fecha(fila.get(COL_FECHA_LLEGADA_PUERTO, ""))
+                   or parsear_fecha(fila.get(COL_ETA, "")))
+        almacen = parsear_fecha(fila.get(COL_FECHA_ALMACEN, ""))
+        dias = fila.get("CicloPuertoAlmacen")
+        meta = " · ".join(t for t in (
+            esc(categoria),
+            f"{int(dias)} días puerto→almacén" if es_numero(dias) and not pd.isna(dias) else "") if t)
+        st.markdown(
+            f'<div class="tz-cab"><div><span class="flujo-bl">{esc(bl)}</span>'
+            f'<div class="flujo-que">{esc(fila.get(COL_DESC, "")) or "—"}</div>'
+            f'<span class="flujo-desc">{meta}</span></div>'
+            f'<div class="tz-lado">{tz.html_estatus(tz.liquidacion_de(fila)[0])}</div></div>'
+            + tz.html_riel(llegada, parsear_fecha(fila.get(COL_FECHA_DECLARACION, "")), almacen, cargo,
+                           fila.get("Tipo_Recepcion", "")),
+            unsafe_allow_html=True,
+        )
+        if rol == "admin":
+            tz.control_liquidacion(fila, clave_fila("hist_liq", bl, fila.get("FilaSheet", "")),
+                                   RECIBIDO_SHEET, categoria, cargo)
+        st.divider()
+
+    if len(vista) > n and st.button(f"Mostrar más ({len(vista) - n} restantes)", key="hist_liq_mas",
+                                    width="stretch"):
+        st.session_state["hist_liq_n"] = n + LIQUIDACION_POR_PAGINA
+        st.rerun()
 
 
 def mostrar_historico(datos: dict, rol: str):
@@ -681,7 +750,11 @@ def mostrar_historico(datos: dict, rol: str):
     vistas = [("Almacén", "", "", ~tipo.isin(["Venta CIF", "Enviado al Cliente"])),
               ("Venta CIF", "_cif", "_cif", tipo == "Venta CIF"),
               ("Enviado al Cliente", "_cliente", "_cliente", tipo == "Enviado al Cliente")]
-    pestanas = st.tabs([f"{nombre} · {int(m.sum())}" for nombre, _, _, m in vistas])
+    # «Liquidación» no lleva conteo en el rótulo: si cambiara al marcar uno, la app volvería a la
+    # primera pestaña.
+    pestanas = st.tabs([f"{nombre} · {int(m.sum())}" for nombre, _, _, m in vistas] + ["Liquidación"])
+    with pestanas[-1]:
+        _liquidacion_vista(df, rol, datos)
     for pestana, (nombre, sfx, arch, mascara) in zip(pestanas, vistas):
         with pestana:
             df_t = df[mascara]

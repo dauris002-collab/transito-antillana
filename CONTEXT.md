@@ -17,6 +17,7 @@ Despliegue: Streamlit Community Cloud, gratis, rama `main` [D]. No hay README.
 calentador.py    hilo que mantiene calientes las lecturas (v5.43); lo arranca app.py.
 sheets_io.py     constantes de columnas/pestañas, acceso a Sheets, caché, reintentos, bitácora. No importa módulos propios.
   ← logica.py        reglas de negocio puras, sin Streamlit.
+  ← trazabilidad.py  riel de 5 pasos y liquidación manual (v5.45); lo usan ui_componentes y vistas_admin.
   ← ui_componentes.py  HTML/CSS, dashboard, ficha del embarque.
   ← vistas_admin.py · pagos.py · analitica.py
   ← app.py           login, sesión, navegación.
@@ -37,6 +38,7 @@ Pestañas que usa la app [L]:
 Columnas: la fuente de verdad son las constantes de `sheets_io.py` (`REQUIRED_COLUMNS`, `ALL_COLUMNS`, `OPCIONALES_CATEGORIA`, `COLUMNAS_RECIBIDO`, `COLUMNAS_PAGOS`, `COLUMNAS_LOG`, `CONCEPTOS_PAGO`, `MONEDA_CONCEPTO`). Los encabezados se comparan sin distinguir acentos, mayúsculas, espacios, guion bajo ni barra.
 - Obligatorias en cada categoría: `BL`, `Descripcion`, `Cantidad`, `Pais_Origen`, `Llegada a Puerto (ETA)`.
 - Opcionales por categoría (la app solo crea la columna si el dato trae valor): `Modelo_Serie`, `Fecha_Salida`, `OC`, `EE`, `CLIENTE / STOCK`, `Empresa` (v5.0; solo se llena en General, Aéreos, Carga Suelta y Consolidados; en las demás categorías la empresa sale de la categoría y esa columna se ignora).
+- `Fecha_Liquidado` (v5.45): en las categorías y en `Recibido (Mes)`. Con fecha = liquidado; vacío o texto que no es fecha = sin liquidar. La app la crea al marcar o archivar y viaja con el embarque.
 - Del flujo: `¿Llegó? SI/NO`, `Fecha_Declaracion`, `Via_Transporte`, `Fecha_Actualizacion`, `Actualizado_Por`. `Dias en puerto` existe en el Sheet pero la app lo calcula en vivo y no lo escribe.
 - Pagos: una fila por BL; 13 conceptos con moneda fija por columna; además `Empresa`, `Estado_Pago`, `Prioridad`, `Fecha_SinMora`, `Fecha_PagoRealizado`, `PagoRealizado_USD/DOP`, `Llegada`.
 - [?] Fila 1 real de cada pestaña: no se puede leer desde el código. Pegarla aquí.
@@ -78,8 +80,9 @@ El código de la vista (`declaraciones.py` y la lectura en `sheets_io.py`) se bo
 - Etapas activas: 2 (Llegada a puerto; Recepción y declaración). "Recibido en almacén" no es etapa: es la acción de archivar a `Recibido (Mes)`.
 - `¿Llegó?` vacío ≠ `NO`. Con `SI`, el ETA vale como fecha real de llegada.
 - Pagado = `Estado_Pago` dice "Pagado" O hay fecha en `Fecha_PagoRealizado` (`logica.py:719-720`).
-- KPIs y totales de Pagos usan solo expedientes con montos (`TieneMontos`); los demás se cuentan aparte en un aviso (`pagos.py:534-556`).
+- KPIs y totales de Pagos usan solo expedientes con montos (`TieneMontos`); los demás no entran (desde la v5.45 ya no se muestra el aviso con cuántos son).
 - `Prioridad` 1-4; vacío queda debajo de todos, no equivale a 4.
+- Trazabilidad (v5.45, DECISIONS #51): vista Puerto/Aeropuerto e Histórico → Liquidación. «Liquidado» es manual; no se deduce de pagos ni de almacén.
 
 ## Pruebas (v5.11–v5.12, nov 2026) — cómo correrlas: VERIFICAR.md
 
@@ -87,6 +90,7 @@ Todo corre sin red y sin credenciales, contra un Google Sheet falso en memoria (
 - `tests/test_e2e.py` — punta a punta: levanta la app completa (`app.py`) y recorre login por rol, cada sección, alta → llegada → declaración → almacén → reversa, correcciones, editar, eliminar, carga masiva, Pagos, Repuesto y Taller, fallos de Google (403/429/503) y 12 Sheets con datos sucios al azar.
 - `tests/test_propiedades.py` — propiedades con entradas generadas (Hypothesis): fechas, montos, estado, orden del flujo, pagos y escrituras (una acción solo toca su fila; reintentar no duplica).
 - `tests/test_diferencial.py` — las mismas entradas por la rama base y por la versión en trabajo; toda diferencia debe estar declarada en `CAMBIOS_ESPERADOS`.
+- `tests/test_trazabilidad.py` — riel, liquidación (marcar, quitar, archivar, revertir) y tiempo promedio de Entrega Provisional.
 - `tests/navegador.py` (opcional) — servidor Streamlit real + Chrome sin ventana, con capturas de escritorio y celular.
 - SIN pruebas, porque no se pueden hacer desde aquí: el Google Sheet real (permisos, cuotas, formatos y fórmulas reales), Apps Script, los secrets y el despliegue en Streamlit Cloud.
 

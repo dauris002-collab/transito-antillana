@@ -13,6 +13,11 @@ HOY = sio.hoy_rd
 PUERTO = "Puerto/Aeropuerto · Estatus"
 
 
+def _ficha(clase, nombre, marca="", valor=""):
+    texto = f"<em>{valor}</em>" if valor else ""
+    return f'<div class="tz-ficha {clase}"><span class="tz-ic">{marca}</span><span>{nombre}{texto}</span></div>'
+
+
 def test_la_columna_es_la_misma_en_los_dos_modulos():
     assert tz.COL_FECHA_LIQUIDADO == sio.COL_FECHA_LIQUIDADO
     assert tz.COL_FECHA_LIQUIDADO in sio.OPCIONALES_CATEGORIA and tz.COL_FECHA_LIQUIDADO in sio.COLUMNAS_RECIBIDO
@@ -42,8 +47,8 @@ def test_sin_montos_no_se_afirma_nada():
     assert tz.cargos_por_bl(_pagos({"BL": "X", "Estado_Pago": "Pagado"})) == {}
     assert tz.cargos_por_bl(None) == {} and tz.pendientes_de(None) == []
     html = tz.html_riel(date(2026, 7, 31), None, None, None)
-    assert '<div class="tz-paso no"><span class="tz-ic"></span><b>Impuestos</b></div>' in html, "gris, sin texto"
-    assert "Sin dato" not in html and "Pagado" not in html and "tz-chip" not in html
+    assert _ficha("no", "Impuestos") in html, "gris, sin texto"
+    assert "Sin dato" not in html and "Pagado" not in html and '<div class="tz-rot">Pagos</div>' in html
 
 
 def test_limitar_a_los_bl_en_pantalla_no_cambia_el_resultado():
@@ -68,8 +73,8 @@ def test_entrega_provisional_sale_en_verde_pagada_o_no():
         assert cargo["impuestos"] is True and cargo["ep"]
         assert tz.pendientes_de(cargo) == ["DPH"]          # los adicionales siguen su propia regla
         html = tz.html_riel(None, None, None, cargo)
-        assert '<span class="tz-ic">✓</span><b>Entrega Provisional</b></div>' in html
-        assert "<b>Impuestos</b>" not in html and "vence" not in html
+        assert _ficha("ep", "Entrega Provisional", "✓") in html
+        assert "Impuestos" not in html and "vence" not in html and "Pagos · 1 de 2" in html
 
 
 def test_liquidacion_de():
@@ -82,19 +87,36 @@ def test_liquidacion_de():
 
 
 def test_riel_estados_y_escape():
-    cargo = {"impuestos": False, "adicionales": [("DPH", True), ("HIT", False)]}
+    cargo = {"impuestos": False, "adicionales": [("DPH", True), ("GESTION ADUANAL", False)]}
     html = tz.html_riel(date(2026, 7, 31), date(2026, 8, 1), None, cargo)
-    assert "31/07" in html and "1 de 2" in html and "tz-paso parcial" in html and "tz-paso falta" in html
-    assert 'tz-chip si">✓ DPH' in html and 'tz-chip no">● HIT' in html
-    assert "<i>" not in tz.html_riel(None, None, None, None, "<i>x</i>")
+    assert "31/07" in html and "01/08" in html and "Pagos · 1 de 3" in html
+    assert _ficha("falta", "Impuestos") in html and _ficha("ok", "DPH", "✓") in html
+    assert _ficha("falta", "Gestión aduanal") in html
+    assert "<i>x</i>" not in tz.html_riel(None, None, None, None, "<i>x</i>")
+    cabeza = tz.html_cabeza("<b>", ("<i>", "", float("nan"), "Aéreos"), None)
+    assert "<b>" not in cabeza and "&lt;i&gt; · Aéreos</div>" in cabeza
 
 
-def test_sin_adicionales_sale_listo_y_almacen_pendiente_sin_texto():
+def test_impuestos_pagado_y_sin_adicionales():
     for cargo in (None, {"impuestos": True, "adicionales": []}):
         html = tz.html_riel(date(2026, 7, 31), date(2026, 8, 1), None, cargo)
-        assert '<div class="tz-paso ok"><span class="tz-ic">✓</span><b>Adicionales</b></div>' in html
-        assert '<div class="tz-paso no"><span class="tz-ic"></span><b>Almacén</b></div>' in html
-        assert "tz-chip" not in html and "Pendiente" not in html
+        assert _ficha("ok", "Adicionales", "✓") in html, "listo, sin mensaje de pago"
+        assert '<div class="tz-hito no"><span class="tz-nodo"></span><b>Almacén</b><small></small></div>' in html
+        assert "Pendiente" not in html
+    html = tz.html_riel(None, None, None, {"impuestos": True, "adicionales": []})
+    assert _ficha("ok", "Impuestos", "✓", "Pagado") in html and "Pagos · 1 de 1" in html
+
+
+def test_nodo_de_donde_esta_la_carga():
+    est = {"aerea": True, "notas": [("18 días", "mal"), ("8 sin retirar", "ojo")]}
+    html = tz.html_riel(date(2026, 11, 20), date(2026, 11, 30), None, None, estancia=est)
+    assert html.index("Declaración") < html.index("En aeropuerto") < html.index("Almacén")
+    assert '<span class="mal">18 días</span>' in html and '<span class="ojo">8 sin retirar</span>' in html
+    est = {"aerea": False, "notas": [("2 días", ""), ("sin declarar", "")]}
+    html = tz.html_riel(date(2026, 11, 20), None, None, None, estancia=est)
+    assert html.index("Llegada") < html.index("En puerto") < html.index("Declaración"), "falta declarar"
+    assert "En aeropuerto" not in html
+    assert "aqui" not in tz.html_riel(date(2026, 11, 20), None, None, None), "en el Histórico no hay nodo actual"
 
 
 # ------------------------------------------------------------ escritura
@@ -183,7 +205,9 @@ def test_puerto_muestra_la_trazabilidad(libros):
     sin_errores(at)
     html = _md(at)
     assert 'class="tz-riel"' in html and "Sin liquidar" in html
-    assert 'tz-chip no">● DPH' in html, "MON-PUERTO debe DPH"
+    assert _ficha("falta", "DPH") in html, "MON-PUERTO debe DPH"
+    assert "En puerto" in html or "En aeropuerto" in html
+    assert "Duración del tránsito" not in html
     assert not [b for b in at.button if "liquidado" in str(b.label).lower()], "el viewer no marca"
 
 

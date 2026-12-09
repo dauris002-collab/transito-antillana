@@ -373,3 +373,14 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 - **Costo aceptado:** un filtro dentro de un fragmento usa la última lectura y no renueva el reloj de sesión (como ya pasaba en Pagos); cambiar de sección o «↻ Actualizar» sí. Toda escritura sigue recargando la app entera.
 - **Descartado:** armar el formulario «Marcar como liquidado» solo al abrirlo (medido: ~5 ms menos por página y ~150 ms más en cada apertura).
 - **Sin verificar:** latencia en Community Cloud y el Sheet real.
+
+54. **v5.48 (8 dic 2026): sin «Pendiente» en los pasos en rojo (ajusta #51).** Pedido de Dauris: el rojo ya lo dice. «1 de 2» en Adicionales se mantiene.
+
+55. **v5.49 (8 dic 2026): tarjeta «Rastreador» en Puerto/Aeropuerto e Histórico → Liquidación (reemplaza el riel de #51; las reglas de pago de #51 a #54 no cambian).** Diseño 7 elegido por Dauris.
+- **Pista:** Llegada → Declaración → «En puerto / En aeropuerto» → Almacén. Si falta declarar, el nodo actual va antes de Declaración. El nodo actual dice los días y «sin retirar» o «sin declarar», con los mismos umbrales de color de los contadores. En el Histórico no hay nodo actual.
+- **Pagos:** ficha Impuestos (✓ «Pagado», rojo, o gris sin ADUANAS) o «Entrega Provisional» en verde; luego una ficha por adicional, o «Adicionales ✓» si no hay. «Pagos · N de M» cuenta conceptos, no montos, y la Entrega Provisional cuenta como cubierta.
+- **Acciones (admin):** fecha, destino (lista; antes un desplegable aparte), confirmar y «Más» (Corregir fechas y Marcar como liquidado).
+- **Se quita de la tarjeta:** «Duración del tránsito» (sigue en el detalle del embarque) y la alerta que repetía el nodo. Se avisa solo si la salida es posterior a la llegada.
+- **No cambia:** la pestaña «En Puerto» de cada categoría ni la vista del rol `compras`.
+- **Sin verificar:** el Sheet real y Community Cloud.
+

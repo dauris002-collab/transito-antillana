@@ -113,7 +113,7 @@ def test_flujo_completo_alta_llegada_declaracion_almacen_reversa(libros):
 
     # Recepción en almacén: archiva
     ver_puerto(at)
-    [b for b in at.button if "Confirmar recepción en almacén" in str(b.label)
+    [b for b in at.button if "Confirmar recepción" in str(b.label)
      and "nuevo_001" in str(getattr(b, "form_id", ""))][0].click()
     at.run()
     sin_errores(at)
@@ -216,9 +216,9 @@ def test_declaracion_futura_se_rechaza(libros):
 def test_venta_cif_archiva_sin_fecha_de_almacen(libros):
     libro = libros.LIBRO
     at = ver_puerto(abrir_app("1111"))
-    r = [r for r in at.radio if r.label == "Destino" and "mon_decl" in r.key][0]
+    r = [r for r in at.selectbox if r.label == "Destino" and "mon_decl" in r.key][0]
     r.set_value("Venta CIF")
-    [b for b in at.button if "Confirmar recepción en almacén" in str(b.label)
+    [b for b in at.button if "Confirmar recepción" in str(b.label)
      and "mon_decl" in str(getattr(b, "form_id", ""))][0].click()
     at.run()
     sin_errores(at)

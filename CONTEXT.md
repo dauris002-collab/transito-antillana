@@ -17,7 +17,7 @@ Despliegue: Streamlit Community Cloud, gratis, rama `main` [D]. No hay README.
 calentador.py    hilo que mantiene calientes las lecturas (v5.43); lo arranca app.py.
 sheets_io.py     constantes de columnas/pestañas, acceso a Sheets, caché, reintentos, bitácora. No importa módulos propios.
   ← logica.py        reglas de negocio puras, sin Streamlit.
-  ← trazabilidad.py  riel de 5 pasos y liquidación manual (v5.45); lo usan ui_componentes y vistas_admin.
+  ← trazabilidad.py  tarjeta de trazabilidad (v5.49) y liquidación manual (v5.45); lo usan ui_componentes y vistas_admin.
   ← ui_componentes.py  HTML/CSS, dashboard, ficha del embarque.
   ← vistas_admin.py · pagos.py · analitica.py
   ← app.py           login, sesión, navegación.
@@ -91,7 +91,7 @@ Todo corre sin red y sin credenciales, contra un Google Sheet falso en memoria (
 - `tests/test_e2e.py` — punta a punta: levanta la app completa (`app.py`) y recorre login por rol, cada sección, alta → llegada → declaración → almacén → reversa, correcciones, editar, eliminar, carga masiva, Pagos, Repuesto y Taller, fallos de Google (403/429/503) y 12 Sheets con datos sucios al azar.
 - `tests/test_propiedades.py` — propiedades con entradas generadas (Hypothesis): fechas, montos, estado, orden del flujo, pagos y escrituras (una acción solo toca su fila; reintentar no duplica).
 - `tests/test_diferencial.py` — las mismas entradas por la rama base y por la versión en trabajo; toda diferencia debe estar declarada en `CAMBIOS_ESPERADOS`.
-- `tests/test_trazabilidad.py` — riel, liquidación (marcar, quitar, archivar, revertir) y tiempo promedio de Entrega Provisional.
+- `tests/test_trazabilidad.py` — tarjeta de trazabilidad, liquidación (marcar, quitar, archivar, revertir) y tiempo promedio de Entrega Provisional.
 - `tests/navegador.py` (opcional) — servidor Streamlit real + Chrome sin ventana, con capturas de escritorio y celular.
 - SIN pruebas, porque no se pueden hacer desde aquí: el Google Sheet real (permisos, cuotas, formatos y fórmulas reales), Apps Script, los secrets y el despliegue en Streamlit Cloud.
 

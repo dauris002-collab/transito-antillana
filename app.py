@@ -303,10 +303,14 @@ def main():
     # que estar también aquí arriba, o desde el teléfono no hay forma de refrescar
     # sin recargar la página entera.
     st.markdown('<div class="nav-rotulo">Sección</div>', unsafe_allow_html=True)
+    ROTULO_SECCION = {"Dashboard": "Tránsito"}
     nav, actualizar = st.columns([5, 1])
     with nav:
         if len(secciones) > 1:
-            seccion = selector_horizontal("Sección", secciones, key="seccion_actual", ancho="content")
+            # v5.57: la sección se llama «Tránsito» en pantalla; la clave interna sigue siendo
+            # "Dashboard" para no cambiar los saltos por código ni las pruebas (DECISIONS #63).
+            seccion = selector_horizontal("Sección", secciones, key="seccion_actual", ancho="content",
+                                          formato=lambda s: ROTULO_SECCION.get(s, s))
         else:
             seccion = secciones[0]
     with actualizar:

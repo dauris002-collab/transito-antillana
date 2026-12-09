@@ -45,7 +45,9 @@ def test_pin_incorrecto_no_entra(libros):
 def test_cada_rol_ve_sus_secciones_sin_errores(libros, pin, rol, secciones):
     at = abrir_app(pin)
     assert at.session_state["rol"] == rol
-    assert list(at.segmented_control(key="seccion_actual").options) == secciones
+    # v5.57: .options devuelve el rótulo visible; la clave "Dashboard" se muestra como «Tránsito».
+    assert list(at.segmented_control(key="seccion_actual").options) == [
+        "Tránsito" if s == "Dashboard" else s for s in secciones]
     for s in secciones:
         ir(at, s)
         sin_errores(at)

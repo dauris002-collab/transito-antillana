@@ -353,7 +353,7 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 
 51. **v5.45 (8 dic 2026): trazabilidad por expediente y liquidación manual; promedio de pago en Entrega Provisional.** Pedido de Dauris sobre los diseños 36 (escritorio) y 35 (celular). Modifica #3: los estados de pago (no los montos) vuelven a verse en Puerto/Aeropuerto.
 - **Riel:** Llegada → Declaración → Impuestos → Adicionales → Almacén, en la vista Puerto/Aeropuerto y en Histórico → pestaña «Liquidación» (todos los años y tipos). La pestaña «En Puerto» dentro de cada categoría conserva el diagrama de 2 etapas. El rol `compras` no ve el riel (no tiene acceso a pagos).
-- **Impuestos:** concepto `ADUANAS` de Pagos y/o Entrega Provisional. **Adicionales:** los demás conceptos con monto. Pagado = concepto cotejado o expediente Pagado (#23). Si el BL sale en varios sitios o filas, manda lo pendiente. Impuestos sin dato = gris «Sin dato», nunca se da por pagado. Adicionales y Almacén: ver #52.
+- **Impuestos:** concepto `ADUANAS` de Pagos y/o Entrega Provisional. **Adicionales:** los demás conceptos con monto. Pagado = concepto cotejado o expediente Pagado (#23). Si el BL sale en varios sitios o filas, manda lo pendiente. Sin ADUANAS, Impuestos queda en gris y nunca se da por pagado. Adicionales y Almacén: ver #52.
 - **Liquidado:** columna `Fecha_Liquidado` en la fila del embarque (no en Pagos: un BL puede tener embarques parciales). Solo admin marca y quita; fecha por defecto hoy, no futura ni anterior a la llegada. Avisa si hay pagos pendientes, pero no bloquea. Estar en almacén no implica liquidado.
 - **Histórico:** las tablas de detalle y sus descargas ganan «Liquidación» y «Fecha liquidado». Todo lo anterior a la v5.45 sale «Sin liquidar» hasta que se marque (o se escriba la fecha en el Sheet).
 - **Entrega Provisional:** tarjeta «Tiempo promedio de pago» = llegada → pago realizado, como en Embarques (#19, #32).
@@ -364,4 +364,5 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 52. **v5.46 (8 dic 2026): riel más limpio (ajusta #51).** Pedido de Dauris.
 - **Almacén pendiente:** solo el paso en gris, sin la palabra «Pendiente».
 - **Adicionales sin conceptos en Pagos:** paso en verde con ✓, sin texto ni chips. Con conceptos, igual que antes (verde = pagado, rojo = pendiente).
+- **Impuestos:** sale del concepto `ADUANAS` de Pagos (✓ al pagarse); sin ese concepto, gris sin texto (ya no dice «Sin dato»).
 - **Costo aceptado:** la app no distingue «no lleva adicionales» de «todavía no se han cargado en Pagos»: los dos salen con ✓. El «Liquidado» sigue siendo manual.

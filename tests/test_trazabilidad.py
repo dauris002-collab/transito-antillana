@@ -42,7 +42,17 @@ def test_sin_montos_no_se_afirma_nada():
     assert tz.cargos_por_bl(_pagos({"BL": "X", "Estado_Pago": "Pagado"})) == {}
     assert tz.cargos_por_bl(None) == {} and tz.pendientes_de(None) == []
     html = tz.html_riel(date(2026, 7, 31), None, None, None)
-    assert "Sin dato" in html and "Pagado" not in html and "tz-chip" not in html, "Impuestos sigue sin afirmar nada"
+    assert '<div class="tz-paso no"><span class="tz-ic"></span><b>Impuestos</b></div>' in html, "gris, sin texto"
+    assert "Sin dato" not in html and "Pagado" not in html and "tz-chip" not in html
+
+
+def test_limitar_a_los_bl_en_pantalla_no_cambia_el_resultado():
+    df = _pagos({"BL": "ab-1", "DPH": "1"}, {"BL": "OTRO", "HIT": "2"}, {"BL": "AB-1", "ADUANAS": "3"})
+    todo = tz.cargos_por_bl(df)
+    assert tz.cargos_por_bl(df, bls=["AB-1"]) == {tz.clave_bl("AB-1"): todo[tz.clave_bl("AB-1")]}
+    assert tz.cargos_por_bl(df, bls=[]) == {}
+    assert tz.fechas_liquidacion(pd.DataFrame({"Fecha_Liquidado": ["2026-11-12", "", "SI"]})) == [date(2026, 11, 12), None, None]
+    assert tz.fechas_liquidacion(pd.DataFrame({"BL": ["a"]})) == [None]
 
 
 def test_bl_repetido_en_pagos_manda_lo_pendiente():

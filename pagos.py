@@ -26,7 +26,7 @@ import pandas as pd
 import streamlit as st
 
 from sheets_io import (
-    CACHE_TTL, CATEGORIAS, COL_ACTUALIZACION, COL_ACTUALIZADO_POR, COL_BL, COL_CANT,
+    CACHE_TTL, CATEGORIAS, COL_ACTUALIZACION, COL_BL, COL_CANT,
     COL_DESC, COL_EMPRESA, COL_ESTADO_PAGO, COL_ETA, COL_FECHA_LLEGADA_PUERTO,
     COL_FECHA_PAGO_REAL, COL_FECHA_SIN_MORA, COL_PAGO_LLEGADA, COL_PAGOREAL_DOP,
     COL_PAGOREAL_USD, CONCEPTOS_PAGO, EMPRESA_ANTILLANA, EMPRESAS_PAGO,
@@ -36,7 +36,7 @@ from sheets_io import (
     _norm, a_numero, fecha_llegada_fila, fijar_prioridad_pago,
     formato_eta,
     guardar_pago, hoy_rd, invalidar_caches, marcar_estado_pago,
-    parsear_fecha, parsear_marca, registrar_log,
+    parsear_fecha, registrar_log,
     igualar_llegadas_pagos, registrar_pago_realizado, registrar_sin_mora, sincronizar_pagos_con_transito,
 )
 from logica import (PALETA_PAISES, clave_bl, enriquecer_pagos, esc, llegadas_desfasadas,
@@ -718,6 +718,7 @@ def _token_lectura(datos: dict) -> str:
     return str(datos.get("token") or datos.get("hora") or "")
 
 
+@st.fragment
 def _vista_taller(escribe: bool) -> None:
     """Contenido de la pestaña Repuesto y Taller. Un fallo aquí se muestra dentro de su pestaña y
     nunca tumba Pagos de embarques."""
@@ -732,6 +733,7 @@ def _vista_taller(escribe: bool) -> None:
         st.error(f"Error en la vista de Repuesto y Taller: {e}")
 
 
+@st.fragment
 def _vista_entrega_provisional(es_admin: bool, datos: dict) -> None:
     """Contenido de la pestaña Entrega Provisional, con el mismo aislamiento de fallos."""
     try:
@@ -1194,28 +1196,6 @@ def form_prioridad_pago(enriquecido: pd.DataFrame):
 # ---------------------------------------------------------------------------
 # PANEL PRINCIPAL — lo único que app.py necesita llamar
 # ---------------------------------------------------------------------------
-def _sello_actualizacion_pagos(df_pagos: pd.DataFrame) -> dict:
-    """Última carga/persona que tocó CUALQUIER fila de Pagos — mismo cálculo
-    que cargar_todo() hace para tránsito, pero sobre esta hoja. Aparte a
-    propósito: si reusáramos el sello de datos['ultima_carga'] (que viene de
-    tránsito), el encabezado de Pagos mostraría una hora que no tiene nada
-    que ver con esta pestaña."""
-    vacio = {"ultima_carga": None, "ultima_persona": ""}
-    if df_pagos is None or df_pagos.empty or COL_ACTUALIZACION not in df_pagos.columns:
-        return vacio
-    marcas = [m for m in (parsear_marca(v) for v in df_pagos[COL_ACTUALIZACION]) if m]
-    if not marcas:
-        return vacio
-    ultima = max(marcas)
-    persona = ""
-    if COL_ACTUALIZADO_POR in df_pagos.columns:
-        for marca_val, autor in zip(df_pagos[COL_ACTUALIZACION], df_pagos[COL_ACTUALIZADO_POR]):
-            if parsear_marca(marca_val) == ultima and str(autor).strip():
-                persona = str(autor).strip()
-                break
-    return {"ultima_carga": ultima, "ultima_persona": persona}
-
-
 def _encabezado_pagos(sello_info: dict):
     """Mismo encabezado con logo que usa el Dashboard de tránsito — reusa las
     clases CSS que ya trae CUSTOM_CSS (.ant-head, .ant-eyebrow, etc.), sin
@@ -1233,12 +1213,13 @@ def _encabezado_pagos(sello_info: dict):
     st.markdown(encabezado_html("Estatus de Pagos", "pagos", anio, sello), unsafe_allow_html=True)
 
 
+@st.fragment   # v5.47: filtrar aquí no recalcula las otras pestañas
 def _panel_embarques(datos: dict, es_admin: bool):
     """Pestaña «Embarques» de Estatus de Pagos (la vista de siempre)."""
     activos = datos.get("activos", pd.DataFrame())
     historico = datos.get("historico", pd.DataFrame())
     df_pagos = datos.get("pagos", pd.DataFrame())
-    _encabezado_pagos(_sello_actualizacion_pagos(df_pagos))
+    _encabezado_pagos({})   # el sello no se muestra desde la v5.39
 
     # Sincronización automática: solo admin (los viewers nunca deben disparar
     # escrituras), y solo cuando la comparación en memoria encuentra un BL de

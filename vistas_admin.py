@@ -603,17 +603,13 @@ def _mediana(serie) -> str:
     return f"{int(pd.Series(valores).median())} d · {len(valores)} emb."
 
 
-def _grafico_anual(df_anio: pd.DataFrame, anio: int, sfx: str = ""):
-    """Los 12 meses del año, incluidos los que van en cero: un mes vacío también
-    es información y desaparecerlo del gráfico distorsiona la lectura."""
-    conteo = df_anio.groupby("Mes").size().to_dict()
-    hoy = hoy_rd()
+@st.cache_resource(ttl=CACHE_TTL, show_spinner=False, max_entries=24)
+def _figura_anual(valores: tuple, anio: int, mes_en_curso: int) -> go.Figure:
+    """Figura cacheada (v5.47): construirla en cada recarga era de lo más caro del Histórico."""
     etiquetas = [MESES_ES_CORTO[m] for m in range(1, 13)]
-    valores = [int(conteo.get(m, 0)) for m in range(1, 13)]
-    colores = [COLOR_RECIBIDAS_MES if not (anio == hoy.year and m == hoy.month) else "#1B5E20"
-               for m in range(1, 13)]
+    colores = ["#1B5E20" if m == mes_en_curso else COLOR_RECIBIDAS_MES for m in range(1, 13)]
     fig = go.Figure(data=[go.Bar(
-        x=etiquetas, y=valores, marker=dict(color=colores),
+        x=etiquetas, y=list(valores), marker=dict(color=colores),
         text=[v if v else "" for v in valores], textposition="outside",
         hovertemplate="%{x} " + str(anio) + ": %{y} recibido(s)<extra></extra>",
     )])
@@ -624,6 +620,16 @@ def _grafico_anual(df_anio: pd.DataFrame, anio: int, sfx: str = ""):
         xaxis=dict(showgrid=False),
         yaxis=dict(showgrid=True, gridcolor="#F3F4F6", showticklabels=False),
     )
+    return fig
+
+
+def _grafico_anual(df_anio: pd.DataFrame, anio: int, sfx: str = ""):
+    """Los 12 meses del año, incluidos los que van en cero: un mes vacío también
+    es información y desaparecerlo del gráfico distorsiona la lectura."""
+    conteo = df_anio.groupby("Mes").size().to_dict()
+    hoy = hoy_rd()
+    fig = _figura_anual(tuple(int(conteo.get(m, 0)) for m in range(1, 13)), int(anio),
+                        hoy.month if anio == hoy.year else 0)
     st.plotly_chart(fig, width="stretch",
                     config={"displayModeBar": False, "staticPlot": True, "responsive": True},
                     key=f"hist_anual_{anio}{sfx}")
@@ -659,6 +665,7 @@ def _tabla_detalle(df: pd.DataFrame) -> pd.DataFrame:
 LIQUIDACION_POR_PAGINA = 10
 
 
+@st.fragment
 def _liquidacion_vista(df: pd.DataFrame, rol: str, datos: dict):
     """Pestaña «Liquidación» del Histórico: todo lo recibido (cualquier año y tipo), separado en
     sin liquidar y liquidado, con su trazabilidad. El administrador marca o quita la liquidación."""
@@ -716,10 +723,9 @@ def _liquidacion_vista(df: pd.DataFrame, rol: str, datos: dict):
                                    RECIBIDO_SHEET, categoria, cargo)
         st.divider()
 
-    if len(vista) > n and st.button(f"Mostrar más ({len(vista) - n} restantes)", key="hist_liq_mas",
-                                    width="stretch"):
-        st.session_state["hist_liq_n"] = n + LIQUIDACION_POR_PAGINA
-        st.rerun()
+    if len(vista) > n:
+        st.button(f"Mostrar más ({len(vista) - n} restantes)", key="hist_liq_mas", width="stretch",
+                  on_click=lambda: st.session_state.update(hist_liq_n=n + LIQUIDACION_POR_PAGINA))
 
 
 def mostrar_historico(datos: dict, rol: str):
@@ -765,6 +771,7 @@ def mostrar_historico(datos: dict, rol: str):
             _historico_vista(df_t, rol, sfx, arch)
 
 
+@st.fragment   # v5.47: filtrar en una pestaña no recalcula las demás ni la app entera
 def _historico_vista(df: pd.DataFrame, rol: str, sfx: str, arch: str):
     """Cuerpo del Histórico para un tipo de recepción (sfx: sufijo de las claves de widgets)."""
     hoy = hoy_rd()
@@ -832,14 +839,16 @@ def _historico_vista(df: pd.DataFrame, rol: str, sfx: str, arch: str):
     d1, d2 = st.columns(2)
     d1.download_button(
         f"Descargar resumen {anio_sel}",
-        data=_df_a_excel(tabla_resumen.reset_index().rename(columns={"index": "Mes"}), f"Resumen {anio_sel}"),
+        data=lambda: _df_a_excel(tabla_resumen.reset_index().rename(columns={"index": "Mes"}), f"Resumen {anio_sel}"),
+        on_click="ignore",
         file_name=f"resumen_recibidos{arch}_{anio_sel}.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         key=f"dl_resumen_anio{sfx}", width="stretch",
     )
     d2.download_button(
         "Descargar histórico completo",
-        data=_df_a_excel(_tabla_detalle(df), "Historico"),
+        data=lambda: _df_a_excel(_tabla_detalle(df), "Historico"),
+        on_click="ignore",
         file_name=f"historico_recibidos{arch}_completo.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         key=f"dl_historico_total{sfx}", width="stretch",
@@ -873,7 +882,8 @@ def _historico_vista(df: pd.DataFrame, rol: str, sfx: str, arch: str):
     st.dataframe(tabla, width="stretch", hide_index=True)
     st.download_button(
         f"Descargar {etiqueta_mes} en Excel",
-        data=_df_a_excel(tabla, etiqueta_mes),
+        data=lambda: _df_a_excel(tabla, etiqueta_mes),
+        on_click="ignore",
         file_name=f"recibidos{arch}_{anio_sel}_{mes_sel:02d}.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         key=f"dl_mes{sfx}",

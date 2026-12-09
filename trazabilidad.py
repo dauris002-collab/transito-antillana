@@ -180,14 +180,14 @@ def html_estatus(fecha) -> str:
 def _paso(clase: str, nombre: str, valor: str, titulo: str = "", extra: str = "") -> str:
     marca = {"ok": "✓", "parcial": "½"}.get(clase, "")
     ayuda = f' title="{escape(titulo)}"' if titulo else ""
-    return (f'<div class="tz-paso {clase}"{ayuda}><span class="tz-ic">{marca}</span><b>{nombre}</b>'
-            f'<span class="v">{escape(valor)}</span>{extra}</div>')
+    texto = f'<span class="v">{escape(valor)}</span>' if valor else ""
+    return f'<div class="tz-paso {clase}"{ayuda}><span class="tz-ic">{marca}</span><b>{nombre}</b>{texto}{extra}</div>'
 
 
-def _paso_fecha(nombre: str, fecha) -> str:
+def _paso_fecha(nombre: str, fecha, pendiente: str = "Pendiente") -> str:
     if _hay(fecha):
         return _paso("ok", nombre, f"{fecha:%d/%m}", f"{fecha:%d/%m/%Y}")
-    return _paso("no", nombre, "Pendiente")
+    return _paso("no", nombre, pendiente)
 
 
 def html_riel(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "") -> str:
@@ -207,14 +207,14 @@ def html_riel(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "") ->
         for c, pagado in conceptos)
     dentro = f'<div class="tz-chips">{chips}</div>' if chips else ""
     n, hechos = len(conceptos), sum(1 for _, pagado in conceptos if pagado)
-    if not n:
-        adicionales = _paso("no", "Adicionales", "Sin dato", "Sin conceptos adicionales en Pagos")
+    if not n:   # sin adicionales en Pagos: paso listo, sin texto (pedido de Dauris, v5.46)
+        adicionales = _paso("ok", "Adicionales", "")
     else:
         clase = "ok" if hechos == n else "parcial" if hechos else "falta"
         adicionales = _paso(clase, "Adicionales", f"{hechos} de {n}", extra=dentro)
 
     tipo = _texto_celda(tipo_recepcion)
-    ultimo = _paso("ok", "Almacén", tipo, "No entró a almacén propio") if tipo else _paso_fecha("Almacén", almacen)
+    ultimo = _paso("ok", "Almacén", tipo, "No entró a almacén propio") if tipo else _paso_fecha("Almacén", almacen, pendiente="")
 
     html = ('<div class="tz-riel">' + _paso_fecha("Llegada", llegada) + _paso_fecha("Declaración", declaracion)
             + impuestos + adicionales + ultimo + "</div>")

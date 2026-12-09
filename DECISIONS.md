@@ -350,3 +350,13 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 - **Historia por abono:** solo en la bitácora (`Log`), una línea por abono con su fecha. Se descartó una pestaña de historial: los renglones se identifican por número de fila y las filas vaciadas se reutilizan.
 - **Columnas opcionales:** sin ellas la sección se ve y funciona como antes.
 - **Límites:** un abono tecleado a mano en el Sheet no queda en la bitácora y no marca Pagado solo (sale un aviso en «Datos por revisar»). Si la bitácora falla (ver #47), el abono se guarda igual y su fecha se pierde.
+
+51. **v5.45 (8 dic 2026): trazabilidad por expediente y liquidación manual; promedio de pago en Entrega Provisional.** Pedido de Dauris sobre los diseños 36 (escritorio) y 35 (celular). Modifica #3: los estados de pago (no los montos) vuelven a verse en Puerto/Aeropuerto.
+- **Riel:** Llegada → Declaración → Impuestos → Adicionales → Almacén, en la vista Puerto/Aeropuerto y en Histórico → pestaña «Liquidación» (todos los años y tipos). La pestaña «En Puerto» dentro de cada categoría conserva el diagrama de 2 etapas. El rol `compras` no ve el riel (no tiene acceso a pagos).
+- **Impuestos:** concepto `ADUANAS` de Pagos y/o Entrega Provisional. **Adicionales:** los demás conceptos con monto. Pagado = concepto cotejado o expediente Pagado (#23). Si el BL sale en varios sitios o filas, manda lo pendiente. Sin dato = gris, nunca se da por pagado.
+- **Liquidado:** columna `Fecha_Liquidado` en la fila del embarque (no en Pagos: un BL puede tener embarques parciales). Solo admin marca y quita; fecha por defecto hoy, no futura ni anterior a la llegada. Avisa si hay pagos pendientes, pero no bloquea. Estar en almacén no implica liquidado.
+- **Histórico:** las tablas de detalle y sus descargas ganan «Liquidación» y «Fecha liquidado». Todo lo anterior a la v5.45 sale «Sin liquidar» hasta que se marque (o se escriba la fecha en el Sheet).
+- **Entrega Provisional:** tarjeta «Tiempo promedio de pago» = llegada → pago realizado, como en Embarques (#19, #32).
+- **Estatus de Pago → Embarques:** se quita el aviso de expedientes sin montos.
+- **Despliegue:** requiere Reboot (columna nueva en `sheets_io`; OJO del 17 nov).
+- **Sin verificar:** el Sheet real.

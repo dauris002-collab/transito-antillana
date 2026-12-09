@@ -858,10 +858,6 @@ def mostrar_dashboard_pagos(enriquecido: pd.DataFrame, es_admin: bool = False):
                 "cargados todavía. Se muestran aquí solo cuando tengan al menos un concepto lleno.")
         return
 
-    if len(con_montos) < len(vista):
-        st.caption(f"{len(vista) - len(con_montos)} expediente(s) de esta selección aún no tienen "
-                   "montos cargados.")
-
     _tabla_antiguedad_pendientes(con_montos, filtro_activo)
     if es_admin:
         _plan_captura(enriquecido)

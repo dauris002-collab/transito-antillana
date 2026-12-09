@@ -114,8 +114,13 @@ COL_CLIENTE_STOCK = "CLIENTE / STOCK"   # Montacargas, Construcción y Minería,
 COL_EMPRESA_EMBARQUE = "Empresa"
 
 
+# Cotejo manual de liquidación (v5.45, DECISIONS #51): con fecha = liquidado. La escribe
+# trazabilidad.py; está en OPCIONALES_CATEGORIA para que viaje al archivar y al revertir.
+COL_FECHA_LIQUIDADO = "Fecha_Liquidado"
+
+
 OPCIONALES_CATEGORIA = [COL_MODELO, COL_FECHA_SALIDA, COL_OC, COL_EE, COL_CLIENTE_STOCK,
-                        COL_EMPRESA_EMBARQUE]
+                        COL_EMPRESA_EMBARQUE, COL_FECHA_LIQUIDADO]
 
 
 # Congelado de la llegada. Esta columna NO vive en las pestañas de categoría

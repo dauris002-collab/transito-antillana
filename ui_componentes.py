@@ -43,7 +43,7 @@ from logica import (
 # ---------------------------------------------------------------------------
 # CONFIGURACIÓN GENERAL
 # ---------------------------------------------------------------------------
-VERSION_APP = "5.51"
+VERSION_APP = "5.52"
 
 
 VISTA_EN_PROCESO_PUERTO = "Puerto/Aeropuerto · Estatus"
@@ -1165,8 +1165,8 @@ def _panel_correccion(fila, clave: str, bl: str, categoria: str, declarado: bool
 
 
 def _estancia(fila, es_aerea: bool) -> dict:
-    """Lo que dice el nodo «aquí está»: días en puerto y qué falta, con los mismos umbrales
-    de color que los contadores."""
+    """Los días en puerto (o aeropuerto) para la línea del BL, con los mismos umbrales de color
+    que los contadores. Es lo único que se muestra de la estancia (v5.52)."""
     sla = sla_etapas()
 
     def _nivel(dias, limite):
@@ -1174,15 +1174,11 @@ def _estancia(fila, es_aerea: bool) -> dict:
         return "mal" if "mal" in clase else "ojo" if "ojo" in clase else ""
 
     notas = []
-    dias, en_etapa = fila.get("DiasEnPuerto"), fila.get("DiasEnEtapa")
+    dias = fila.get("DiasEnPuerto")
     if es_numero(dias):
         lugar = "aeropuerto" if es_aerea else "puerto"
         notas.append((f"{texto_dias(dias)} en {lugar}",
                       _nivel(dias, sum(v for k, v in sla.items() if k in SLA_ETAPA_DEFECTO))))
-    if not _lleno(fila.get("F_Declaracion")):
-        notas.append(("sin declarar", _nivel(en_etapa, sla.get("Llegada a puerto"))))
-    elif es_numero(en_etapa):
-        notas.append((f"{int(en_etapa)} sin retirar", _nivel(en_etapa, sla.get("Recepción y declaración"))))
     return {"aerea": es_aerea, "notas": notas}
 
 
@@ -1206,7 +1202,9 @@ def _tarjeta_rastreador(fila, clave: str, bl: str, categoria: str, es_aerea: boo
         st.markdown(
             tz.html_tarjeta(bl, (fila.get(COL_DESC, ""), fila.get(COL_CLIENTE_STOCK, ""), categoria),
                             tz.liquidacion_de(fila)[0], fechas[ETAPAS_PUERTO[0]], fechas[ETAPAS_PUERTO[1]], None,
-                            cargo, estancia=_estancia(fila, es_aerea), insignia=insignia, avisos=avisos),
+                            cargo, estancia=_estancia(fila, es_aerea), insignia=insignia, avisos=avisos,
+                            siguiente=("Almacén" if _lleno(fila.get("F_Declaracion")) else "Declaración")
+                            if es_admin and bl else ""),
             unsafe_allow_html=True,
         )
         if not (es_admin and bl):

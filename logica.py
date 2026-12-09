@@ -207,16 +207,18 @@ def _etiquetas_desambiguadas(df: pd.DataFrame, con_categoria: bool = True, largo
     """Etiquetas 'BL · descripción [· categoría]' para selectbox. Cuando una
     etiqueta se repite se le agrega el número de fila del Sheet, que sí es único:
     sin esto, elegir la segunda opción de la lista operaba sobre la primera."""
+    # v5.56: por columnas en vez de iterrows (dos pasadas, ~70 ms con 300 filas en cada corrida del Dashboard).
+    n = len(df)
+    bls = df[COL_BL].tolist() if n else []
+    descs = df[COL_DESC].tolist() if n else []
+    cats = df["Categoria"].tolist() if n and con_categoria else [None] * n
+    filas = df["FilaSheet"].tolist() if n and "FilaSheet" in df.columns else ["?"] * n
     base = []
-    for _, r in df.iterrows():
-        desc = str(r[COL_DESC])[:largo_desc] or "sin descripción"
-        etq = f"{r[COL_BL]} · {desc} · {r['Categoria']}" if con_categoria else f"{r[COL_BL]} · {desc}"
-        base.append(etq)
+    for bl, d, cat in zip(bls, descs, cats):
+        desc = str(d)[:largo_desc] or "sin descripción"
+        base.append(f"{bl} · {desc} · {cat}" if con_categoria else f"{bl} · {desc}")
     conteo = pd.Series(base).value_counts() if base else pd.Series(dtype=int)
-    return [
-        f"{etq} · fila {r.get('FilaSheet', '?')}" if conteo.get(etq, 0) > 1 else etq
-        for etq, (_, r) in zip(base, df.iterrows())
-    ]
+    return [f"{etq} · fila {fila}" if conteo.get(etq, 0) > 1 else etq for etq, fila in zip(base, filas)]
 
 
 def esc(valor) -> str:

@@ -43,7 +43,7 @@ from logica import (
 # ---------------------------------------------------------------------------
 # CONFIGURACIÓN GENERAL
 # ---------------------------------------------------------------------------
-VERSION_APP = "5.46"
+VERSION_APP = "5.47"
 
 
 VISTA_EN_PROCESO_PUERTO = "Puerto/Aeropuerto · Estatus"
@@ -1653,7 +1653,8 @@ def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas_mes: i
     with e1:
         st.download_button(
             "Descargar esta vista",
-            data=_df_a_excel(tabla_exportable(filtrado), f"{tab_key}"[:28] or "Vista"),
+            data=lambda: _df_a_excel(tabla_exportable(filtrado), f"{tab_key}"[:28] or "Vista"),
+            on_click="ignore",
             file_name=f"embarques_{_slug_css(tab_key)}_{hoy_rd().isoformat()}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             key=f"dl_vista_{tab_key}",

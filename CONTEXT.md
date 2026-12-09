@@ -83,6 +83,7 @@ El código de la vista (`declaraciones.py` y la lectura en `sheets_io.py`) se bo
 - KPIs y totales de Pagos usan solo expedientes con montos (`TieneMontos`); los demás no entran (desde la v5.45 ya no se muestra el aviso con cuántos son).
 - `Prioridad` 1-4; vacío queda debajo de todos, no equivale a 4.
 - Trazabilidad (v5.45, DECISIONS #51): vista Puerto/Aeropuerto e Histórico → Liquidación. «Liquidado» es manual; no se deduce de pagos ni de almacén.
+- Fragmentos (v5.47, DECISIONS #53): las vistas con filtros de Pagos e Histórico recargan solo su parte. Una escritura nueva ahí debe terminar en `st.rerun()` (app completa), o las demás vistas quedan con datos viejos.
 
 ## Pruebas (v5.11–v5.12, nov 2026) — cómo correrlas: VERIFICAR.md
 

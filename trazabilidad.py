@@ -18,6 +18,7 @@ escritura vive en este módulo.
 
 from __future__ import annotations
 
+from functools import lru_cache
 from html import escape
 
 import pandas as pd
@@ -34,6 +35,9 @@ from ui_encabezado import avisar_tras_recarga
 
 COL_FECHA_LIQUIDADO = "Fecha_Liquidado"
 CONCEPTO_IMPUESTOS = "ADUANAS"      # los demás conceptos de Pagos son «Adicionales»
+
+
+_clave = lru_cache(maxsize=50_000, typed=True)(clave_bl)   # los mismos BL se normalizan en cada recarga
 
 
 # ---------------------------------------------------------------------------
@@ -76,11 +80,11 @@ def cargos_por_bl(df_pagos, entregas=(), bls=None) -> dict:
     `bls` limita el cálculo a esos BL (los que se van a dibujar): Pagos crece cada mes."""
     impuestos, notas, adicionales = {}, {}, {}
     if df_pagos is not None and bls is not None and not df_pagos.empty:
-        pedidos = {clave_bl(b) for b in bls}
-        df_pagos = df_pagos[[clave_bl(b) in pedidos for b in df_pagos[COL_BL]]]
+        pedidos = {_clave(b) for b in bls}
+        df_pagos = df_pagos[[_clave(b) in pedidos for b in df_pagos[COL_BL]]]
     registros = [] if df_pagos is None or df_pagos.empty else df_pagos.to_dict("records")
     for r in registros:
-        clave = clave_bl(r.get(COL_BL, ""))
+        clave = _clave(r.get(COL_BL, ""))
         if not clave:
             continue
         pagado_todo = (_texto_celda(r.get(COL_ESTADO_PAGO)).lower() == ESTADO_PAGO_PAGADO.lower()
@@ -96,19 +100,29 @@ def cargos_por_bl(df_pagos, entregas=(), bls=None) -> dict:
             else:
                 de_bl = adicionales.setdefault(clave, {})
                 de_bl[concepto] = de_bl.get(concepto, True) and pagado
+    en_entrega = set()
     for bl, pagada, limite in entregas:
-        clave = clave_bl(bl)
+        clave = _clave(bl)
         if not clave:
             continue
+        en_entrega.add(clave)
         impuestos[clave] = impuestos.get(clave, True) and bool(pagada)
         if not pagada:
-            notas[clave] = f"Entrega prov. {limite:%d/%m}" if _hay(limite) else "Entrega prov."
+            notas[clave] = f"vence {limite:%d/%m}" if _hay(limite) else "Pendiente"
     return {
-        clave: {"impuestos": impuestos.get(clave), "nota": notas.get(clave, ""),
+        clave: {"impuestos": impuestos.get(clave), "nota": notas.get(clave, ""), "ep": clave in en_entrega,
                 "adicionales": [(c, adicionales[clave][c]) for c in CONCEPTOS_PAGO
                                 if c in adicionales.get(clave, {})]}
         for clave in set(impuestos) | set(adicionales)
     }
+
+
+@st.cache_data(max_entries=4, show_spinner=False)
+def _entregas_de(llave: str, _df, hoy) -> list:
+    """[(bl, pagada, limite)] de Entrega Provisional. `llave` identifica la lectura."""
+    from entrega_provisional import enriquecer_ep
+    df, _ = enriquecer_ep(_df, hoy)
+    return [(r.BL, bool(r.Pagado), r.Limite) for r in df.itertuples()]
 
 
 def leer_cargos(datos: dict, bls=None) -> tuple:
@@ -116,13 +130,13 @@ def leer_cargos(datos: dict, bls=None) -> tuple:
     Impuestos puede estar incompleto."""
     entregas, aviso = [], ""
     try:
-        from entrega_provisional import cargar_ep, enriquecer_ep
-        lectura = cargar_ep(str(datos.get("token") or datos.get("hora") or ""))
+        from entrega_provisional import cargar_ep
+        token = str(datos.get("token") or datos.get("hora") or "")
+        lectura = cargar_ep(token)
         if lectura["error"]:
             aviso = "No se pudo leer Entrega Provisional: el estado de Impuestos puede estar incompleto."
         elif lectura["existe"]:
-            df, _ = enriquecer_ep(lectura["df"], hoy_rd())
-            entregas = [(r.BL, bool(r.Pagado), r.Limite) for r in df.itertuples()]
+            entregas = _entregas_de(f"{token}|{lectura['hora'].isoformat()}", lectura["df"], hoy_rd())
     except Exception:  # noqa: BLE001
         aviso = "No se pudo leer Entrega Provisional: el estado de Impuestos puede estar incompleto."
     return cargos_por_bl(datos.get("pagos"), entregas, bls), aviso
@@ -132,7 +146,9 @@ def pendientes_de(cargo) -> list:
     """Lo que Pagos / Entrega Provisional todavía dan por pendiente."""
     if not cargo:
         return []
-    faltan = ["IMPUESTOS"] if cargo["impuestos"] is False else []
+    faltan = []
+    if cargo["impuestos"] is False:
+        faltan = ["ENTREGA PROVISIONAL" if cargo.get("ep") else "IMPUESTOS"]
     return faltan + [c for c, pagado in cargo["adicionales"] if not pagado]
 
 
@@ -205,12 +221,13 @@ def html_riel(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "") ->
     """El riel de cinco pasos y, debajo, los adicionales (verde = pagado, rojo = pendiente).
     En celular el riel pasa a lista vertical y los adicionales quedan dentro de su paso."""
     cargo = cargo or {"impuestos": None, "nota": "", "adicionales": []}
+    rotulo = "Entrega Provisional" if cargo.get("ep") else "Impuestos"
     if cargo["impuestos"] is None:   # sin ADUANAS en Pagos: solo en gris; el ✓ sale al pagarse
-        impuestos = _paso("no", "Impuestos", "")
+        impuestos = _paso("no", rotulo, "")
     elif cargo["impuestos"]:
-        impuestos = _paso("ok", "Impuestos", "Pagado")
+        impuestos = _paso("ok", rotulo, "Pagado")
     else:
-        impuestos = _paso("falta", "Impuestos", cargo["nota"] or "Pendiente")
+        impuestos = _paso("falta", rotulo, cargo["nota"] or "Pendiente")
 
     conceptos = cargo["adicionales"]
     chips = "".join(

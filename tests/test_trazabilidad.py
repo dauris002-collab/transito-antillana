@@ -64,7 +64,12 @@ def test_bl_repetido_en_pagos_manda_lo_pendiente():
 def test_entrega_provisional_manda_en_impuestos():
     pagos = _pagos({"BL": "X", "ADUANAS": "5", "Estado_Pago": "Pagado"})
     cargo = tz.cargos_por_bl(pagos, [("X", False, date(2026, 12, 20))])[tz.clave_bl("X")]
-    assert cargo["impuestos"] is False and cargo["nota"] == "Entrega prov. 20/12"
+    assert cargo["impuestos"] is False and cargo["nota"] == "vence 20/12" and cargo["ep"]
+    assert tz.pendientes_de(cargo) == ["ENTREGA PROVISIONAL"]
+    html = tz.html_riel(None, None, None, cargo)
+    assert "<b>Entrega Provisional</b>" in html and "<b>Impuestos</b>" not in html
+    pagada = tz.cargos_por_bl(None, [("X", True, None)])[tz.clave_bl("X")]
+    assert '<span class="tz-ic">✓</span><b>Entrega Provisional</b>' in tz.html_riel(None, None, None, pagada)
     assert tz.cargos_por_bl(None, [("Y", True, None)])[tz.clave_bl("Y")]["impuestos"] is True
 
 

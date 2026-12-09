@@ -1,4 +1,5 @@
 """Trazabilidad y liquidación (v5.45): reglas puras, escritura y las vistas completas."""
+import re
 from datetime import date, timedelta
 
 import pandas as pd
@@ -13,11 +14,12 @@ HOY = sio.hoy_rd
 PUERTO = "Puerto/Aeropuerto · Estatus"
 
 
-def _pi(clase, nombre, valor=""):
-    """La píldora tal como la dibuja trazabilidad (sin atributo title)."""
-    marca = "✓ " if clase == "ok" else ""
-    texto = f"<small>{valor}</small>" if valor else ""
-    return f'<span class="tz-pi {clase}"><b>{marca}{nombre}</b>{texto}</span>'
+def _nodos(html):
+    """{nombre: (estado, valor)} de la ruta tal como la dibuja trazabilidad (sin posiciones ni title)."""
+    patron = (r'class="tz-nd (?:up|dn) (\w+)(?: h)?"[^>]*>.*?<i class="tz-ti">(.*?)</i>'
+              r'(?:<small[^>]*>(.*?)</small>)?')
+    return {nombre: (estado, (valor or "").replace(' <span class="tz-fl">⌄</span>', ""))
+            for estado, nombre, valor in re.findall(patron, html)}
 
 
 def test_la_columna_es_la_misma_en_los_dos_modulos():
@@ -49,7 +51,7 @@ def test_sin_montos_no_se_afirma_nada():
     assert tz.cargos_por_bl(_pagos({"BL": "X", "Estado_Pago": "Pagado"})) == {}
     assert tz.cargos_por_bl(None) == {} and tz.pendientes_de(None) == []
     html = tz.html_cinta(date(2026, 7, 31), None, None, None)
-    assert _pi("no", "Impuestos") in html, "gris, sin texto"
+    assert _nodos(html)["Impuestos"] == ("no", ""), "gris, sin texto"
     assert "Sin dato" not in html and "Pagado" not in html and "Pendiente" not in html
 
 
@@ -75,9 +77,10 @@ def test_entrega_provisional_sale_en_verde_pagada_o_no():
         assert cargo["impuestos"] is True and cargo["ep"]
         assert tz.pendientes_de(cargo) == ["DPH"]          # los adicionales siguen su propia regla
         html = tz.html_cinta(None, None, None, cargo)
-        assert _pi("ok", "Entrega Provisional") in html
-        assert "Impuestos" not in html and "vence" not in html and "Pagado" not in html
-        assert "<small>0 de 1</small>" in html and "Pendiente" not in html
+        nodos = _nodos(html)
+        assert nodos["Entrega Provisional"] == ("ok", "") and "Impuestos" not in nodos
+        assert "vence" not in html and "Pagado" not in html
+        assert nodos["Adicionales"] == ("falta", "0 de 1") and "Pendiente" not in html
 
 
 def test_liquidacion_de():
@@ -86,17 +89,20 @@ def test_liquidacion_de():
     assert tz.liquidacion_de({"Fecha_Liquidado": "2026-11-12"}) == (date(2026, 11, 12), "")
     assert tz.liquidacion_de({"Fecha_Liquidado": "12/11/2026"}) == (date(2026, 11, 12), ""), "día/mes/año"
     assert tz.liquidacion_de({"Fecha_Liquidado": "SI"}) == (None, "SI"), "un texto suelto no liquida"
-    assert "12/11/2026" in tz.html_estatus(date(2026, 11, 12)) and "Sin liquidar" in tz.html_estatus(None)
+    assert _nodos(tz.html_cinta(None, None, None, None, "", date(2026, 11, 12)))["Liquidado"] == ("ok", "12/11/2026")
+    assert _nodos(tz.html_cinta(None, None, None, None))["Sin liquidar"] == ("fin", "")
 
 
 def test_cinta_estados_y_escape():
     cargo = {"impuestos": False, "adicionales": [("DPH", True), ("GESTION ADUANAL", False)]}
     html = tz.html_cinta(date(2026, 7, 31), date(2026, 8, 1), None, cargo)
     assert "31 jul" in html and "01 ago" in html and 'title="31/07/2026"' in html
-    assert _pi("falta", "Impuestos") in html and "Pendiente" not in html
-    assert 'class="tz-pi amb"' in html and "<small>1 de 2</small>" in html, "parcial: ámbar"
+    nodos = _nodos(html)
+    assert nodos["Impuestos"] == ("falta", "") and "Pendiente" not in html
+    assert nodos["Adicionales"] == ("amb", "1 de 2"), "parcial: ámbar"
     assert '<span class="ok">✓ DPH</span>' in html and '<span class="falta">○ Gestión aduanal</span>' in html
-    assert _pi("no", "Almacén") in html, "sin recepción: gris y sin texto"
+    assert nodos["Almacén"] == ("no", ""), "sin recepción: gris y sin texto"
+    assert nodos["Llegada"] == ("ok", "31 jul") and nodos["Declaración"] == ("ok", "01 ago")
     assert "<i>x</i>" not in tz.html_cinta(None, None, None, None, "<i>x</i>")
     cabeza = tz.html_tarjeta("<b>", ("<i>", "", float("nan"), "Aéreos"), None, None, None, None, None)
     assert "&lt;b&gt;" in cabeza and "<i> ·" not in cabeza and "&lt;i&gt; · Aéreos</span>" in cabeza
@@ -105,47 +111,60 @@ def test_cinta_estados_y_escape():
 def test_adicionales_color_y_conteo():
     def pastilla(adicionales):
         return tz.html_cinta(None, None, None, {"impuestos": True, "adicionales": adicionales})
-    assert 'class="tz-pi falta"><b>Adicionales</b><small>0 de 2</small>' in pastilla([("DPH", False), ("HIT", False)])
-    assert 'class="tz-pi ok"><b>✓ Adicionales</b><small>2 de 2</small>' in pastilla([("DPH", True), ("HIT", True)])
-    assert pastilla([]).count("<details") == 0 and _pi("ok", "Adicionales") in pastilla([]), "sin adicionales: ✓ y nada más"
+    assert _nodos(pastilla([("DPH", False), ("HIT", False)]))["Adicionales"] == ("falta", "0 de 2")
+    assert _nodos(pastilla([("DPH", True), ("HIT", True)]))["Adicionales"] == ("ok", "2 de 2")
+    assert pastilla([]).count("<details") == 0 and _nodos(pastilla([]))["Adicionales"] == ("ok", ""), "sin adicionales: ✓ y nada más"
     muchos = [(c, i % 2 == 0) for i, c in enumerate(tz.CONCEPTOS_PAGO)]
     html = pastilla(muchos)
-    assert html.count('class="tz-cinta"') == 1 and html.count("<details") == 1, "una sola línea aunque haya muchos"
+    assert html.count('class="tz-ruta"') == 1 and html.count("<details") == 1, "una sola ruta aunque haya muchos"
+    assert html.count('class="tz-nd ') == 6, "seis nodos: el detalle va en el popover, no en la ruta"
     assert html.count('<span class="ok">✓ ') + html.count('<span class="falta">○ ') == len(muchos)
 
 
 def test_impuestos_pagado_y_sin_adicionales():
     for cargo in (None, {"impuestos": True, "adicionales": []}):
         html = tz.html_cinta(date(2026, 7, 31), date(2026, 8, 1), None, cargo)
-        assert _pi("ok", "Adicionales") in html, "listo, sin mensaje de pago"
-        assert _pi("no", "Almacén") in html
+        assert _nodos(html)["Adicionales"] == ("ok", ""), "listo, sin mensaje de pago"
+        assert _nodos(html)["Almacén"] == ("no", "")
         assert "Pendiente" not in html
     html = tz.html_cinta(None, None, None, {"impuestos": True, "adicionales": []})
-    assert _pi("ok", "Impuestos", "Pagado") in html
+    assert _nodos(html)["Impuestos"] == ("ok", "Pagado")
 
 
 def test_almacen_con_fecha_o_con_destino():
     html = tz.html_cinta(None, None, date(2026, 11, 9), None)
-    assert "09 nov" in html and 'class="tz-pi ok"' in html
+    assert _nodos(html)["Almacén"] == ("ok", "09 nov")
     html = tz.html_cinta(None, None, None, None, "<i>x</i>")
     assert "&lt;i&gt;x&lt;/i&gt;" in html and "No entró a almacén propio" in html
 
 
 def test_donde_esta_la_carga_va_en_la_primera_linea():
-    est = {"aerea": True, "notas": [("18 días en aeropuerto", "mal"), ("8 sin retirar", "ojo")]}
+    est = {"aerea": True, "notas": [("18 días en aeropuerto", "mal")]}
     html = tz.html_tarjeta("BL1", ("REFLECTORES", "Aéreos"), None, date(2026, 11, 20), date(2026, 11, 30), None,
                            None, estancia=est)
-    assert '<span class="mal">18 días en aeropuerto</span>' in html and '<span class="ojo">8 sin retirar</span>' in html
-    assert html.index("REFLECTORES") < html.index("18 días") < html.index('class="tz-cinta"')
-    assert "tz-hito" not in html and "En aeropuerto" not in html, "ya no hay nodo «aquí está»"
+    assert '<span class="mal">18 días en aeropuerto</span>' in html
+    assert html.index("REFLECTORES") < html.index("18 días") < html.index('class="tz-ruta"')
+    assert "sin retirar" not in html and "tz-disco" not in html, "solo el tiempo en puerto, sin disco"
     assert "18 días" not in tz.html_tarjeta("BL1", (), None, None, None, None, None), "en el Histórico no hay estancia"
 
 
-def test_estatus_va_a_la_derecha_y_los_avisos_dentro():
+def test_estatus_es_el_ultimo_nodo_y_los_avisos_van_dentro():
     html = tz.html_tarjeta("BL1", (), date(2026, 11, 12), None, None, None, None, avisos=("fechas raras",))
-    assert html.index('class="tz-cuerpo"') < html.index("fechas raras") < html.index('class="tz-panel si"')
-    assert "Liquidado" in html and "12/11/2026" in html
-    assert 'class="tz-panel no"' in tz.html_tarjeta("BL1", (), None, None, None, None, None)
+    assert html.index('class="tz-cuerpo"') < html.index('class="tz-ruta"') < html.index("fechas raras")
+    assert _nodos(html)["Liquidado"] == ("ok", "12/11/2026") and "Sin liquidar" not in html
+    sin = _nodos(tz.html_tarjeta("BL1", (), None, None, None, None, None))
+    assert sin["Sin liquidar"] == ("fin", "") and list(sin)[-1] == "Sin liquidar"
+    assert "tz-panel" not in html
+
+
+def test_ruta_numerada_curva_y_siguiente():
+    html = tz.html_cinta(date(2026, 7, 31), date(2026, 8, 1), None, None, siguiente="Almacén")
+    assert html.count("<path") == 5 and html.count('<path class="h"') == 3, "verde saliendo de cada paso listo"
+    assert re.findall(r"<b>(.*?)</b>", html) == ["✓", "✓", "3", "✓", "5", "6"], "círculos numerados; ✓ si está listo"
+    assert html.count("Siguiente") == 1 and html.index("Siguiente") > html.index("Almacén")
+    assert "Siguiente" not in tz.html_cinta(None, None, date(2026, 11, 9), None, siguiente="Almacén"), "ya recibido"
+    assert "Siguiente" not in tz.html_cinta(None, None, None, None), "solo con acción disponible"
+
 
 
 # ------------------------------------------------------------ escritura
@@ -233,7 +252,7 @@ def test_puerto_muestra_la_trazabilidad(libros):
     at = _puerto("2222")
     sin_errores(at)
     html = _md(at)
-    assert 'class="tz-cinta"' in html and "Sin liquidar" in html
+    assert 'class="tz-ruta"' in html and "Sin liquidar" in html
     assert '<span class="falta">○ DPH</span>' in html, "MON-PUERTO debe DPH"
     assert "en puerto" in html or "en aeropuerto" in html
     assert "Duración del tránsito" not in html
@@ -246,7 +265,7 @@ def test_puerto_marcar_desde_la_app(libros):
     assert boton_marcar
     boton_marcar[0].click().run()
     sin_errores(at)
-    assert f'<span class="tz-t">Liquidado</span><span class="tz-f">{HOY():%d/%m/%Y}' in _md(at)
+    assert _nodos(_md(at)).get("Liquidado") == ("ok", f"{HOY():%d/%m/%Y}")
     assert any("Liquidado" == str(v) for v in libros.LIBRO.hoja("Log").celdas.values())
 
 
@@ -254,7 +273,7 @@ def test_compras_conserva_el_diagrama_de_siempre(libros):
     at = _puerto("444444", ordenes=True)
     sin_errores(at)
     html = _md(at)
-    assert 'class="tz-cinta"' not in html and "tz-panel" not in html
+    assert 'class="tz-ruta"' not in html and "tz-nd" not in html
 
 
 def test_entrega_provisional_ilegible_no_tumba_puerto(libros, monkeypatch):
@@ -263,7 +282,7 @@ def test_entrega_provisional_ilegible_no_tumba_puerto(libros, monkeypatch):
     monkeypatch.setattr(ep, "cargar_ep", romper)
     at = _puerto()
     sin_errores(at)
-    assert 'class="tz-cinta"' in _md(at)
+    assert 'class="tz-ruta"' in _md(at)
     assert any("No se pudo leer Entrega Provisional" in c.value for c in at.caption)
 
 
@@ -280,7 +299,7 @@ def test_historico_pestana_liquidacion(libros):
     assert 'Liquidados</div><div class="kpi-value">1<' in _md(pestana)
     at.radio(key="hist_liq_ver").set_value("Liquidados").run()
     sin_errores(at)
-    assert f'<span class="tz-t">Liquidado</span><span class="tz-f">{HOY():%d/%m/%Y}' in _md(at.tabs[-1])
+    assert _nodos(_md(at.tabs[-1])).get("Liquidado") == ("ok", f"{HOY():%d/%m/%Y}")
     [b for b in at.tabs[-1].button if str(b.label) == "Quitar liquidado"][0].click().run()
     sin_errores(at)
     assert 'Liquidados</div><div class="kpi-value">0<' in _md(at.tabs[-1])

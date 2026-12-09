@@ -1,8 +1,8 @@
 """
 trazabilidad.py - Trazabilidad del expediente y liquidación manual (v5.45, DECISIONS #51)
 
-Cada embarque muestra en una línea la cinta de la carga (Llegada, Declaración, Impuestos o Entrega
-Provisional, Adicionales, Almacén) y el estatus «Liquidado» / «Sin liquidar».
+Cada embarque muestra una ruta curva de círculos numerados (Llegada, Declaración, Impuestos o Entrega
+Provisional, Adicionales, Almacén) que termina en el estatus «Liquidado» / «Sin liquidar» (v5.52).
 
 - Impuestos y Adicionales salen de Pagos (y, para Impuestos, también de Entrega Provisional).
   Solo se LEEN. No se muestran montos.
@@ -156,54 +156,63 @@ CSS = """
 div[class*="st-key-tzcard_"] { background:#fff; border-radius:18px !important; border-color:#E2E8F0 !important;
     padding:0 !important; gap:0 !important; }
 div[class*="st-key-tzcard_"] [data-testid="stMarkdownContainer"] { overflow:visible; margin-bottom:0 !important; }
-.tz-fila { display:flex; align-items:stretch; }
-.tz-cuerpo { flex:1 1 auto; min-width:0; padding:15px 18px 16px; }
+.tz-cuerpo { padding:15px 22px 14px; }
 .tz-bl { font-size:0.98rem; font-weight:800; color:#0F172A; overflow-wrap:anywhere; line-height:1.4; }
 .tz-sub { font-size:0.83rem; font-weight:500; color:#64748B; }
 .tz-sub .ojo { color:#92400E; font-weight:800; } .tz-sub .mal { color:#B42318; font-weight:800; }
-.tz-cinta { display:flex; align-items:center; flex-wrap:wrap; gap:8px 0; margin-top:11px; }
-.tz-pi { display:inline-flex; align-items:center; gap:6px; box-sizing:border-box; border-radius:999px; padding:5px 12px;
-    font-size:0.78rem; line-height:1.2; white-space:nowrap; border:1px solid #E2E8F0; background:#F8FAFC; color:#64748B;
+.tz-ruta { position:relative; height:166px; margin-top:6px; }
+.tz-cur { position:absolute; left:0; top:0; width:100%; height:166px; overflow:visible; }
+.tz-cur path { fill:none; stroke-width:3; stroke:#CBD5E1; stroke-dasharray:7 6; vector-effect:non-scaling-stroke; }
+.tz-cur path.h { stroke:#86C9A4; stroke-dasharray:none; }
+.tz-nd { position:absolute; width:0; height:0; z-index:2; }
+.tz-nd[open] { z-index:40; }
+.tz-nd::before { display:none; }
+.tz-nx { display:block; list-style:none; cursor:default; }
+details.tz-nd > summary.tz-nx { cursor:pointer; user-select:none; }
+details.tz-nd > summary.tz-nx::-webkit-details-marker { display:none; }
+.tz-nx b { position:absolute; left:-17px; top:-17px; box-sizing:border-box; width:34px; height:34px; border-radius:50%;
+    display:flex; align-items:center; justify-content:center; border:2.4px solid #CBD5E1; background:#fff; color:#94A3B8;
+    font-size:0.9rem; font-weight:800; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+.tz-nt { position:absolute; left:0; transform:translateX(-50%); text-align:center; white-space:nowrap; font-size:0.8rem;
+    font-weight:700; line-height:1.3; color:#94A3B8; }
+.tz-nd.up .tz-nt { bottom:22px; } .tz-nd.dn .tz-nt { top:22px; }
+.tz-nt i { font-style:normal; display:block; }
+.tz-nt small { display:block; font-size:0.72rem; font-weight:500; color:#64748B; min-height:1em; }
+.tz-nt .tz-fl { display:inline-block; font-size:0.7rem; transition:transform .15s; }
+.tz-nd[open] .tz-fl { transform:rotate(180deg); }
+.tz-nd.ok b { background:#2E9B63; border-color:#2E9B63; color:#fff; } .tz-nd.ok .tz-nt { color:#1F7A4D; }
+.tz-nd.falta b { background:#FEF3F2; border-color:#C0261B; color:#C0261B; } .tz-nd.falta .tz-nt { color:#B42318; }
+.tz-nd.amb b { background:#FFFAEB; border-color:#F2A93B; color:#92400E; } .tz-nd.amb .tz-nt { color:#92400E; }
+.tz-nd.fin b { border-style:dashed; border-color:#F0A9A2; color:#B42318; } .tz-nd.fin .tz-nt { color:#B42318; }
+.tz-sg { position:absolute; left:-32px; width:64px; box-sizing:border-box; text-align:center; background:#2F80E0; color:#fff;
+    border-radius:6px; padding:1px 0; font-size:0.62rem; font-weight:800; text-decoration:none; white-space:nowrap;
     -webkit-print-color-adjust:exact; print-color-adjust:exact; }
-.tz-pi b { font-weight:800; } .tz-pi small { font-size:0.72rem; font-weight:500; opacity:0.85; }
-.tz-pi.ok { background:#E8F6EE; border-color:#BFE3CE; color:#14532D; }
-.tz-pi.falta { background:#FEF3F2; border-color:#FDCDC8; color:#B42318; }
-.tz-pi.amb { background:#FFFAEB; border-color:#F5C26B; color:#92400E; }
-.tz-pi.no b { font-weight:700; }
-.tz-cn { flex:0 0 14px; height:2px; background:#E2E8F0; border-radius:2px; }
-.tz-cn.h { background:#86C9A4; }
-.tz-det { position:relative; display:inline-block; }
-.tz-det > summary { list-style:none; cursor:pointer; user-select:none; }
-.tz-det > summary::-webkit-details-marker { display:none; }
-.tz-det > summary .tz-fl { font-size:0.7rem; transition:transform .15s; }
-.tz-det[open] > summary .tz-fl { transform:rotate(180deg); }
-.tz-pop { position:absolute; z-index:30; top:calc(100% + 6px); left:0; width:max-content; min-width:250px; max-width:86vw;
-    background:#fff; border:1px solid #E2E8F0; border-radius:12px; padding:11px 14px; box-shadow:0 10px 28px rgba(15,23,42,0.16); }
+.tz-nd.dn .tz-sg { top:-40px; } .tz-nd.up .tz-sg { top:24px; }
+.tz-pop { position:absolute; z-index:30; top:26px; left:0; transform:translateX(-50%); width:max-content; min-width:250px;
+    max-width:86vw; background:#fff; border:1px solid #E2E8F0; border-radius:12px; padding:11px 14px;
+    box-shadow:0 10px 28px rgba(15,23,42,0.16); }
 .tz-pt { font-size:0.66rem; font-weight:800; letter-spacing:0.09em; text-transform:uppercase; color:#94A3B8; margin-bottom:7px; }
 .tz-pl { display:grid; grid-template-columns:1fr 1fr; gap:5px 20px; font-size:0.8rem; font-weight:700; }
 .tz-pl span { white-space:nowrap; } .tz-pl .ok { color:#1F7A4D; } .tz-pl .falta { color:#B42318; }
-.tz-panel { flex:0 0 138px; box-sizing:border-box; display:flex; flex-direction:column; align-items:center;
-    justify-content:center; gap:5px; padding:10px 8px; border-radius:0 17px 17px 0; text-align:center;
-    -webkit-print-color-adjust:exact; print-color-adjust:exact; }
-.tz-panel.no { background:#FEF3F2; color:#B42318; } .tz-panel.si { background:#F0FAF4; color:#1F7A4D; }
-.tz-k { font-size:0.6rem; font-weight:800; letter-spacing:0.12em; text-transform:uppercase; opacity:0.7; }
-.tz-ico { width:30px; height:30px; border-radius:50%; display:flex; align-items:center; justify-content:center;
-    color:#fff; font-size:0.95rem; font-weight:800; }
-.tz-panel.no .tz-ico { background:#C0261B; } .tz-panel.si .tz-ico { background:#2E7D32; }
-.tz-t { font-size:1rem; font-weight:800; line-height:1.15; } .tz-f { font-size:0.74rem; font-weight:600; opacity:0.85; }
 .tz-aviso { font-size:0.82rem; font-weight:600; color:#991B1B; margin:8px 0 0; }
 div[class*="st-key-tzacc_"], div[class*="st-key-tzpie_"] { border-top:1px solid #EEF2F6; padding:10px 18px 14px; }
-@media (max-width:720px) {
-    .tz-fila { flex-direction:column; }
+@media (max-width:760px) {
     .tz-cuerpo { padding:12px 14px 14px; }
-    .tz-panel { order:-1; flex:none; flex-direction:row; justify-content:flex-start; gap:9px; padding:9px 14px;
-        border-radius:17px 17px 0 0; text-align:left; }
-    .tz-k { display:none; } .tz-ico { width:22px; height:22px; font-size:0.78rem; } .tz-t { font-size:0.92rem; }
-    .tz-f { margin-left:auto; }
-    .tz-cn { display:none; } .tz-cinta { gap:8px; }
-    .tz-det { flex:1 1 100%; } .tz-det > summary { display:flex; } .tz-det > summary small { margin-left:auto; }
-    .tz-det > summary .tz-fl { margin-left:2px; }
-    .tz-pop { left:0; right:0; width:auto; min-width:0; max-width:none; }
+    .tz-ruta { height:auto; display:flex; flex-direction:column; margin-top:12px; }
+    .tz-cur { display:none; }
+    .tz-nd { position:relative; left:auto !important; top:auto !important; width:auto; height:auto; margin-bottom:16px; z-index:auto; }
+    .tz-nd[open] { z-index:40; }
+    .tz-nd:last-child { margin-bottom:0; }
+    .tz-nd + .tz-nd::before { display:block; content:""; position:absolute; left:15.5px; top:-16px; height:16px;
+        border-left:3px solid #CBD5E1; }
+    .tz-nd.h::before { border-color:#86C9A4; }
+    .tz-nx { display:flex; align-items:center; gap:12px; min-height:34px; }
+    .tz-nx b { position:static; flex:none; }
+    .tz-nt { position:static !important; transform:none; text-align:left; display:flex; align-items:baseline; gap:8px;
+        white-space:normal; }
+    .tz-nt i, .tz-nt small { display:inline; min-height:0; }
+    .tz-sg { position:static !important; margin-left:auto; width:auto; padding:1px 8px; }
+    .tz-pop { left:46px; right:0; top:calc(100% + 2px); transform:none; width:auto; min-width:0; max-width:none; }
 }
 @media (max-width:640px) {
     /* fecha | destino en un renglón; confirmar | «Más» en el siguiente */
@@ -230,87 +239,103 @@ NOMBRES_CONCEPTO = {
 }
 MESES = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 
-
-def html_estatus(fecha) -> str:
-    """Panel de la derecha: «Sin liquidar» (rojo) o «Liquidado» con su fecha (verde)."""
-    if _hay(fecha):
-        return (f'<div class="tz-panel si"><span class="tz-k">Estatus</span><span class="tz-ico">✓</span>'
-                f'<span class="tz-t">Liquidado</span><span class="tz-f">{fecha:%d/%m/%Y}</span></div>')
-    return ('<div class="tz-panel no"><span class="tz-k">Estatus</span><span class="tz-ico">!</span>'
-            '<span class="tz-t">Sin liquidar</span></div>')
+# Ruta curva: seis nodos a lo ancho (en % del ancho), alternando abajo/arriba. La altura (px) es fija, así que
+# la curva no se deforma al cambiar el ancho de la tarjeta.
+RUTA_X = (7, 22, 38, 56, 75, 93)
+RUTA_Y = (104, 62, 104, 62, 104, 62)
+RUTA_ALTO = 166
 
 
-def _pi(clase: str, nombre: str, texto: str = "", titulo: str = "") -> str:
-    """Una píldora de la cinta. Las verdes llevan ✓; el rojo ya dice que está pendiente."""
-    marca = "✓ " if clase == "ok" else ""
+def _nodo(i: int, estado: str, nombre: str, valor: str = "", titulo: str = "", marca: bool = False,
+          detalle: str = "", previo_ok: bool = False) -> str:
+    """Un nodo de la ruta: círculo numerado (✓ si está listo), nombre y dato. Con `detalle`, se abre al tocarlo."""
+    clases = f'tz-nd {"dn" if i % 2 == 0 else "up"} {estado}{" h" if previo_ok else ""}'
+    estilo = f'style="left:{RUTA_X[i]}%;top:{RUTA_Y[i]}px"'
     ayuda = f' title="{escape(titulo)}"' if titulo else ""
-    valor = f"<small>{escape(texto)}</small>" if texto else ""
-    return f'<span class="tz-pi {clase}"{ayuda}><b>{marca}{escape(nombre)}</b>{valor}</span>'
+    flecha = ' <span class="tz-fl">⌄</span>' if detalle else ""
+    dato = f"<small{ayuda}>{escape(valor)}{flecha}</small>" if valor else ""
+    siguiente = '<u class="tz-sg">Siguiente</u>' if marca else ""
+    cuerpo = (f'<b>{"✓" if estado == "ok" else i + 1}</b>'
+              f'<span class="tz-nt"><i class="tz-ti">{escape(nombre)}</i>{dato}</span>{siguiente}')
+    if detalle:
+        return f'<details class="{clases}" {estilo}><summary class="tz-nx">{cuerpo}</summary>{detalle}</details>'
+    return f'<div class="{clases}" {estilo}><div class="tz-nx">{cuerpo}</div></div>'
 
 
-def _pi_fecha(nombre: str, fecha, texto: str = "", titulo: str = "") -> tuple:
-    """(clase, html) de un hito con fecha: verde si la tiene; si no, gris y sin palabras."""
+def _paso_fecha(nombre: str, fecha, texto: str = "", titulo: str = "") -> tuple:
+    """(estado, valor, título) de un hito con fecha: listo si la tiene; si no, gris y sin palabras."""
     if _hay(fecha):
-        return "ok", _pi("ok", nombre, f"{fecha.day:02d} {MESES[fecha.month - 1]}", f"{fecha:%d/%m/%Y}")
+        return "ok", f"{fecha.day:02d} {MESES[fecha.month - 1]}", f"{fecha:%d/%m/%Y}"
     if texto:
-        return "ok", _pi("ok", nombre, texto, titulo)
-    return "no", _pi("no", nombre)
+        return "ok", texto, titulo
+    return "no", "", ""
 
 
-def _pi_adicionales(conceptos) -> tuple:
-    """(clase, html): sin adicionales, ✓ y nada más; con ellos, «N de M» y el detalle al abrir."""
+def _paso_adicionales(conceptos) -> tuple:
+    """(estado, valor, detalle): sin adicionales, ✓ y nada más; con ellos, «N de M» y el detalle al abrir."""
     if not conceptos:
-        return "ok", _pi("ok", "Adicionales")
+        return "ok", "", ""
     pagados = sum(1 for _, pagado in conceptos if pagado)
-    clase = "ok" if pagados == len(conceptos) else "amb" if pagados else "falta"
-    detalle = "".join(
+    estado = "ok" if pagados == len(conceptos) else "amb" if pagados else "falta"
+    lista = "".join(
         f'<span class="{"ok" if pagado else "falta"}">{"✓" if pagado else "○"} {escape(NOMBRES_CONCEPTO.get(c, c))}</span>'
         for c, pagado in conceptos)
     cuenta = f"{pagados} de {len(conceptos)}"
-    marca = "✓ " if clase == "ok" else ""
-    return clase, (f'<details class="tz-det"><summary class="tz-pi {clase}"><b>{marca}Adicionales</b><small>{cuenta}</small>'
-                   f'<span class="tz-fl">⌄</span></summary>'
-                   f'<div class="tz-pop"><div class="tz-pt">Adicionales · {cuenta}</div><div class="tz-pl">{detalle}</div></div>'
-                   f'</details>')
+    return estado, cuenta, f'<div class="tz-pop"><div class="tz-pt">Adicionales · {cuenta}</div><div class="tz-pl">{lista}</div></div>'
 
 
-def html_cinta(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "") -> str:
-    """Llegada → Declaración → Impuestos (o Entrega Provisional) → Adicionales → Almacén, en una línea."""
+def html_cinta(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "", fecha_liquidado=None,
+               siguiente: str = "") -> str:
+    """La ruta del embarque: Llegada → Declaración → Impuestos (o Entrega Provisional) → Adicionales → Almacén →
+    Liquidado / Sin liquidar. `siguiente` ("Declaración" o "Almacén") marca el paso que el administrador puede dar."""
     cargo = cargo or {"impuestos": None, "adicionales": []}
     if cargo.get("ep"):                 # entrega provisional: verde sin texto de pago (puede no estar pagada)
-        impuestos = ("ok", _pi("ok", "Entrega Provisional"))
+        impuestos = ("Entrega Provisional", "ok", "", "")
     elif cargo["impuestos"] is None:    # sin ADUANAS en Pagos: gris; el ✓ sale al pagarse
-        impuestos = ("no", _pi("no", "Impuestos"))
+        impuestos = ("Impuestos", "no", "", "")
     elif cargo["impuestos"]:
-        impuestos = ("ok", _pi("ok", "Impuestos", "Pagado"))
+        impuestos = ("Impuestos", "ok", "Pagado", "")
     else:
-        impuestos = ("falta", _pi("falta", "Impuestos"))
+        impuestos = ("Impuestos", "falta", "", "")
+    est_ad, val_ad, detalle = _paso_adicionales(cargo["adicionales"])
     tipo = _texto_celda(tipo_recepcion)
-    pasos = [_pi_fecha("Llegada", llegada), _pi_fecha("Declaración", declaracion), impuestos,
-             _pi_adicionales(cargo["adicionales"]),
-             _pi_fecha("Almacén", almacen, tipo, "No entró a almacén propio")]
-    salida = []
-    for i, (clase, html) in enumerate(pasos):
+    if _hay(fecha_liquidado):
+        final = ("Liquidado", "ok", f"{fecha_liquidado:%d/%m/%Y}", "")
+    else:
+        final = ("Sin liquidar", "fin", "", "")
+    pasos = [("Llegada", *_paso_fecha("Llegada", llegada)), ("Declaración", *_paso_fecha("Declaración", declaracion)),
+             (impuestos[0], impuestos[1], impuestos[2], impuestos[3]), ("Adicionales", est_ad, val_ad, ""),
+             ("Almacén", *_paso_fecha("Almacén", almacen, tipo, "No entró a almacén propio")), final]
+    curvas, nodos = [], []
+    for i, (nombre, estado, valor, titulo) in enumerate(pasos):
+        previo_ok = i > 0 and pasos[i - 1][1] == "ok"
         if i:
-            salida.append(f'<i class="tz-cn{" h" if pasos[i - 1][0] == "ok" else ""}"></i>')
-        salida.append(html)
-    return f'<div class="tz-cinta">{"".join(salida)}</div>'
+            x0, x1 = RUTA_X[i - 1] * 10, RUTA_X[i] * 10
+            xm = (x0 + x1) / 2
+            clase = ' class="h"' if previo_ok else ""
+            curvas.append(f'<path{clase} d="M{x0},{RUTA_Y[i - 1]} C{xm:g},{RUTA_Y[i - 1]} '
+                          f'{xm:g},{RUTA_Y[i]} {x1},{RUTA_Y[i]}"/>')
+        nodos.append(_nodo(i, estado, nombre, valor, titulo, marca=(nombre == siguiente and estado == "no"),
+                           detalle=detalle if nombre == "Adicionales" else "", previo_ok=previo_ok))
+    return (f'<div class="tz-ruta"><svg class="tz-cur" viewBox="0 0 1000 {RUTA_ALTO}" preserveAspectRatio="none" '
+            f'aria-hidden="true">{"".join(curvas)}</svg>{"".join(nodos)}</div>')
 
 
 def html_tarjeta(bl: str, detalles, fecha_liquidado, llegada, declaracion, almacen, cargo,
-                 tipo_recepcion: str = "", estancia: dict = None, insignia: str = "", avisos=()) -> str:
-    """La tarjeta de un embarque: BL y detalles, la cinta de pasos y, a la derecha, el estatus.
+                 tipo_recepcion: str = "", estancia: dict = None, insignia: str = "", avisos=(),
+                 siguiente: str = "") -> str:
+    """La tarjeta de un embarque: BL y detalles, y debajo la ruta de pasos con el estatus al final.
     `estancia` (carga todavía en puerto o aeropuerto) = {"notas": [(texto, "" | "ojo" | "mal")]}.
     `avisos` ya vienen escapados."""
     partes = [escape(t) for t in (_texto_celda(d) for d in detalles) if t]
     for texto, nivel in (estancia or {}).get("notas", ()):
         partes.append(f'<span class="{nivel}">{escape(texto)}</span>')
     sub = "".join(f" · {p}" for p in partes)
-    return (f'<div class="tz-fila"><div class="tz-cuerpo">'
+    return (f'<div class="tz-cuerpo">'
             f'<div class="tz-bl">{escape(bl) if bl else "(sin BL)"} {insignia}<span class="tz-sub">{sub}</span></div>'
-            f'{html_cinta(llegada, declaracion, almacen, cargo, tipo_recepcion)}'
+            f'{html_cinta(llegada, declaracion, almacen, cargo, tipo_recepcion, fecha_liquidado, siguiente)}'
             + "".join(f'<div class="tz-aviso">⚠ {a}</div>' for a in avisos)
-            + f'</div>{html_estatus(fecha_liquidado)}</div>')
+            + '</div>')
 
 
 # ---------------------------------------------------------------------------

@@ -396,3 +396,12 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 - **Costo aceptado:** el detalle de Adicionales no se cierra al hacer clic fuera, solo al pulsar de nuevo la píldora, y vuelve a cerrarse en cada recarga de la app.
 - **No cambia:** acciones del admin, pestaña «En Puerto» por categoría y vista del rol `compras`.
 - **Sin verificar:** el Sheet real y Community Cloud.
+
+58. **v5.52 (9 dic 2026): ruta curva de círculos numerados (reemplaza la presentación de #57; las reglas de pago de #51 a #54 y la liquidación manual no cambian).** Elegida por Dauris entre 10 maquetas («Flujo 5 + 10»).
+- **Ruta:** seis círculos unidos por una curva, alternando abajo y arriba: 1 Llegada, 2 Declaración, 3 Impuestos (o «Entrega Provisional»), 4 Adicionales, 5 Almacén y 6 el estatus. Círculo verde con ✓ = listo; con número = pendiente (gris), con aro rojo = Impuestos sin pagar, ámbar = Adicionales parciales, aro rojo punteado = «Sin liquidar». La curva sale en verde de cada paso listo y punteada en gris del que no lo está. En celular pasa a lista vertical con los mismos círculos.
+- **Estatus:** ya no hay panel a la derecha: «Liquidado» (con dd/mm/aaaa) o «Sin liquidar» es el último círculo. Sigue siendo manual.
+- **Días en puerto:** se probó un disco central con los días y Dauris lo descartó. Queda solo «N días en puerto/aeropuerto» en la línea del BL, con los colores por umbral de #57. **Se quitaron** «sin declarar» y «N sin retirar» de esa línea (pedido: «solo debe salir el tiempo en puerto»).
+- **«Siguiente»:** etiqueta azul sobre el paso que el admin puede dar (Declaración si falta, si no Almacén). No sale para otros roles ni en el Histórico.
+- **Adicionales:** igual que #57 (un solo círculo con «N de M ⌄» y el detalle por concepto al abrir; sin adicionales, ✓ sin texto).
+- **No cambia:** acciones del admin (un botón de confirmar y «Más»), pestaña «En Puerto» por categoría y vista del rol `compras`.
+- **Sin verificar:** el Sheet real y Community Cloud.

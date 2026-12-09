@@ -1,8 +1,8 @@
 """
 trazabilidad.py - Trazabilidad del expediente y liquidación manual (v5.45, DECISIONS #51)
 
-Cada embarque muestra la pista de la carga (Llegada -> Declaración -> Almacén), sus pagos
-(Impuestos o Entrega Provisional, y los adicionales) y el estatus «Liquidado» / «Sin liquidar».
+Cada embarque muestra en una línea la cinta de la carga (Llegada, Declaración, Impuestos o Entrega
+Provisional, Adicionales, Almacén) y el estatus «Liquidado» / «Sin liquidar».
 
 - Impuestos y Adicionales salen de Pagos (y, para Impuestos, también de Entrega Provisional).
   Solo se LEEN. No se muestran montos.
@@ -153,56 +153,57 @@ def pendientes_de(cargo) -> list:
 # ---------------------------------------------------------------------------
 CSS = """
 <style>
-div[class*="st-key-tzcard_"] { background:#fff; border-radius:18px !important; border-color:#E2E8F0 !important; }
-.tz-cab { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; }
-.tz-cab > div:first-child { min-width:0; }
-.tz-bl { font-size:1.08rem; font-weight:800; color:#0F172A; overflow-wrap:anywhere; }
-.tz-sub { font-size:0.82rem; color:#64748B; margin-top:2px; }
-.tz-estatus { display:inline-flex; align-items:center; gap:7px; font-size:0.78rem; font-weight:800;
-    white-space:nowrap; border-radius:999px; padding:5px 12px; }
-.tz-estatus::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor; }
-.tz-estatus small { font-size:0.74rem; font-weight:600; }
-.tz-estatus.si { color:#1F7A4D; background:#F0FAF4; } .tz-estatus.no { color:#B42318; background:#FEF3F2; }
-.tz-riel { display:flex; margin:16px 0; color:#0F172A; }
-.tz-hito { flex:1 1 0; min-width:0; position:relative; display:flex; flex-direction:column; align-items:center;
-    text-align:center; font-size:0.82rem; line-height:1.3; }
-.tz-hito::before { content:""; position:absolute; top:15px; left:-50%; width:100%; height:3px; background:#E2E8F0; }
-.tz-hito:first-child::before { display:none; }
-.tz-hito.h::before { background:#1F7A4D; }
-.tz-hito.aqui::before { background:linear-gradient(90deg,#1F7A4D 60%,#E2E8F0 60%); }
-.tz-nodo { position:relative; z-index:1; width:32px; height:32px; margin-bottom:6px; border-radius:50%; display:flex;
-    align-items:center; justify-content:center; background:#fff; border:2px solid #CBD5E1; box-sizing:border-box;
-    font-size:0.9rem; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
-.tz-hito.h .tz-nodo { background:#1F7A4D; border-color:#1F7A4D; color:#fff; }
-.tz-hito.no b { color:#64748B; }
-.tz-hito small { font-size:0.76rem; color:#64748B; }
-.tz-hito small i { font-style:normal; }
-.tz-hito small .ojo { color:#92400E; font-weight:800; } .tz-hito small .mal { color:#B42318; font-weight:800; }
-.tz-hito .tz-corto { display:none; }
-.tz-rot { font-size:0.66rem; font-weight:800; letter-spacing:0.09em; text-transform:uppercase; color:#94A3B8; }
-.tz-pagos { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; margin:4px 0 8px; }
-.tz-pagos > .tz-rot { margin-right:4px; white-space:nowrap; }
-.tz-ficha { display:flex; align-items:center; gap:9px; min-width:0; border-radius:10px; padding:9px 11px;
-    font-size:0.8rem; font-weight:700; line-height:1.25; background:#F8FAFC; color:#334155; padding-block:6px;
+div[class*="st-key-tzcard_"] { background:#fff; border-radius:18px !important; border-color:#E2E8F0 !important;
+    padding:0 !important; gap:0 !important; }
+div[class*="st-key-tzcard_"] [data-testid="stMarkdownContainer"] { overflow:visible; margin-bottom:0 !important; }
+.tz-fila { display:flex; align-items:stretch; }
+.tz-cuerpo { flex:1 1 auto; min-width:0; padding:15px 18px 16px; }
+.tz-bl { font-size:0.98rem; font-weight:800; color:#0F172A; overflow-wrap:anywhere; line-height:1.4; }
+.tz-sub { font-size:0.83rem; font-weight:500; color:#64748B; }
+.tz-sub .ojo { color:#92400E; font-weight:800; } .tz-sub .mal { color:#B42318; font-weight:800; }
+.tz-cinta { display:flex; align-items:center; flex-wrap:wrap; gap:8px 0; margin-top:11px; }
+.tz-pi { display:inline-flex; align-items:center; gap:6px; box-sizing:border-box; border-radius:999px; padding:5px 12px;
+    font-size:0.78rem; line-height:1.2; white-space:nowrap; border:1px solid #E2E8F0; background:#F8FAFC; color:#64748B;
     -webkit-print-color-adjust:exact; print-color-adjust:exact; }
-.tz-ficha em { font-style:normal; font-weight:500; color:#1F7A4D; margin-left:4px; }
-.tz-ficha.ep { background:#E8F6EE; color:#14532D; }
-.tz-ficha.falta { background:#FEF3F2; color:#B42318; }
-.tz-ficha.no { color:#64748B; }
-.tz-ic { width:17px; height:17px; flex:0 0 17px; border-radius:50%; display:inline-flex; align-items:center;
-    justify-content:center; font-size:0.62rem; font-weight:800; box-sizing:border-box; background:#1F7A4D;
-    color:#fff; }
-.tz-ficha.falta .tz-ic { background:#fff; border:2px solid #D92D20; }
-.tz-ficha.no .tz-ic { background:#fff; border:2px solid #CBD5E1; }
-.tz-aviso { font-size:0.82rem; font-weight:600; color:#991B1B; margin:6px 0 2px; }
-div[class*="st-key-tzacc_"] { border-top:1px solid #EEF2F6; padding-top:10px; }
+.tz-pi b { font-weight:800; } .tz-pi small { font-size:0.72rem; font-weight:500; opacity:0.85; }
+.tz-pi.ok { background:#E8F6EE; border-color:#BFE3CE; color:#14532D; }
+.tz-pi.falta { background:#FEF3F2; border-color:#FDCDC8; color:#B42318; }
+.tz-pi.amb { background:#FFFAEB; border-color:#F5C26B; color:#92400E; }
+.tz-pi.no b { font-weight:700; }
+.tz-cn { flex:0 0 14px; height:2px; background:#E2E8F0; border-radius:2px; }
+.tz-cn.h { background:#86C9A4; }
+.tz-det { position:relative; display:inline-block; }
+.tz-det > summary { list-style:none; cursor:pointer; user-select:none; }
+.tz-det > summary::-webkit-details-marker { display:none; }
+.tz-det > summary .tz-fl { font-size:0.7rem; transition:transform .15s; }
+.tz-det[open] > summary .tz-fl { transform:rotate(180deg); }
+.tz-pop { position:absolute; z-index:30; top:calc(100% + 6px); left:0; width:max-content; min-width:250px; max-width:86vw;
+    background:#fff; border:1px solid #E2E8F0; border-radius:12px; padding:11px 14px; box-shadow:0 10px 28px rgba(15,23,42,0.16); }
+.tz-pt { font-size:0.66rem; font-weight:800; letter-spacing:0.09em; text-transform:uppercase; color:#94A3B8; margin-bottom:7px; }
+.tz-pl { display:grid; grid-template-columns:1fr 1fr; gap:5px 20px; font-size:0.8rem; font-weight:700; }
+.tz-pl span { white-space:nowrap; } .tz-pl .ok { color:#1F7A4D; } .tz-pl .falta { color:#B42318; }
+.tz-panel { flex:0 0 138px; box-sizing:border-box; display:flex; flex-direction:column; align-items:center;
+    justify-content:center; gap:5px; padding:10px 8px; border-radius:0 17px 17px 0; text-align:center;
+    -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+.tz-panel.no { background:#FEF3F2; color:#B42318; } .tz-panel.si { background:#F0FAF4; color:#1F7A4D; }
+.tz-k { font-size:0.6rem; font-weight:800; letter-spacing:0.12em; text-transform:uppercase; opacity:0.7; }
+.tz-ico { width:30px; height:30px; border-radius:50%; display:flex; align-items:center; justify-content:center;
+    color:#fff; font-size:0.95rem; font-weight:800; }
+.tz-panel.no .tz-ico { background:#C0261B; } .tz-panel.si .tz-ico { background:#2E7D32; }
+.tz-t { font-size:1rem; font-weight:800; line-height:1.15; } .tz-f { font-size:0.74rem; font-weight:600; opacity:0.85; }
+.tz-aviso { font-size:0.82rem; font-weight:600; color:#991B1B; margin:8px 0 0; }
+div[class*="st-key-tzacc_"], div[class*="st-key-tzpie_"] { border-top:1px solid #EEF2F6; padding:10px 18px 14px; }
 @media (max-width:720px) {
-    .tz-hito { font-size:0.74rem; }
-    .tz-hito .tz-largo { display:none; } .tz-hito .tz-corto { display:inline; }
-    .tz-hito small { font-size:0.7rem; }
-    .tz-hito small span { display:block; white-space:nowrap; } .tz-hito small i { display:none; }
-    .tz-pagos { display:grid; grid-template-columns:1fr 1fr; }
-    .tz-pagos > .tz-rot { grid-column:1 / -1; }
+    .tz-fila { flex-direction:column; }
+    .tz-cuerpo { padding:12px 14px 14px; }
+    .tz-panel { order:-1; flex:none; flex-direction:row; justify-content:flex-start; gap:9px; padding:9px 14px;
+        border-radius:17px 17px 0 0; text-align:left; }
+    .tz-k { display:none; } .tz-ico { width:22px; height:22px; font-size:0.78rem; } .tz-t { font-size:0.92rem; }
+    .tz-f { margin-left:auto; }
+    .tz-cn { display:none; } .tz-cinta { gap:8px; }
+    .tz-det { flex:1 1 100%; } .tz-det > summary { display:flex; } .tz-det > summary small { margin-left:auto; }
+    .tz-det > summary .tz-fl { margin-left:2px; }
+    .tz-pop { left:0; right:0; width:auto; min-width:0; max-width:none; }
 }
 @media (max-width:640px) {
     /* fecha | destino en un renglón; confirmar | «Más» en el siguiente */
@@ -217,7 +218,7 @@ div[class*="st-key-tzacc_"] { border-top:1px solid #EEF2F6; padding-top:10px; }
     div[class*="st-key-tzacc_"] [data-testid="stForm"] [data-testid="stColumn"]:has([data-testid="stFormSubmitButton"]) {
         flex:0 0 calc(68% - 8px) !important; }
     div[class*="st-key-tzacc_"] [data-testid="stColumn"]:has([data-testid="stPopover"]) {
-        position:absolute; right:0; bottom:0; width:32% !important; min-width:0 !important; flex:none !important; }
+        position:absolute; right:18px; bottom:14px; width:30% !important; min-width:0 !important; flex:none !important; }
 }
 </style>
 """
@@ -227,80 +228,89 @@ NOMBRES_CONCEPTO = {
     "CARGOS LOCALES": "Cargos locales", "ALMACENAJE": "Almacenaje", "SAN SOUCI": "San Souci",
     "PORTCOLLECT": "PortCollect", "VECONINTER": "Veconinter",
 }
+MESES = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 
 
 def html_estatus(fecha) -> str:
+    """Panel de la derecha: «Sin liquidar» (rojo) o «Liquidado» con su fecha (verde)."""
     if _hay(fecha):
-        return f'<div class="tz-estatus si">Liquidado<small>{fecha:%d/%m/%Y}</small></div>'
-    return '<div class="tz-estatus no">Sin liquidar</div>'
+        return (f'<div class="tz-panel si"><span class="tz-k">Estatus</span><span class="tz-ico">✓</span>'
+                f'<span class="tz-t">Liquidado</span><span class="tz-f">{fecha:%d/%m/%Y}</span></div>')
+    return ('<div class="tz-panel no"><span class="tz-k">Estatus</span><span class="tz-ico">!</span>'
+            '<span class="tz-t">Sin liquidar</span></div>')
 
 
-def html_cabeza(bl: str, detalles, fecha_liquidado, insignia: str = "") -> str:
-    """BL, una línea de detalles (los vacíos se omiten) y el estatus de liquidación."""
-    sub = " · ".join(escape(t) for t in (_texto_celda(d) for d in detalles) if t)
-    return (f'<div class="tz-cab"><div><div class="tz-bl">{escape(bl) if bl else "(sin BL)"} {insignia}</div>'
-            f'<div class="tz-sub">{sub}</div></div>{html_estatus(fecha_liquidado)}</div>')
-
-
-def _hito(nombre: str, fecha=None, texto: str = "", titulo: str = "") -> str:
-    """Un nodo de la pista: en verde si tiene fecha o texto; si no, vacío y sin palabras."""
-    if _hay(fecha):
-        texto, titulo = f"{fecha:%d/%m}", f"{fecha:%d/%m/%Y}"
-    clase, marca = ("h", "✓") if texto else ("no", "")
+def _pi(clase: str, nombre: str, texto: str = "", titulo: str = "") -> str:
+    """Una píldora de la cinta. Las verdes llevan ✓; el rojo ya dice que está pendiente."""
+    marca = "✓ " if clase == "ok" else ""
     ayuda = f' title="{escape(titulo)}"' if titulo else ""
-    return (f'<div class="tz-hito {clase}"{ayuda}><span class="tz-nodo">{marca}</span><b>{nombre}</b>'
-            f'<small>{escape(texto)}</small></div>')
+    valor = f"<small>{escape(texto)}</small>" if texto else ""
+    return f'<span class="tz-pi {clase}"{ayuda}><b>{marca}{escape(nombre)}</b>{valor}</span>'
 
 
-def _hito_aqui(estancia: dict) -> str:
-    """Dónde está la carga ahora. `notas` = [(texto, "" | "ojo" | "mal")]."""
-    aerea = estancia["aerea"]
-    lugar = "aeropuerto" if aerea else "puerto"
-    notas = "<i> · </i>".join(f'<span class="{nivel}">{escape(texto)}</span>' for texto, nivel in estancia["notas"])
-    return (f'<div class="tz-hito aqui"><span class="tz-nodo">{"✈" if aerea else "⚓"}&#xFE0E;</span>'
-            f'<b class="tz-largo">En {lugar}</b><b class="tz-corto">{lugar.capitalize()}</b>'
-            f'<small>{notas}</small></div>')
+def _pi_fecha(nombre: str, fecha, texto: str = "", titulo: str = "") -> tuple:
+    """(clase, html) de un hito con fecha: verde si la tiene; si no, gris y sin palabras."""
+    if _hay(fecha):
+        return "ok", _pi("ok", nombre, f"{fecha.day:02d} {MESES[fecha.month - 1]}", f"{fecha:%d/%m/%Y}")
+    if texto:
+        return "ok", _pi("ok", nombre, texto, titulo)
+    return "no", _pi("no", nombre)
 
 
-def _ficha(clase: str, nombre: str, valor: str = "") -> str:
-    marca = "✓" if clase in ("ok", "ep") else ""
-    texto = f"<em>{valor}</em>" if valor else ""
-    return f'<div class="tz-ficha {clase}"><span class="tz-ic">{marca}</span><span>{escape(nombre)}{texto}</span></div>'
+def _pi_adicionales(conceptos) -> tuple:
+    """(clase, html): sin adicionales, ✓ y nada más; con ellos, «N de M» y el detalle al abrir."""
+    if not conceptos:
+        return "ok", _pi("ok", "Adicionales")
+    pagados = sum(1 for _, pagado in conceptos if pagado)
+    clase = "ok" if pagados == len(conceptos) else "amb" if pagados else "falta"
+    detalle = "".join(
+        f'<span class="{"ok" if pagado else "falta"}">{"✓" if pagado else "○"} {escape(NOMBRES_CONCEPTO.get(c, c))}</span>'
+        for c, pagado in conceptos)
+    cuenta = f"{pagados} de {len(conceptos)}"
+    marca = "✓ " if clase == "ok" else ""
+    return clase, (f'<details class="tz-det"><summary class="tz-pi {clase}"><b>{marca}Adicionales</b><small>{cuenta}</small>'
+                   f'<span class="tz-fl">⌄</span></summary>'
+                   f'<div class="tz-pop"><div class="tz-pt">Adicionales · {cuenta}</div><div class="tz-pl">{detalle}</div></div>'
+                   f'</details>')
 
 
-def html_pagos(cargo) -> str:
-    """Impuestos (o Entrega Provisional) y, después, una ficha por adicional."""
+def html_cinta(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "") -> str:
+    """Llegada → Declaración → Impuestos (o Entrega Provisional) → Adicionales → Almacén, en una línea."""
     cargo = cargo or {"impuestos": None, "adicionales": []}
-    if cargo.get("ep"):              # entrega provisional: ✓ sin texto (puede no estar pagada)
-        fichas = [_ficha("ep", "Entrega Provisional")]
-    elif cargo["impuestos"] is None:   # sin ADUANAS en Pagos: solo en gris; el ✓ sale al pagarse
-        fichas = [_ficha("no", "Impuestos")]
+    if cargo.get("ep"):                 # entrega provisional: verde sin texto de pago (puede no estar pagada)
+        impuestos = ("ok", _pi("ok", "Entrega Provisional"))
+    elif cargo["impuestos"] is None:    # sin ADUANAS en Pagos: gris; el ✓ sale al pagarse
+        impuestos = ("no", _pi("no", "Impuestos"))
     elif cargo["impuestos"]:
-        fichas = [_ficha("ok", "Impuestos", "Pagado")]
+        impuestos = ("ok", _pi("ok", "Impuestos", "Pagado"))
     else:
-        fichas = [_ficha("falta", "Impuestos")]   # el rojo ya dice que está pendiente
-
-    conceptos = cargo["adicionales"]
-    if not conceptos:   # sin adicionales en Pagos: listo, sin mensaje de pago
-        fichas.append(_ficha("ok", "Adicionales"))
-    fichas += [_ficha("ok" if pagado else "falta", NOMBRES_CONCEPTO.get(c, c)) for c, pagado in conceptos]
-
-    estados = [] if cargo["impuestos"] is None else [bool(cargo["impuestos"])]
-    estados += [pagado for _, pagado in conceptos]
-    cuenta = f" · {sum(estados)} de {len(estados)}" if estados else ""
-    return f'<div class="tz-pagos"><div class="tz-rot">Pagos{cuenta}</div>{"".join(fichas)}</div>'
-
-
-def html_riel(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "", estancia: dict = None) -> str:
-    """La pista de la carga y sus pagos. Con `estancia` (carga todavía en puerto o aeropuerto)
-    sale el nodo «aquí está»: antes de Declaración si falta declarar, después si ya se declaró."""
+        impuestos = ("falta", _pi("falta", "Impuestos"))
     tipo = _texto_celda(tipo_recepcion)
-    ultimo = (_hito("Almacén", texto=tipo, titulo="No entró a almacén propio") if tipo
-              else _hito("Almacén", almacen))
-    hitos = [_hito("Llegada", llegada), _hito("Declaración", declaracion)]
-    if estancia:
-        hitos.insert(2 if _hay(declaracion) else 1, _hito_aqui(estancia))
-    return f'<div class="tz-riel">{"".join(hitos)}{ultimo}</div>' + html_pagos(cargo)
+    pasos = [_pi_fecha("Llegada", llegada), _pi_fecha("Declaración", declaracion), impuestos,
+             _pi_adicionales(cargo["adicionales"]),
+             _pi_fecha("Almacén", almacen, tipo, "No entró a almacén propio")]
+    salida = []
+    for i, (clase, html) in enumerate(pasos):
+        if i:
+            salida.append(f'<i class="tz-cn{" h" if pasos[i - 1][0] == "ok" else ""}"></i>')
+        salida.append(html)
+    return f'<div class="tz-cinta">{"".join(salida)}</div>'
+
+
+def html_tarjeta(bl: str, detalles, fecha_liquidado, llegada, declaracion, almacen, cargo,
+                 tipo_recepcion: str = "", estancia: dict = None, insignia: str = "", avisos=()) -> str:
+    """La tarjeta de un embarque: BL y detalles, la cinta de pasos y, a la derecha, el estatus.
+    `estancia` (carga todavía en puerto o aeropuerto) = {"notas": [(texto, "" | "ojo" | "mal")]}.
+    `avisos` ya vienen escapados."""
+    partes = [escape(t) for t in (_texto_celda(d) for d in detalles) if t]
+    for texto, nivel in (estancia or {}).get("notas", ()):
+        partes.append(f'<span class="{nivel}">{escape(texto)}</span>')
+    sub = "".join(f" · {p}" for p in partes)
+    return (f'<div class="tz-fila"><div class="tz-cuerpo">'
+            f'<div class="tz-bl">{escape(bl) if bl else "(sin BL)"} {insignia}<span class="tz-sub">{sub}</span></div>'
+            f'{html_cinta(llegada, declaracion, almacen, cargo, tipo_recepcion)}'
+            + "".join(f'<div class="tz-aviso">⚠ {a}</div>' for a in avisos)
+            + f'</div>{html_estatus(fecha_liquidado)}</div>')
 
 
 # ---------------------------------------------------------------------------

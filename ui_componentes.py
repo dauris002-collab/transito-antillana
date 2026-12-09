@@ -43,7 +43,7 @@ from logica import (
 # ---------------------------------------------------------------------------
 # CONFIGURACIÓN GENERAL
 # ---------------------------------------------------------------------------
-VERSION_APP = "5.48"
+VERSION_APP = "5.49"
 
 
 VISTA_EN_PROCESO_PUERTO = "Puerto/Aeropuerto · Estatus"
@@ -1029,15 +1029,16 @@ def _archivar(fila, clave: str, df=None):
                    f"declaración y la recepción en almacén en «{VISTA_EN_PROCESO_PUERTO}».")
 
 
-def _paso_declaracion(fila, clave: str, bl: str, categoria: str):
+def _paso_declaracion(fila, clave: str, bl: str, categoria: str, compacto: bool = False, salida=st):
     """Paso azul 'Declaración': la fecha va junto al botón, en el mismo renglón.
-    Dentro de un form, cambiar la fecha no recarga la pantalla: solo el botón escribe."""
+    Dentro de un form, cambiar la fecha no recarga la pantalla: solo el botón escribe.
+    `compacto` es la fila de la tarjeta de trazabilidad; `salida` es dónde se pinta un error."""
     with st.form(f"form_decl_{clave}", border=False):
-        c1, c2 = st.columns([1, 1.6], vertical_alignment="bottom")
+        c1, c2 = st.columns([1.1, 2.6] if compacto else [1, 1.6], vertical_alignment="bottom")
         fecha = c1.date_input("Fecha de declaración", value=hoy_rd(), format="DD/MM/YYYY",
                               key=f"fdecl_{clave}")
-        enviar = c2.form_submit_button(f"{ICONO_ETAPA['Recepción y declaración']} Confirmar declaración",
-                                       type="primary", width="stretch")
+        icono = "" if compacto else f"{ICONO_ETAPA['Recepción y declaración']} "
+        enviar = c2.form_submit_button(f"{icono}Confirmar declaración", type="primary", width="stretch")
     if enviar:
         ok, mensaje = fijar_fecha_declaracion(bl, categoria, fecha=fecha,
                                               fila_sugerida=fila.get("FilaSheet"),
@@ -1047,24 +1048,36 @@ def _paso_declaracion(fila, clave: str, bl: str, categoria: str):
             invalidar_caches()
             st.rerun()
         else:
-            st.error(mensaje)
+            salida.error(mensaje)
 
 
-def _paso_almacen(fila, clave: str, bl: str, categoria: str):
+DESTINOS_RECEPCION = ["Entró a almacén", "Venta CIF", "Enviado al Cliente"]
+AYUDA_DESTINO = ("Con Venta CIF o Enviado al Cliente se archiva con la fecha de declaración, "
+                 "sin fecha de almacén (la fecha de recepción se ignora).")
+
+
+def _paso_almacen(fila, clave: str, bl: str, categoria: str, compacto: bool = False, salida=st):
     """Paso azul 'Recepción en almacén' (archiva). Misma idea: fecha + botón en un renglón.
     Venta CIF y Enviado al Cliente (decisión #30) quedan en un desplegable aparte y son
-    excluyentes entre sí; con cualquiera de los dos no hay fecha de almacén."""
+    excluyentes entre sí; con cualquiera de los dos no hay fecha de almacén.
+    En la tarjeta de trazabilidad (`compacto`) el destino es una lista en el mismo renglón."""
     with st.form(f"form_alm_{clave}", border=False):
-        c1, c2 = st.columns([1, 1.6], vertical_alignment="bottom")
-        fecha = c1.date_input("Fecha de recepción en almacén", value=hoy_rd(), format="DD/MM/YYYY",
-                              key=f"alm_{clave}")
-        enviar = c2.form_submit_button(f"{ICONO_ALMACEN} Confirmar recepción en almacén",
-                                       type="primary", width="stretch")
-        with st.expander("¿No entró a almacén? (Venta CIF / Enviado al Cliente)"):
-            destino = st.radio("Destino", ["Entró a almacén", "Venta CIF", "Enviado al Cliente"],
-                               key=f"dest_{clave}", label_visibility="collapsed")
-            st.caption("Con Venta CIF o Enviado al Cliente se archiva con la fecha de declaración, "
-                       "sin fecha de almacén (la fecha de arriba se ignora).")
+        if compacto:
+            c1, c2, c3 = st.columns([1.1, 1.3, 1.3], vertical_alignment="bottom")
+            fecha = c1.date_input("Fecha de recepción", value=hoy_rd(), format="DD/MM/YYYY",
+                                  key=f"alm_{clave}")
+            destino = c2.selectbox("Destino", DESTINOS_RECEPCION, key=f"dest_{clave}", help=AYUDA_DESTINO)
+            enviar = c3.form_submit_button("Confirmar recepción", type="primary", width="stretch")
+        else:
+            c1, c2 = st.columns([1, 1.6], vertical_alignment="bottom")
+            fecha = c1.date_input("Fecha de recepción en almacén", value=hoy_rd(), format="DD/MM/YYYY",
+                                  key=f"alm_{clave}")
+            enviar = c2.form_submit_button(f"{ICONO_ALMACEN} Confirmar recepción en almacén",
+                                           type="primary", width="stretch")
+            with st.expander("¿No entró a almacén? (Venta CIF / Enviado al Cliente)"):
+                destino = st.radio("Destino", DESTINOS_RECEPCION, key=f"dest_{clave}",
+                                   label_visibility="collapsed")
+                st.caption(AYUDA_DESTINO.replace("de recepción se", "de arriba se"))
     if enviar:
         venta_cif = destino == "Venta CIF"
         enviado = destino == "Enviado al Cliente"
@@ -1080,14 +1093,14 @@ def _paso_almacen(fila, clave: str, bl: str, categoria: str):
         elif str(mensaje).startswith("FALTAN_ETAPAS::"):
             if ETAPAS_PUERTO[0] in str(mensaje):
                 # Declaración puesta a mano en el Sheet sin '¿Llegó?' en SI.
-                st.error("Este embarque tiene fecha de declaración pero no la llegada confirmada. "
+                salida.error("Este embarque tiene fecha de declaración pero no la llegada confirmada. "
                          f"Pon '¿Llegó?' en SI en la pestaña '{categoria}' del Sheet (o quita la "
                          "declaración) y pulsa ↻ Actualizar.")
             else:
-                st.error("La pantalla estaba desactualizada: a este embarque le falta la "
+                salida.error("La pantalla estaba desactualizada: a este embarque le falta la "
                          "declaración. Pulsa ↻ Actualizar y vuelve a intentarlo.")
         else:
-            st.error(mensaje)
+            salida.error(mensaje)
 
 
 def _panel_correccion(fila, clave: str, bl: str, categoria: str, declarado: bool, es_aerea: bool):
@@ -1151,6 +1164,67 @@ def _panel_correccion(fila, clave: str, bl: str, categoria: str, declarado: bool
                 _listo(ok, mensaje, "Llegada deshecha")
 
 
+def _estancia(fila, es_aerea: bool) -> dict:
+    """Lo que dice el nodo «aquí está»: días en puerto y qué falta, con los mismos umbrales
+    de color que los contadores."""
+    sla = sla_etapas()
+
+    def _nivel(dias, limite):
+        clase = _clase_contador(dias, limite)
+        return "mal" if "mal" in clase else "ojo" if "ojo" in clase else ""
+
+    notas = []
+    dias, en_etapa = fila.get("DiasEnPuerto"), fila.get("DiasEnEtapa")
+    if es_numero(dias):
+        notas.append((texto_dias(dias), _nivel(dias, sum(v for k, v in sla.items() if k in SLA_ETAPA_DEFECTO))))
+    if not _lleno(fila.get("F_Declaracion")):
+        notas.append(("sin declarar", _nivel(en_etapa, sla.get("Llegada a puerto"))))
+    elif es_numero(en_etapa):
+        notas.append((f"{int(en_etapa)} sin retirar", _nivel(en_etapa, sla.get("Recepción y declaración"))))
+    return {"aerea": es_aerea, "notas": notas}
+
+
+def _tarjeta_rastreador(fila, clave: str, bl: str, categoria: str, es_aerea: bool, cargo, es_admin: bool):
+    """Tarjeta de un embarque en Puerto/Aeropuerto: pista, pagos, avisos y una fila de acciones."""
+    fechas = fechas_flujo_de_fila(fila)
+    insignia = (f'<span class="badge" style="background:#7C3AED;">⧉ BL repetido · '
+                f'fila {esc(fila.get("FilaSheet", "?"))}</span>' if fila.get("BLRepetido") else "")
+    avisos = []
+    # La alerta de etapa ya la dice el nodo «aquí está»; solo queda la de un embarque sin llegada.
+    if not str(fila.get("EtapaActual", "")).strip() and str(fila.get("Alerta", "") or "").strip():
+        avisos.append(esc(fila.get("Alerta")))
+    transito = fila.get("DiasTransito")
+    if es_numero(transito) and transito < 0:
+        avisos.append("La fecha de salida es posterior a la llegada: corrígela en el Sheet.")
+    raro = str(fila.get("FlujoRaro", "") or "").strip()
+    if raro:
+        avisos.append(f"Fechas fuera de orden: {esc(raro)} Los contadores de este embarque no son confiables.")
+
+    with st.container(border=True, key=f"tzcard_{clave}"):
+        st.markdown(
+            tz.html_cabeza(bl, (fila.get(COL_DESC, ""), fila.get(COL_CLIENTE_STOCK, ""), categoria),
+                           tz.liquidacion_de(fila)[0], insignia)
+            + tz.html_riel(fechas[ETAPAS_PUERTO[0]], fechas[ETAPAS_PUERTO[1]], None, cargo,
+                           estancia=_estancia(fila, es_aerea))
+            + "".join(f'<div class="tz-aviso">⚠ {a}</div>' for a in avisos),
+            unsafe_allow_html=True,
+        )
+        if not (es_admin and bl):
+            return
+        declarado = _lleno(fila.get("F_Declaracion"))
+        acciones = st.container(key=f"tzacc_{clave}")
+        error = st.empty()   # fuera de la fila de acciones para que no la descuadre
+        with acciones:
+            principal, mas = st.columns([3.7, 0.8], vertical_alignment="bottom")
+            with principal:
+                paso = _paso_almacen if declarado else _paso_declaracion
+                paso(fila, clave, bl, categoria, compacto=True, salida=error)
+            with mas:
+                with st.popover("Más", width="stretch"):
+                    _panel_correccion(fila, clave, bl, categoria, declarado, es_aerea)
+                    tz.control_liquidacion(fila, clave, categoria, categoria, cargo)
+
+
 def _panel_en_proceso(df: pd.DataFrame, rol: str, contexto: str, cargos: dict = None):
     """Un diagrama por embarque, siempre visible. El admin avanza con un solo
     botón (la etapa siguiente, que es el 95% de los casos) y corrige fechas o
@@ -1159,8 +1233,8 @@ def _panel_en_proceso(df: pd.DataFrame, rol: str, contexto: str, cargos: dict = 
     'contexto' identifica desde dónde se llama: el mismo embarque puede aparecer
     en más de una vista y sin esto las claves de sus widgets chocan.
 
-    Con `cargos` (ver trazabilidad.leer_cargos) cada embarque muestra la trazabilidad
-    de cinco pasos y su estatus de liquidación; con None, el diagrama de siempre."""
+    Con `cargos` (ver trazabilidad.leer_cargos) cada embarque sale como tarjeta de
+    trazabilidad (_tarjeta_rastreador); con None, el diagrama de siempre."""
     es_admin = rol == "admin"
     if cargos is not None:
         st.markdown(tz.CSS, unsafe_allow_html=True)
@@ -1191,6 +1265,9 @@ def _panel_en_proceso(df: pd.DataFrame, rol: str, contexto: str, cargos: dict = 
         etapa = str(fila.get("EtapaActual", "")).strip()
         es_aerea = es_aereo(fila.get(COL_VIA, ""))
         clave = clave_fila(contexto, categoria, bl or "sin_bl", fila.get("FilaSheet", ""))
+        if cargos is not None:
+            _tarjeta_rastreador(fila, clave, bl, categoria, es_aerea, cargos.get(clave_bl(bl)), es_admin)
+            continue
         alerta = str(fila.get("Alerta", "") or "").strip()
         # Con dos filas del mismo BL es fácil trabajar sobre la equivocada y creer
         # que la app "no guardó". El número de fila del Sheet lo desambigua.
@@ -1201,13 +1278,7 @@ def _panel_en_proceso(df: pd.DataFrame, rol: str, contexto: str, cargos: dict = 
         cliente = str(fila.get(COL_CLIENTE_STOCK, "") or "").strip()
 
         lado = f'<span class="flujo-desc">{esc(categoria)}</span>'
-        if cargos is None:
-            diagrama = html_flujo(fechas_flujo_de_fila(fila), etapa, es_aerea=es_aerea)
-        else:
-            cargo = cargos.get(clave_bl(bl))
-            fechas = fechas_flujo_de_fila(fila)
-            diagrama = tz.html_riel(fechas[ETAPAS_PUERTO[0]], fechas[ETAPAS_PUERTO[1]], None, cargo)
-            lado = f'<div class="tz-lado">{tz.html_estatus(tz.liquidacion_de(fila)[0])}{lado}</div>'
+        diagrama = html_flujo(fechas_flujo_de_fila(fila), etapa, es_aerea=es_aerea)
 
         st.markdown(
             f'<div class="flujo-cabeza"><div><span class="flujo-bl">{esc(bl) if bl else "(sin BL)"} '
@@ -1232,8 +1303,6 @@ def _panel_en_proceso(df: pd.DataFrame, rol: str, contexto: str, cargos: dict = 
             else:
                 _paso_almacen(fila, clave, bl, categoria)
             _panel_correccion(fila, clave, bl, categoria, declarado, es_aerea)
-            if cargos is not None:
-                tz.control_liquidacion(fila, clave, categoria, categoria, cargo)
         st.divider()
 
     if len(orden) > TOPE_PROCESO:

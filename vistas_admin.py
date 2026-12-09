@@ -706,22 +706,19 @@ def _liquidacion_vista(df: pd.DataFrame, rol: str, datos: dict):
                    or parsear_fecha(fila.get(COL_ETA, "")))
         almacen = parsear_fecha(fila.get(COL_FECHA_ALMACEN, ""))
         dias = fila.get("CicloPuertoAlmacen")
-        meta = " · ".join(t for t in (
-            esc(categoria),
-            f"{int(dias)} días puerto→almacén" if es_numero(dias) and not pd.isna(dias) else "") if t)
-        st.markdown(
-            f'<div class="tz-cab"><div><span class="flujo-bl">{esc(bl)}</span>'
-            f'<div class="flujo-que">{esc(fila.get(COL_DESC, "")) or "—"}</div>'
-            f'<span class="flujo-desc">{meta}</span></div>'
-            f'<div class="tz-lado">{tz.html_estatus(tz.liquidacion_de(fila)[0])}</div></div>'
-            + tz.html_riel(llegada, parsear_fecha(fila.get(COL_FECHA_DECLARACION, "")), almacen, cargo,
-                           fila.get("Tipo_Recepcion", "")),
-            unsafe_allow_html=True,
-        )
-        if rol == "admin":
-            tz.control_liquidacion(fila, clave_fila("hist_liq", bl, fila.get("FilaSheet", "")),
-                                   RECIBIDO_SHEET, categoria, cargo)
-        st.divider()
+        puerto_a_almacen = (f"{int(dias)} días puerto→almacén"
+                            if es_numero(dias) and not pd.isna(dias) else "")
+        clave = clave_fila("hist_liq", bl, fila.get("FilaSheet", ""))
+        with st.container(border=True, key=f"tzcard_{clave}"):
+            st.markdown(
+                tz.html_cabeza(bl, (fila.get(COL_DESC, ""), categoria, puerto_a_almacen),
+                               tz.liquidacion_de(fila)[0])
+                + tz.html_riel(llegada, parsear_fecha(fila.get(COL_FECHA_DECLARACION, "")), almacen, cargo,
+                               fila.get("Tipo_Recepcion", "")),
+                unsafe_allow_html=True,
+            )
+            if rol == "admin":
+                tz.control_liquidacion(fila, clave, RECIBIDO_SHEET, categoria, cargo)
 
     if len(vista) > n:
         st.button(f"Mostrar más ({len(vista) - n} restantes)", key="hist_liq_mas", width="stretch",

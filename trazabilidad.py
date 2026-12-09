@@ -224,7 +224,7 @@ def html_riel(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "") ->
     elif cargo["impuestos"]:
         impuestos = _paso("ok", "Impuestos", "Pagado")
     else:
-        impuestos = _paso("falta", "Impuestos", "Pendiente")
+        impuestos = _paso("falta", "Impuestos", "")   # el rojo ya dice que está pendiente
 
     conceptos = cargo["adicionales"]
     chips = "".join(

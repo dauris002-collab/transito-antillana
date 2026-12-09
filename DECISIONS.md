@@ -373,3 +373,5 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 - **Costo aceptado:** un filtro dentro de un fragmento usa la última lectura y no renueva el reloj de sesión (como ya pasaba en Pagos); cambiar de sección o «↻ Actualizar» sí. Toda escritura sigue recargando la app entera.
 - **Descartado:** armar el formulario «Marcar como liquidado» solo al abrirlo (medido: ~5 ms menos por página y ~150 ms más en cada apertura).
 - **Sin verificar:** latencia en Community Cloud y el Sheet real.
+
+54. **v5.48 (8 dic 2026): sin «Pendiente» en los pasos en rojo (ajusta #51).** Pedido de Dauris: el rojo ya lo dice. «1 de 2» en Adicionales se mantiene.

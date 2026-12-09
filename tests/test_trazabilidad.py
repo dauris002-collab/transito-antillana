@@ -271,3 +271,8 @@ def test_ya_no_sale_el_aviso_de_expedientes_sin_montos(libros):
     at = abrir_app("1111", "Estatus de Pago")
     sin_errores(at)
     assert not [c for c in at.caption if "sin montos" in c.value or "montos cargados" in c.value]
+
+
+def test_impuestos_en_rojo_sin_texto():
+    html = tz.html_riel(None, date(2026, 11, 30), None, {"impuestos": False, "adicionales": []})
+    assert 'tz-paso falta"><span class="tz-ic"></span><b>Impuestos</b></div>' in html

@@ -43,7 +43,7 @@ from logica import (
 # ---------------------------------------------------------------------------
 # CONFIGURACIÓN GENERAL
 # ---------------------------------------------------------------------------
-VERSION_APP = "5.50"
+VERSION_APP = "5.51"
 
 
 VISTA_EN_PROCESO_PUERTO = "Puerto/Aeropuerto · Estatus"
@@ -1176,7 +1176,9 @@ def _estancia(fila, es_aerea: bool) -> dict:
     notas = []
     dias, en_etapa = fila.get("DiasEnPuerto"), fila.get("DiasEnEtapa")
     if es_numero(dias):
-        notas.append((texto_dias(dias), _nivel(dias, sum(v for k, v in sla.items() if k in SLA_ETAPA_DEFECTO))))
+        lugar = "aeropuerto" if es_aerea else "puerto"
+        notas.append((f"{texto_dias(dias)} en {lugar}",
+                      _nivel(dias, sum(v for k, v in sla.items() if k in SLA_ETAPA_DEFECTO))))
     if not _lleno(fila.get("F_Declaracion")):
         notas.append(("sin declarar", _nivel(en_etapa, sla.get("Llegada a puerto"))))
     elif es_numero(en_etapa):
@@ -1185,12 +1187,12 @@ def _estancia(fila, es_aerea: bool) -> dict:
 
 
 def _tarjeta_rastreador(fila, clave: str, bl: str, categoria: str, es_aerea: bool, cargo, es_admin: bool):
-    """Tarjeta de un embarque en Puerto/Aeropuerto: pista, pagos, avisos y una fila de acciones."""
+    """Tarjeta de un embarque en Puerto/Aeropuerto: cinta de pasos y estatus, avisos y una fila de acciones."""
     fechas = fechas_flujo_de_fila(fila)
     insignia = (f'<span class="badge" style="background:#7C3AED;">⧉ BL repetido · '
                 f'fila {esc(fila.get("FilaSheet", "?"))}</span>' if fila.get("BLRepetido") else "")
     avisos = []
-    # La alerta de etapa ya la dice el nodo «aquí está»; solo queda la de un embarque sin llegada.
+    # La alerta de etapa ya la dicen los días en puerto de la primera línea; solo queda la de un embarque sin llegada.
     if not str(fila.get("EtapaActual", "")).strip() and str(fila.get("Alerta", "") or "").strip():
         avisos.append(esc(fila.get("Alerta")))
     transito = fila.get("DiasTransito")
@@ -1202,11 +1204,9 @@ def _tarjeta_rastreador(fila, clave: str, bl: str, categoria: str, es_aerea: boo
 
     with st.container(border=True, key=f"tzcard_{clave}"):
         st.markdown(
-            tz.html_cabeza(bl, (fila.get(COL_DESC, ""), fila.get(COL_CLIENTE_STOCK, ""), categoria),
-                           tz.liquidacion_de(fila)[0], insignia)
-            + tz.html_riel(fechas[ETAPAS_PUERTO[0]], fechas[ETAPAS_PUERTO[1]], None, cargo,
-                           estancia=_estancia(fila, es_aerea))
-            + "".join(f'<div class="tz-aviso">⚠ {a}</div>' for a in avisos),
+            tz.html_tarjeta(bl, (fila.get(COL_DESC, ""), fila.get(COL_CLIENTE_STOCK, ""), categoria),
+                            tz.liquidacion_de(fila)[0], fechas[ETAPAS_PUERTO[0]], fechas[ETAPAS_PUERTO[1]], None,
+                            cargo, estancia=_estancia(fila, es_aerea), insignia=insignia, avisos=avisos),
             unsafe_allow_html=True,
         )
         if not (es_admin and bl):

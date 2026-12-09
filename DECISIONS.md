@@ -386,3 +386,13 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 
 
 56. **v5.50 (9 dic 2026): pagos en una sola línea (ajusta #55).** Pedido de Dauris: la etiqueta «Pagos · N de M» y las fichas van en el mismo renglón, con fichas del tamaño de su texto; si hay muchos adicionales se acomodan en más renglones. En celular, etiqueta arriba y fichas en dos columnas.
+
+57. **v5.51 (9 dic 2026): tarjeta en una línea con panel de estatus (reemplaza la presentación de #55 y #56; las reglas de pago de #51 a #54 no cambian).** «Ejemplo 1» elegido por Dauris.
+- **Cinta:** Llegada → Declaración → Impuestos (o «Entrega Provisional») → Adicionales → Almacén, como píldoras en una sola línea. Fechas como «21 nov» (el día completo sale al pasar el cursor). En celular las píldoras se acomodan en varios renglones y el estatus pasa arriba como banda.
+- **Estatus:** panel a la derecha, «Sin liquidar» (rojo) o «Liquidado» con su fecha (verde); la liquidación sigue siendo manual.
+- **Adicionales:** una sola píldora «N de M ⌄» (verde = todos, ámbar = parcial, rojo = ninguno) y el detalle por concepto se abre con un clic. Sin adicionales en Pagos: «✓ Adicionales», sin texto ni desplegable. Así la tarjeta no se deforma con 6 o más.
+- **Dónde está la carga:** ya no es un nodo de la pista; va en la primera línea («18 días en aeropuerto · 8 sin retirar», con los mismos colores por umbral).
+- **Impuestos / Entrega Provisional:** igual que antes (✓ «Pagado» al pagarse ADUANAS; «Entrega Provisional» en verde sin texto de pago; gris sin ADUANAS en Pagos). Nunca la palabra «Pendiente».
+- **Costo aceptado:** el detalle de Adicionales no se cierra al hacer clic fuera, solo al pulsar de nuevo la píldora, y vuelve a cerrarse en cada recarga de la app.
+- **No cambia:** acciones del admin, pestaña «En Puerto» por categoría y vista del rol `compras`.
+- **Sin verificar:** el Sheet real y Community Cloud.

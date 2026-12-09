@@ -17,7 +17,7 @@ Despliegue: Streamlit Community Cloud, gratis, rama `main` [D]. No hay README.
 calentador.py    hilo que mantiene calientes las lecturas (v5.43); lo arranca app.py.
 sheets_io.py     constantes de columnas/pestañas, acceso a Sheets, caché, reintentos, bitácora. No importa módulos propios.
   ← logica.py        reglas de negocio puras, sin Streamlit.
-  ← trazabilidad.py  tarjeta de trazabilidad (v5.52) y liquidación manual (v5.45); lo usan ui_componentes y vistas_admin.
+  ← trazabilidad.py  tarjeta de trazabilidad (v5.53) y liquidación manual (v5.45); lo usan ui_componentes y vistas_admin.
   ← ui_componentes.py  HTML/CSS, dashboard, ficha del embarque.
   ← vistas_admin.py · pagos.py · analitica.py
   ← app.py           login, sesión, navegación.

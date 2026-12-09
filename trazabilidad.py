@@ -180,9 +180,10 @@ div[class*="st-key-tzcard_"] { background:#fff; border-radius:18px !important; b
 .tz-hito small .ojo { color:#92400E; font-weight:800; } .tz-hito small .mal { color:#B42318; font-weight:800; }
 .tz-hito .tz-corto { display:none; }
 .tz-rot { font-size:0.66rem; font-weight:800; letter-spacing:0.09em; text-transform:uppercase; color:#94A3B8; }
-.tz-rejilla { display:grid; grid-template-columns:repeat(auto-fill,minmax(158px,1fr)); gap:8px; margin:7px 0 4px; }
+.tz-pagos { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; margin:4px 0 8px; }
+.tz-pagos > .tz-rot { margin-right:4px; white-space:nowrap; }
 .tz-ficha { display:flex; align-items:center; gap:9px; min-width:0; border-radius:10px; padding:9px 11px;
-    font-size:0.82rem; font-weight:700; line-height:1.25; background:#F8FAFC; color:#334155;
+    font-size:0.8rem; font-weight:700; line-height:1.25; background:#F8FAFC; color:#334155; padding-block:6px;
     -webkit-print-color-adjust:exact; print-color-adjust:exact; }
 .tz-ficha em { font-style:normal; font-weight:500; color:#1F7A4D; margin-left:4px; }
 .tz-ficha.ep { background:#E8F6EE; color:#14532D; }
@@ -200,7 +201,8 @@ div[class*="st-key-tzacc_"] { border-top:1px solid #EEF2F6; padding-top:10px; }
     .tz-hito .tz-largo { display:none; } .tz-hito .tz-corto { display:inline; }
     .tz-hito small { font-size:0.7rem; }
     .tz-hito small span { display:block; white-space:nowrap; } .tz-hito small i { display:none; }
-    .tz-rejilla { grid-template-columns:1fr 1fr; }
+    .tz-pagos { display:grid; grid-template-columns:1fr 1fr; }
+    .tz-pagos > .tz-rot { grid-column:1 / -1; }
 }
 @media (max-width:640px) {
     /* fecha | destino en un renglón; confirmar | «Más» en el siguiente */
@@ -286,7 +288,7 @@ def html_pagos(cargo) -> str:
     estados = [] if cargo["impuestos"] is None else [bool(cargo["impuestos"])]
     estados += [pagado for _, pagado in conceptos]
     cuenta = f" · {sum(estados)} de {len(estados)}" if estados else ""
-    return f'<div class="tz-rot">Pagos{cuenta}</div><div class="tz-rejilla">{"".join(fichas)}</div>'
+    return f'<div class="tz-pagos"><div class="tz-rot">Pagos{cuenta}</div>{"".join(fichas)}</div>'
 
 
 def html_riel(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "", estancia: dict = None) -> str:

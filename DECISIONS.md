@@ -384,3 +384,5 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 - **No cambia:** la pestaña «En Puerto» de cada categoría ni la vista del rol `compras`.
 - **Sin verificar:** el Sheet real y Community Cloud.
 
+
+56. **v5.50 (9 dic 2026): pagos en una sola línea (ajusta #55).** Pedido de Dauris: la etiqueta «Pagos · N de M» y las fichas van en el mismo renglón, con fichas del tamaño de su texto; si hay muchos adicionales se acomodan en más renglones. En celular, etiqueta arriba y fichas en dos columnas.

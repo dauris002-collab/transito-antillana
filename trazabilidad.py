@@ -71,14 +71,14 @@ def fechas_liquidacion(df: pd.DataFrame) -> list:
 
 
 def cargos_por_bl(df_pagos, entregas=(), bls=None) -> dict:
-    """{clave_bl: {"impuestos": True|False|None, "nota": str, "adicionales": [(concepto, pagado)]}}.
+    """{clave_bl: {"impuestos": True|False|None, "ep": bool, "adicionales": [(concepto, pagado)]}}.
 
     Un concepto está pagado si está cotejado (Conceptos_Pagados) o si el expediente está Pagado
     (mismo criterio que Estatus de Pago). Si el BL aparece en más de un sitio, algo solo cuenta
     como pagado cuando TODOS lo dan por pagado: el error cae del lado de mostrar pendiente.
     `entregas` = [(bl, pagada, fecha_limite)] de Entrega Provisional (son impuestos a crédito).
     `bls` limita el cálculo a esos BL (los que se van a dibujar): Pagos crece cada mes."""
-    impuestos, notas, adicionales = {}, {}, {}
+    impuestos, adicionales = {}, {}
     if df_pagos is not None and bls is not None and not df_pagos.empty:
         pedidos = {_clave(b) for b in bls}
         df_pagos = df_pagos[[_clave(b) in pedidos for b in df_pagos[COL_BL]]]
@@ -101,16 +101,14 @@ def cargos_por_bl(df_pagos, entregas=(), bls=None) -> dict:
                 de_bl = adicionales.setdefault(clave, {})
                 de_bl[concepto] = de_bl.get(concepto, True) and pagado
     en_entrega = set()
-    for bl, pagada, limite in entregas:
+    for bl, _pagada, _limite in entregas:   # con entrega provisional se despacha: verde, pagada o no
         clave = _clave(bl)
         if not clave:
             continue
         en_entrega.add(clave)
-        impuestos[clave] = impuestos.get(clave, True) and bool(pagada)
-        if not pagada:
-            notas[clave] = f"vence {limite:%d/%m}" if _hay(limite) else "Pendiente"
+        impuestos[clave] = True
     return {
-        clave: {"impuestos": impuestos.get(clave), "nota": notas.get(clave, ""), "ep": clave in en_entrega,
+        clave: {"impuestos": impuestos.get(clave), "ep": clave in en_entrega,
                 "adicionales": [(c, adicionales[clave][c]) for c in CONCEPTOS_PAGO
                                 if c in adicionales.get(clave, {})]}
         for clave in set(impuestos) | set(adicionales)
@@ -146,9 +144,7 @@ def pendientes_de(cargo) -> list:
     """Lo que Pagos / Entrega Provisional todavía dan por pendiente."""
     if not cargo:
         return []
-    faltan = []
-    if cargo["impuestos"] is False:
-        faltan = ["ENTREGA PROVISIONAL" if cargo.get("ep") else "IMPUESTOS"]
+    faltan = ["IMPUESTOS"] if cargo["impuestos"] is False else []
     return faltan + [c for c, pagado in cargo["adicionales"] if not pagado]
 
 
@@ -220,14 +216,15 @@ def _paso_fecha(nombre: str, fecha, pendiente: str = "Pendiente") -> str:
 def html_riel(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "") -> str:
     """El riel de cinco pasos y, debajo, los adicionales (verde = pagado, rojo = pendiente).
     En celular el riel pasa a lista vertical y los adicionales quedan dentro de su paso."""
-    cargo = cargo or {"impuestos": None, "nota": "", "adicionales": []}
-    rotulo = "Entrega Provisional" if cargo.get("ep") else "Impuestos"
-    if cargo["impuestos"] is None:   # sin ADUANAS en Pagos: solo en gris; el ✓ sale al pagarse
-        impuestos = _paso("no", rotulo, "")
+    cargo = cargo or {"impuestos": None, "adicionales": []}
+    if cargo.get("ep"):              # entrega provisional: ✓ sin texto (puede no estar pagada)
+        impuestos = _paso("ok", "Entrega Provisional", "")
+    elif cargo["impuestos"] is None:   # sin ADUANAS en Pagos: solo en gris; el ✓ sale al pagarse
+        impuestos = _paso("no", "Impuestos", "")
     elif cargo["impuestos"]:
-        impuestos = _paso("ok", rotulo, "Pagado")
+        impuestos = _paso("ok", "Impuestos", "Pagado")
     else:
-        impuestos = _paso("falta", rotulo, cargo["nota"] or "Pendiente")
+        impuestos = _paso("falta", "Impuestos", "Pendiente")
 
     conceptos = cargo["adicionales"]
     chips = "".join(

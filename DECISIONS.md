@@ -368,7 +368,7 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 - **Costo aceptado:** la app no distingue «no lleva adicionales» de «todavía no se han cargado en Pagos»: los dos salen con ✓. El «Liquidado» sigue siendo manual.
 
 53. **v5.47 (8 dic 2026): «Entrega Provisional» en el riel y menos trabajo por clic.** Pedido de Dauris.
-- **Riel:** si el BL está en Entrega Provisional, el tercer paso se llama «Entrega Provisional» (no «Impuestos»). ✓ cuando está pagado; pendiente = «vence dd/mm». La regla de pago no cambió: manda lo pendiente (#51), así que ADUANAS cotejado en Pagos no basta si Entrega Provisional no tiene fecha de pago.
+- **Riel (modifica #51):** si el BL está en Entrega Provisional, el tercer paso se llama «Entrega Provisional» (no «Impuestos») y sale siempre en verde con ✓, sin texto, esté pagada o no: lo que importa ahí es que la mercancía se puede despachar (decisión de Dauris). Tampoco se avisa como pendiente al liquidar. El pago y su vencimiento se siguen solo en la pestaña Entrega Provisional.
 - **Menos trabajo:** los Excel de descarga se arman al pulsar el botón; las pestañas de Histórico, Pagos y Liquidación son fragmentos (un filtro recalcula solo su vista); se cachean el gráfico anual y Entrega Provisional ya calculada.
 - **Costo aceptado:** un filtro dentro de un fragmento usa la última lectura y no renueva el reloj de sesión (como ya pasaba en Pagos); cambiar de sección o «↻ Actualizar» sí. Toda escritura sigue recargando la app entera.
 - **Descartado:** armar el formulario «Marcar como liquidado» solo al abrirlo (medido: ~5 ms menos por página y ~150 ms más en cada apertura).

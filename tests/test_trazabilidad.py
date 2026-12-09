@@ -61,16 +61,15 @@ def test_bl_repetido_en_pagos_manda_lo_pendiente():
     assert cargo["adicionales"] == [("DPH", False)] and cargo["impuestos"] is False
 
 
-def test_entrega_provisional_manda_en_impuestos():
-    pagos = _pagos({"BL": "X", "ADUANAS": "5", "Estado_Pago": "Pagado"})
-    cargo = tz.cargos_por_bl(pagos, [("X", False, date(2026, 12, 20))])[tz.clave_bl("X")]
-    assert cargo["impuestos"] is False and cargo["nota"] == "vence 20/12" and cargo["ep"]
-    assert tz.pendientes_de(cargo) == ["ENTREGA PROVISIONAL"]
-    html = tz.html_riel(None, None, None, cargo)
-    assert "<b>Entrega Provisional</b>" in html and "<b>Impuestos</b>" not in html
-    pagada = tz.cargos_por_bl(None, [("X", True, None)])[tz.clave_bl("X")]
-    assert '<span class="tz-ic">✓</span><b>Entrega Provisional</b>' in tz.html_riel(None, None, None, pagada)
-    assert tz.cargos_por_bl(None, [("Y", True, None)])[tz.clave_bl("Y")]["impuestos"] is True
+def test_entrega_provisional_sale_en_verde_pagada_o_no():
+    pagos = _pagos({"BL": "X", "ADUANAS": "5", "DPH": "1"})
+    for pagada in (False, True):
+        cargo = tz.cargos_por_bl(pagos, [("X", pagada, date(2026, 12, 20))])[tz.clave_bl("X")]
+        assert cargo["impuestos"] is True and cargo["ep"]
+        assert tz.pendientes_de(cargo) == ["DPH"]          # los adicionales siguen su propia regla
+        html = tz.html_riel(None, None, None, cargo)
+        assert '<span class="tz-ic">✓</span><b>Entrega Provisional</b></div>' in html
+        assert "<b>Impuestos</b>" not in html and "vence" not in html
 
 
 def test_liquidacion_de():
@@ -83,7 +82,7 @@ def test_liquidacion_de():
 
 
 def test_riel_estados_y_escape():
-    cargo = {"impuestos": False, "nota": "", "adicionales": [("DPH", True), ("HIT", False)]}
+    cargo = {"impuestos": False, "adicionales": [("DPH", True), ("HIT", False)]}
     html = tz.html_riel(date(2026, 7, 31), date(2026, 8, 1), None, cargo)
     assert "31/07" in html and "1 de 2" in html and "tz-paso parcial" in html and "tz-paso falta" in html
     assert 'tz-chip si">✓ DPH' in html and 'tz-chip no">● HIT' in html
@@ -91,7 +90,7 @@ def test_riel_estados_y_escape():
 
 
 def test_sin_adicionales_sale_listo_y_almacen_pendiente_sin_texto():
-    for cargo in (None, {"impuestos": True, "nota": "", "adicionales": []}):
+    for cargo in (None, {"impuestos": True, "adicionales": []}):
         html = tz.html_riel(date(2026, 7, 31), date(2026, 8, 1), None, cargo)
         assert '<div class="tz-paso ok"><span class="tz-ic">✓</span><b>Adicionales</b></div>' in html
         assert '<div class="tz-paso no"><span class="tz-ic"></span><b>Almacén</b></div>' in html

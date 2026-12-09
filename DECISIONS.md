@@ -417,3 +417,5 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 - No se muestra «Pagado», vencimiento ni montos: si el crédito ya se pagó o cuándo vence se sigue viendo solo en la pestaña Entrega Provisional.
 - Interpretación de «su cotejo»: el texto que en Impuestos dice «Pagado» pasa a decir «Cubierto con crédito». Si se quería además el estado de pago de la EP, es otra línea.
 - No cambia: el cálculo (la EP sigue contando como impuestos cubiertos) ni el resto de la ruta.
+
+61. **v5.55 (9 dic 2026): se quita «Cubierto con crédito»; queda solo «Entrega Provisional» (revierte #60 y restablece #53).** Pedido de Dauris, minutos después de #60. El paso sale en verde con ✓, sin texto debajo, esté pagada o no. El pago y el vencimiento se siguen en la pestaña Entrega Provisional.

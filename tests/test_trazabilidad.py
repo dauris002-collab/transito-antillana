@@ -78,8 +78,8 @@ def test_entrega_provisional_sale_en_verde_pagada_o_no():
         assert tz.pendientes_de(cargo) == ["DPH"]          # los adicionales siguen su propia regla
         html = tz.html_cinta(None, None, None, cargo)
         nodos = _nodos(html)
-        assert nodos["Entrega Provisional"] == ("ok", "Cubierto con crédito") and "Impuestos" not in nodos
-        assert "vence" not in html and "Pagado" not in html, "ni vencimiento ni «Pagado», aunque la EP esté pagada"
+        assert nodos["Entrega Provisional"] == ("ok", "") and "Impuestos" not in nodos
+        assert "vence" not in html and "Pagado" not in html and "crédito" not in html, "sin texto, aunque la EP esté pagada"
         assert nodos["Adicionales"] == ("falta", "0 de 1") and "Pendiente" not in html
 
 

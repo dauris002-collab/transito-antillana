@@ -87,6 +87,21 @@ def test_pantalla_de_pin_pesa_poco():
     assert html.count("data:image/png;base64,") == 3
 
 
+def test_config_comprime_el_websocket():
+    import streamlit as st
+    assert st.get_option("server.enableWebsocketCompression")
+
+
+def test_la_bitacora_del_inicio_no_retrasa_el_dashboard(libros):
+    # v5.56: «Inicio de sesión» se escribe al final de la primera corrida, ya pintado el Dashboard.
+    at = abrir_app("2222")
+    log = [f for f in libros.LIBRO.hoja("Log").get_all_values() if "Inicio de sesión" in f]
+    assert len(log) == 1 and log[0][1] == "Viewer Prueba" and "rol=viewer" in log[0][5]
+    assert "_log_inicio" not in at.session_state
+    at.run()
+    assert len([f for f in libros.LIBRO.hoja("Log").get_all_values() if "Inicio de sesión" in f]) == 1, "una sola vez"
+
+
 def test_pagos_sin_recorridos_fila_por_fila_en_cada_pasada():
     # v5.41: iterrows y .iloc[i] arman una Serie de pandas por fila. Pagos no se vacía nunca (una fila por
     # BL histórico), así que esto crecía sin tope: con 900 expedientes, 634 -> 282 ms por pasada de

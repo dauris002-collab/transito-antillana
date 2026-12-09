@@ -212,7 +212,9 @@ def login_screen():
     rol, nombre = _resolver_pin(pin)
     if rol:
         _abrir_sesion(rol, nombre)
-        registrar_log("Inicio de sesión", detalle=f"rol={rol}")
+        # v5.56: la bitácora se escribe al final de la primera corrida ya dentro (ver main): antes esta
+        # escritura a Google (~0,3-1 s) se hacía aquí y retrasaba que apareciera el Dashboard.
+        st.session_state["_log_inicio"] = f"rol={rol}"
         st.rerun()
         return
 
@@ -313,8 +315,9 @@ def main():
             st.rerun()
     mostrar_avisos_pendientes()
     # v5.42: si la bitácora no se puede escribir, el administrador lo ve (antes fallaba en silencio).
-    if es_admin and getattr(_sio, "estado_bitacora", lambda: {})().get("error"):
-        st.warning("La bitácora no se está guardando. Detalle en Herramientas → Bitácora.")
+    aviso_bitacora = st.empty()
+    if es_admin:
+        _avisar_bitacora(aviso_bitacora)
 
     # Al cambiar de sección, la pantalla anterior desaparece de una vez en vez de
     # quedarse atenuada y mezclarse con la nueva mientras carga. Streamlit conserva
@@ -335,6 +338,25 @@ def main():
         else:
             st.empty()
 
+    try:
+        _pintar_seccion(cuerpo, seccion, datos, es_admin, taller_escribe)
+    finally:
+        # Lo último de la corrida, con la pantalla ya pintada: el navegador recibe cada elemento al crearse.
+        detalle = st.session_state.pop("_log_inicio", None)
+        if detalle:
+            registrar_log("Inicio de sesión", detalle=detalle)
+            if es_admin:
+                _avisar_bitacora(aviso_bitacora)   # el aviso de arriba refleja esta escritura
+
+
+def _avisar_bitacora(hueco) -> None:
+    if getattr(_sio, "estado_bitacora", lambda: {})().get("error"):
+        hueco.warning("La bitácora no se está guardando. Detalle en Herramientas → Bitácora.")
+    else:
+        hueco.empty()
+
+
+def _pintar_seccion(cuerpo, seccion: str, datos: dict, es_admin: bool, taller_escribe) -> None:
     with cuerpo:
         if seccion == "Dashboard":
             mostrar_dashboard(datos)

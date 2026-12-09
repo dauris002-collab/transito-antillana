@@ -194,19 +194,7 @@ ETAPAS_PUERTO = [
 INDICE_ETAPA = {e: i for i, e in enumerate(ETAPAS_PUERTO)}
 
 
-# Solo las etapas que tienen columna de fecha propia. "Llegada a puerto" no está
-# aquí a propósito: se resuelve con COL_LLEGO + el ETA (ver fecha_llegada_fila).
-COLUMNA_FECHA_ETAPA = {
-    "Recepción y declaración": COL_FECHA_DECLARACION,
-}
-
-
 ETAPA_LLEGADA = ETAPAS_PUERTO[0]
-
-
-# Etiqueta de la acción de archivar. No está en ETAPAS_PUERTO a propósito: no es
-# una etapa del tablero activo, es la salida del tablero.
-ETAPA_ALMACEN = "Recibido en almacén"
 
 
 # Días tolerados en cada etapa antes de considerar que hay un cuello de botella.
@@ -292,11 +280,6 @@ ESTADO_PAGO_PAGADO = "Pagado"
 # los que nadie les ha asignado turno todavía, y en la plataforma quedan
 # DEBAJO de los que sí tienen, sea cual sea su número.
 COL_PRIORIDAD = "Prioridad"
-
-
-# Ya NO limita qué números se aceptan (ver es_prioridad_valida); se conserva
-# por compatibilidad con importaciones existentes.
-PRIORIDADES_PAGO = [1, 2, 3, 4]
 
 
 # Color del distintivo de prioridad (pedido expreso, 10 nov 2026): del 1 al 5
@@ -2557,7 +2540,7 @@ def _aplicar_validaciones_pagos(ws):
         if not requests:
             return False, "No se encontraron las columnas esperadas (fechas / Empresa / Prioridad) en la pestaña."
         get_spreadsheet().batch_update({"requests": requests})
-        return True, f"Selectores aplicados: calendario en las fechas, lista desplegable en Empresa y número desde 1 en Prioridad."
+        return True, "Selectores aplicados: calendario en las fechas, lista desplegable en Empresa y número desde 1 en Prioridad."
     except Exception as e:  # noqa: BLE001
         return False, f"No se pudo aplicar los selectores: {e}"
 

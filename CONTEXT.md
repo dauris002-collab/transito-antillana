@@ -24,7 +24,7 @@ sheets_io.py     constantes de columnas/pestañas, acceso a Sheets, caché, rein
 ```
 
 Nombres de columnas y pestañas: por diseño viven solo como constantes en `sheets_io.py` [L]. Se cambian ahí, no como texto suelto en otro archivo.
-Otros archivos: `tests/` (pruebas; Streamlit Cloud no las usa), `VERIFICAR.md`, `requirements.txt` (versiones fijadas), `.streamlit/config.toml` (tema claro, sin tracebacks).
+Otros archivos: `tests/` (pruebas; Streamlit Cloud no las usa), `VERIFICAR.md`, `requirements.txt` (versiones fijadas), `.streamlit/config.toml` (tema claro, sin tracebacks, websocket comprimido desde v5.56).
 
 ## Google Sheet
 

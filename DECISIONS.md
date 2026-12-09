@@ -405,3 +405,9 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 - **Adicionales:** igual que #57 (un solo círculo con «N de M ⌄» y el detalle por concepto al abrir; sin adicionales, ✓ sin texto).
 - **No cambia:** acciones del admin (un botón de confirmar y «Más»), pestaña «En Puerto» por categoría y vista del rol `compras`.
 - **Sin verificar:** el Sheet real y Community Cloud.
+
+59. **v5.53 (9 dic 2026): fila de acciones del admin más discreta (ajusta #58; solo estilo).** Pedido de Dauris: el botón azul sólido y la fila se veían demasiado llamativos.
+- Franja gris muy clara al pie de la tarjeta, etiquetas pequeñas y controles de 34 px con borde fino.
+- «Confirmar recepción / declaración» pasa de bloque azul sólido a botón blanco con contorno y texto azul (se tiñe al pasar el cursor). «Más» queda como botón plano.
+- El estilo aplica solo a la fila de acciones de la tarjeta (`tzacc_`); los demás botones primarios de la app no cambian. No cambian textos, orden ni lógica.
+- **Sin verificar:** Community Cloud.

@@ -196,6 +196,23 @@ details.tz-nd > summary.tz-nx::-webkit-details-marker { display:none; }
 .tz-pl span { white-space:nowrap; } .tz-pl .ok { color:#1F7A4D; } .tz-pl .falta { color:#B42318; }
 .tz-aviso { font-size:0.82rem; font-weight:600; color:#991B1B; margin:8px 0 0; }
 div[class*="st-key-tzacc_"], div[class*="st-key-tzpie_"] { border-top:1px solid #EEF2F6; padding:10px 18px 14px; }
+/* Fila de acciones del admin: una franja suave y controles pequeños; el botón es un tinte, no un bloque azul */
+div[class*="st-key-tzacc_"] { background:#F8FAFC; border-radius:0 0 17px 17px; padding:8px 18px 10px; }
+div[class*="st-key-tzacc_"] [data-testid="stWidgetLabel"] p { font-size:0.7rem; font-weight:600; color:#94A3B8; }
+div[class*="st-key-tzacc_"] [data-baseweb="input"], div[class*="st-key-tzacc_"] [data-testid="stSelectbox"] div:has(> input) {
+    min-height:34px !important; background:#fff !important; border:1px solid #E2E8F0 !important; border-radius:8px !important;
+    font-size:0.85rem; }
+div[class*="st-key-tzacc_"] input { font-size:0.85rem; padding-top:0; padding-bottom:0; }
+div[class*="st-key-tzacc_"] [data-testid="stSelectbox"] div:has(> input) { height:34px; }
+div[class*="st-key-tzacc_"] [data-testid="stSelectbox"] input, div[class*="st-key-tzacc_"] [data-testid="stSelectbox"] button { height:32px; }
+div[class*="st-key-tzacc_"] button[data-testid="stBaseButton-primaryFormSubmit"] {
+    min-height:34px; padding:0 14px; background:#fff !important; color:#1D6FC4 !important; border:1px solid #BFD8F3 !important;
+    border-radius:8px; font-size:0.85rem; font-weight:600; box-shadow:none; }
+div[class*="st-key-tzacc_"] button[data-testid="stBaseButton-primaryFormSubmit"]:hover {
+    background:#EEF5FD !important; border-color:#8FBBEA !important; color:#1D6FC4 !important; }
+div[class*="st-key-tzacc_"] [data-testid="stPopover"] button { min-height:34px; background:transparent; border:1px solid transparent;
+    color:#64748B; font-size:0.85rem; font-weight:600; box-shadow:none; }
+div[class*="st-key-tzacc_"] [data-testid="stPopover"] button:hover { background:#EEF2F6; color:#334155; }
 @media (max-width:760px) {
     .tz-cuerpo { padding:12px 14px 14px; }
     .tz-ruta { height:auto; display:flex; flex-direction:column; margin-top:12px; }

@@ -411,3 +411,9 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 - «Confirmar recepción / declaración» pasa de bloque azul sólido a botón blanco con contorno y texto azul (se tiñe al pasar el cursor). «Más» queda como botón plano.
 - El estilo aplica solo a la fila de acciones de la tarjeta (`tzacc_`); los demás botones primarios de la app no cambian. No cambian textos, orden ni lógica.
 - **Sin verificar:** Community Cloud.
+
+60. **v5.54 (9 dic 2026): «Entrega Provisional · Cubierto con crédito» (modifica #53 y #57).** Pedido de Dauris: en lugar de «Impuestos», el BL con Entrega Provisional debe decir que ese monto se cubrió con crédito, esté pagada o no.
+- El tercer paso sigue llamándose «Entrega Provisional», en verde con ✓, y ahora lleva debajo «Cubierto con crédito» (al pasar el cursor: «Los impuestos se cubrieron con crédito (Entrega Provisional)»). Antes salía sin texto (#53).
+- No se muestra «Pagado», vencimiento ni montos: si el crédito ya se pagó o cuándo vence se sigue viendo solo en la pestaña Entrega Provisional.
+- Interpretación de «su cotejo»: el texto que en Impuestos dice «Pagado» pasa a decir «Cubierto con crédito». Si se quería además el estado de pago de la EP, es otra línea.
+- No cambia: el cálculo (la EP sigue contando como impuestos cubiertos) ni el resto de la ruta.

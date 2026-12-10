@@ -36,14 +36,15 @@ from logica import (
     CATEGORIAS_CON_CLIENTE_STOCK, CATEGORIAS_CON_MODELO, CATEGORIAS_CON_OC_EE,
     EMPRESA_POR_CATEGORIA, EMPRESAS_POR_CATEGORIA_FILA,
     EST_SIN_FECHA, ETIQUETA_CORTA_ETAPA, _columna_fechas, _etiquetas_desambiguadas,
-    analizar_eta, canonizar_empresa, clave_bl, clave_fila, esc,
+    analizar_eta, canonizar_empresa, clave_bl, clave_fila, empresa_de_embarque, esc,
 )
 from ui_componentes import (
-    COLOR_RECIBIDAS_MES, COLOR_TOTAL, VERSION_APP, _df_a_excel,
+    COLOR_RECIBIDAS_MES, VERSION_APP, _df_a_excel,
     _enriquecer_cacheado, tarjeta_kpi,
 )
 from ui_encabezado import avisar_tras_recarga
 import trazabilidad as tz
+import ui_historico as uh
 
 
 # ---------------------------------------------------------------------------
@@ -596,13 +597,6 @@ def _preparar_historico(historico: pd.DataFrame) -> pd.DataFrame:
     return df.sort_values("FechaParsed").reset_index(drop=True)
 
 
-def _mediana(serie) -> str:
-    valores = [v for v in serie if es_numero(v)]
-    if not valores:
-        return "—"
-    return f"{int(pd.Series(valores).median())} d · {len(valores)} emb."
-
-
 @st.cache_resource(ttl=CACHE_TTL, show_spinner=False, max_entries=24)
 def _figura_anual(valores: tuple, anio: int, mes_en_curso: int) -> go.Figure:
     """Figura cacheada (v5.47): construirla en cada recarga era de lo más caro del Histórico."""
@@ -726,10 +720,11 @@ def _liquidacion_vista(df: pd.DataFrame, rol: str, datos: dict):
 
 
 def mostrar_historico(datos: dict, rol: str):
-    st.subheader("Histórico de embarques recibidos")
+    st.markdown(uh.CSS, unsafe_allow_html=True)
 
     crudo = datos["historico"]
     df = _preparar_historico(crudo)
+    st.markdown(uh.html_titulo(f"{len(df)} embarque(s) en el histórico"), unsafe_allow_html=True)
 
     if crudo.empty:
         st.info(
@@ -765,203 +760,253 @@ def mostrar_historico(datos: dict, rol: str):
             if df_t.empty:
                 st.info(f"No hay embarques archivados como «{nombre}».")
                 continue
-            _historico_vista(df_t, rol, sfx, arch)
+            _historico_vista(df_t, rol, sfx, arch, datos)
+
+
+HISTORICO_POR_PAGINA = 25
+TODOS = "Todos"
+
+
+def _opciones_periodo(df: pd.DataFrame) -> list:
+    """Meses con datos (más reciente primero) y, después, cada año completo."""
+    meses = sorted({(int(a), int(m)) for a, m in zip(df["Anio"], df["Mes"])}, reverse=True)
+    anios = sorted({a for a, _ in meses}, reverse=True)
+    return [("mes", a, m) for a, m in meses] + [("anio", a, 0) for a in anios]
+
+
+def _rotulo_periodo(p) -> str:
+    return f"{MESES_ES[p[2]]} {p[1]}" if p[0] == "mes" else f"Todo {p[1]}"
+
+
+def _abrir_fila(llave: str, clave: str):
+    st.session_state[llave] = None if st.session_state.get(llave) == clave else clave
 
 
 @st.fragment   # v5.47: filtrar en una pestaña no recalcula las demás ni la app entera
-def _historico_vista(df: pd.DataFrame, rol: str, sfx: str, arch: str):
-    """Cuerpo del Histórico para un tipo de recepción (sfx: sufijo de las claves de widgets)."""
+def _historico_vista(df: pd.DataFrame, rol: str, sfx: str, arch: str, datos: dict):
+    """Cuerpo del Histórico para un tipo de recepción (sfx: sufijo de las claves de widgets).
+    v5.58: filtros, 4 indicadores del periodo y tabla con fila desplegable (trayecto, datos y acciones)."""
     hoy = hoy_rd()
+    es_almacen = sfx == ""
 
-    mes_ant = (hoy.year - 1, 12) if hoy.month == 1 else (hoy.year, hoy.month - 1)
-    n_actual = int(((df["Anio"] == hoy.year) & (df["Mes"] == hoy.month)).sum())
-    n_anterior = int(((df["Anio"] == mes_ant[0]) & (df["Mes"] == mes_ant[1])).sum())
-    n_anio = int((df["Anio"] == hoy.year).sum())
-    n_mismo_mes_anio_pasado = int(((df["Anio"] == hoy.year - 1) & (df["Mes"] == hoy.month)).sum())
-    delta = n_actual - n_anterior
+    # -------------------- Filtros --------------------
+    periodos = _opciones_periodo(df)
+    actual = ("mes", hoy.year, hoy.month)
+    with st.container(key=f"hfiltros{sfx}"):
+        f1, f2, f3, f4 = st.columns(4)
+        periodo = f1.selectbox("Periodo", periodos, index=periodos.index(actual) if actual in periodos else 0,
+                               format_func=_rotulo_periodo, key=f"hist_periodo{sfx}")
+        ver_liq = f2.selectbox("Liquidación", [TODOS, "Sin liquidar", "Liquidados"], key=f"hist_liqf{sfx}")
+        categorias = sorted({str(c) for c in df["Categoria_Origen"] if str(c).strip()})
+        categoria = f3.selectbox("Categoría", [TODOS] + categorias, key=f"hist_cat{sfx}")
+        paises = df[COL_PAIS].astype(str).str.strip() if COL_PAIS in df.columns else pd.Series([""] * len(df), index=df.index)
+        origen = f4.selectbox("Origen", [TODOS] + sorted({p for p in paises if p}), key=f"hist_origen{sfx}")
+        busqueda = st.text_input("Buscar", key=f"hist_busca{sfx}", placeholder="BL, descripción, modelo o cliente…",
+                                 label_visibility="collapsed")
 
-    k1, k2, k3 = st.columns(3)
-    k1.markdown(tarjeta_kpi(f"{MESES_ES[mes_ant[1]]} {mes_ant[0]} · mes anterior", n_anterior, "#6B7280"),
-                unsafe_allow_html=True)
-    k2.markdown(
-        tarjeta_kpi(
-            f"{MESES_ES[hoy.month]} {hoy.year} · mes en curso", n_actual, COLOR_RECIBIDAS_MES,
-            f"{'+' if delta >= 0 else ''}{delta} vs. mes anterior"
-            + (f" · {n_mismo_mes_anio_pasado} en {hoy.year - 1}" if n_mismo_mes_anio_pasado else ""),
-        ),
-        unsafe_allow_html=True,
-    )
-    k3.markdown(tarjeta_kpi(f"Acumulado {hoy.year}", n_anio, COLOR_TOTAL, f"{len(df)} en todo el histórico"),
-                unsafe_allow_html=True)
-    st.write("")
-
-    anios = sorted(df["Anio"].unique(), reverse=True)
-    idx_anio = anios.index(hoy.year) if hoy.year in anios else 0
-    c_anio, c_info = st.columns([1, 3])
-    anio_sel = int(c_anio.selectbox("Año", anios, index=idx_anio, key=f"hist_anio{sfx}"))
-    df_anio = df[df["Anio"] == anio_sel]
-    c_info.markdown(
-        f"<div style='padding-top:1.9rem; color:#6B7280; font-size:0.9rem;'>"
-        f"{len(df_anio)} embarque(s) recibido(s) en {anio_sel}"
-        f"{' · el histórico completo arranca en ' + str(min(anios)) if len(anios) > 1 else ''}</div>",
-        unsafe_allow_html=True,
-    )
-
-    _grafico_anual(df_anio, anio_sel, sfx)
-
-    # -------------------- Tiempos de ciclo --------------------
-    # La pregunta que sigue a "¿cuántos recibimos?" es "¿en cuánto tiempo?".
-    # Se usa la mediana y no el promedio: un embarque trancado tres meses en
-    # puerto le mueve el promedio a todo el año y no representa la operación.
-    ciclos = ["CicloPuertoAlmacen", "CicloLlegadaDeclaracion", "CicloTotal"]
-    if df_anio[ciclos].notna().any().any():
-        st.markdown(f"**Tiempos de ciclo {anio_sel} (mediana)**")
-        t1, t2, t3 = st.columns(3)
-        t1.metric("Puerto → almacén", _mediana(df_anio["CicloPuertoAlmacen"]))
-        t2.metric("Llegada → declaración", _mediana(df_anio["CicloLlegadaDeclaracion"]))
-        t3.metric("Salida → almacén", _mediana(df_anio["CicloTotal"]))
-        st.caption("Solo cuenta embarques que tengan ambas fechas registradas. Mientras más completo "
-                   "esté el flujo, más confiable es este número — hoy es indicativo, no un estándar.")
-
-    resumen = pd.crosstab(df_anio["Mes"], df_anio["Categoria_Origen"])
-    resumen = resumen.reindex(range(1, 13), fill_value=0)
-    resumen.insert(len(resumen.columns), "Total", resumen.sum(axis=1))
-    resumen.index = [MESES_ES[m] for m in range(1, 13)]
-    resumen.index.name = "Mes"
-    fila_total = pd.DataFrame([resumen.sum(axis=0)], index=[f"Total {anio_sel}"])
-    tabla_resumen = pd.concat([resumen, fila_total])
-    st.markdown(f"**Resumen {anio_sel} por mes y categoría**")
-    st.dataframe(tabla_resumen, width="stretch")
-
-    d1, d2 = st.columns(2)
-    d1.download_button(
-        f"Descargar resumen {anio_sel}",
-        data=lambda: _df_a_excel(tabla_resumen.reset_index().rename(columns={"index": "Mes"}), f"Resumen {anio_sel}"),
-        on_click="ignore",
-        file_name=f"resumen_recibidos{arch}_{anio_sel}.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        key=f"dl_resumen_anio{sfx}", width="stretch",
-    )
-    d2.download_button(
-        "Descargar histórico completo",
-        data=lambda: _df_a_excel(_tabla_detalle(df), "Historico"),
-        on_click="ignore",
-        file_name=f"historico_recibidos{arch}_completo.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        key=f"dl_historico_total{sfx}", width="stretch",
-    )
-
-    st.divider()
-
-    st.markdown("**Detalle mes por mes**")
-    meses_con_datos = sorted(df_anio["Mes"].unique(), reverse=True)
-    if not meses_con_datos:
-        st.info(f"No hay embarques recibidos registrados en {anio_sel}.")
-        return
-
-    idx_mes = meses_con_datos.index(hoy.month) if (anio_sel == hoy.year and hoy.month in meses_con_datos) else 0
-    m1, m2 = st.columns([1, 2])
-    mes_sel = m1.selectbox("Mes", meses_con_datos, index=idx_mes,
-                           format_func=lambda m: MESES_ES[m], key=f"hist_mes{sfx}")
-    busqueda = m2.text_input("Buscar en el mes", key=f"hist_busca{sfx}",
-                             placeholder="BL, descripción, modelo o cliente…")
-
-    filtrado = df_anio[df_anio["Mes"] == mes_sel]
+    filtrado = df[df["Anio"] == periodo[1]]
+    if periodo[0] == "mes":
+        filtrado = filtrado[filtrado["Mes"] == periodo[2]]
+    if categoria != TODOS:
+        filtrado = filtrado[filtrado["Categoria_Origen"].astype(str) == categoria]
+    if origen != TODOS:
+        filtrado = filtrado[paises.loc[filtrado.index] == origen]
     if busqueda and busqueda.strip():
         filtrado = filtrado[filtrado["Buscar"].str.contains(_norm(busqueda), regex=False, na=False)]
+    liquidaciones = pd.Series(tz.fechas_liquidacion(filtrado), index=filtrado.index, dtype=object)
+    liquidado = liquidaciones.notna()
+    if ver_liq != TODOS:
+        filtrado = filtrado[liquidado if ver_liq == "Liquidados" else ~liquidado]
+        liquidaciones, liquidado = liquidaciones.loc[filtrado.index], liquidado.loc[filtrado.index]
 
-    etiqueta_mes = f"{MESES_ES[mes_sel]} {anio_sel}"
-    st.markdown(tarjeta_kpi(f"Recibidos en {etiqueta_mes}", len(filtrado), COLOR_RECIBIDAS_MES),
-                unsafe_allow_html=True)
-    st.write("")
-
+    etiqueta = _rotulo_periodo(periodo)
+    st.markdown(f"<p style='text-align:center;color:#4B6584;margin:.2rem 0 .4rem'>{esc(etiqueta)} · "
+                f"{len(filtrado)} resultado(s)</p>", unsafe_allow_html=True)
     tabla = _tabla_detalle(filtrado)
-    st.dataframe(tabla, width="stretch", hide_index=True)
-    st.download_button(
-        f"Descargar {etiqueta_mes} en Excel",
-        data=lambda: _df_a_excel(tabla, etiqueta_mes),
-        on_click="ignore",
-        file_name=f"recibidos{arch}_{anio_sel}_{mes_sel:02d}.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        key=f"dl_mes{sfx}",
-    )
+    with st.container(key=f"hdescarga{sfx}"):
+        st.download_button(
+            "Descargar Excel", data=lambda: _df_a_excel(tabla, etiqueta[:31]), on_click="ignore",
+            file_name=f"recibidos{arch}_{periodo[1]}{f'_{periodo[2]:02d}' if periodo[0] == 'mes' else ''}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"dl_mes{sfx}",
+        )
 
-    if rol != "admin" or filtrado.empty:
+    # -------------------- Indicadores (promedios, DECISIONS #64) --------------------
+    st.markdown(uh.html_kpis(len(filtrado), int((~liquidado).sum()),
+                             uh.promedio(filtrado["CicloPuertoAlmacen"]) if es_almacen else ("—", 0),
+                             uh.promedio(filtrado["CicloLlegadaDeclaracion"])),
+                unsafe_allow_html=True)
+
+    if filtrado.empty:
+        st.info("No hay embarques con esta selección.")
+    else:
+        _tabla_historico(filtrado.iloc[::-1], liquidaciones, rol, sfx, datos, es_almacen)
+
+    _resumen_anual(df, sfx, arch)
+
+
+def _tabla_historico(vista: pd.DataFrame, liquidaciones: pd.Series, rol: str, sfx: str, datos: dict,
+                     es_almacen: bool):
+    """Tabla con una fila desplegable a la vez; lo más reciente primero, por páginas."""
+    llave_abierta, llave_n = f"hist_abierta{sfx}", f"hist_n{sfx}"
+    firma = tuple(vista.index)
+    if st.session_state.get(f"hist_firma{sfx}") != firma:
+        st.session_state[f"hist_firma{sfx}"] = firma
+        st.session_state[llave_n] = HISTORICO_POR_PAGINA
+    n = st.session_state.get(llave_n, HISTORICO_POR_PAGINA)
+    columna_dias = "CicloPuertoAlmacen" if es_almacen else "CicloLlegadaDeclaracion"
+
+    with st.container(key=f"htabla{sfx}"):
+        st.markdown(uh.html_encabezado("Puerto → almacén" if es_almacen else "Llegada → declaración"),
+                    unsafe_allow_html=True)
+        for idx, fila in vista.head(n).iterrows():
+            fila = fila.to_dict()
+            bl = str(fila.get(COL_BL, "")).strip()
+            clave = clave_fila("hist", bl, fila.get("FilaSheet", ""))
+            abierta = st.session_state.get(llave_abierta) == clave
+            fecha_liq = liquidaciones.get(idx)
+            with st.container(key=f"hfila{'_abierta' if abierta else ''}_{clave}{sfx}"):
+                c_fila, c_btn = st.columns([24, 1], vertical_alignment="center")
+                c_fila.markdown(uh.html_fila(fila, fila.get("FechaParsed"), fecha_liq, fila.get(columna_dias), abierta),
+                                unsafe_allow_html=True)
+                with c_btn.container(key=f"hexp_{clave}{sfx}"):
+                    st.button("▴" if abierta else "▾", key=f"hexpb_{clave}{sfx}", type="tertiary",
+                              help=f"{'Cerrar' if abierta else 'Abrir'} {bl}",
+                              on_click=_abrir_fila, args=(llave_abierta, clave))
+            if abierta:
+                _fila_abierta(fila, fecha_liq, rol, sfx, clave, datos)
+
+    if len(vista) > n:
+        st.button(f"Mostrar más ({len(vista) - n} restantes)", key=f"hist_mas{sfx}", width="stretch",
+                  on_click=lambda: st.session_state.update({llave_n: n + HISTORICO_POR_PAGINA}))
+
+
+def _fecha_o_none(v):
+    return v if isinstance(v, date) and not pd.isna(v) else None
+
+
+def _fila_abierta(fila: dict, fecha_liq, rol: str, sfx: str, clave: str, datos: dict):
+    categoria = str(fila.get("Categoria_Origen", "")).strip()
+    empresa = empresa_de_embarque(categoria, fila.get(COL_EMPRESA_EMBARQUE, ""))
+    st.markdown(uh.html_panel(fila, empresa, parsear_fecha(fila.get(COL_FECHA_SALIDA, "")),
+                              _fecha_o_none(fila.get("F_Puerto")), _fecha_o_none(fila.get("F_Declaracion")),
+                              _fecha_o_none(fila.get("F_Almacen")), fecha_liq),
+                unsafe_allow_html=True)
+    if rol != "admin":
         return
+    with st.container(key=f"hacciones_{clave}{sfx}"):
+        a1, a2, a3 = st.columns(3)
+        with a1.expander("Corregir fechas"):
+            _form_fechas_recibido(fila, sfx)
+        with a2:
+            cargos, aviso = tz.leer_cargos(datos, [fila.get(COL_BL, "")])
+            if aviso:
+                st.caption(aviso)
+            tz.control_liquidacion(fila, f"hist{sfx}_{clave}", RECIBIDO_SHEET, categoria,
+                                   cargos.get(clave_bl(str(fila.get(COL_BL, "")).strip())))
+        with a3.expander("Revertir recepción"):
+            _revertir_recepcion(fila, sfx)
 
-    st.write("")
-    with st.expander("Revertir una recepción", expanded=False):
-        opciones = _etiquetas_desambiguadas(filtrado, con_categoria=False, largo_desc=40)
-        elegido = st.selectbox("Embarque", opciones, key=f"sel_revertir{sfx}")
-        fila = filtrado.iloc[opciones.index(elegido)]
-        bl = str(fila[COL_BL]).strip()
-        guardada = str(fila.get("Categoria_Origen", "")).strip()
 
-        if guardada in CATEGORIAS:
-            categoria = guardada
-            st.caption(f"Se devolverá a la pestaña '{categoria}' con la llegada confirmada y su "
-                       "fecha de declaración intactas.")
+def _revertir_recepcion(fila: dict, sfx: str):
+    bl = str(fila.get(COL_BL, "")).strip()
+    guardada = str(fila.get("Categoria_Origen", "")).strip()
+    if guardada in CATEGORIAS:
+        categoria = guardada
+        st.caption(f"Se devolverá a la pestaña '{categoria}' con la llegada confirmada y su "
+                   "fecha de declaración intactas.")
+    else:
+        st.caption("Este registro se archivó sin categoría de origen. Elige a dónde devolverlo:")
+        categoria = st.selectbox("Categoría de destino", CATEGORIAS, key=f"cat_revertir{sfx}")
+
+    if st.button("Quitar de recibido y devolver", key=f"btn_revertir{sfx}", type="primary"):
+        ok, mensaje = quitar_de_recibido(bl, categoria_manual=categoria,
+                                         fila_sugerida=fila.get("FilaSheet"))
+        if ok:
+            registrar_log("Reversa de recibido", bl, categoria)
+            invalidar_caches()
+            avisar_tras_recarga(f"El BL {bl} volvió a '{categoria}'.")
+            st.rerun()
         else:
-            st.caption("Este registro se archivó sin categoría de origen. Elige a dónde devolverlo:")
-            categoria = st.selectbox("Categoría de destino", CATEGORIAS, key=f"cat_revertir{sfx}")
+            st.error(mensaje)
 
-        if st.button("Quitar de recibido y devolver", key=f"btn_revertir{sfx}", type="primary"):
-            ok, mensaje = quitar_de_recibido(bl, categoria_manual=categoria,
-                                             fila_sugerida=fila.get("FilaSheet"))
-            if ok:
-                registrar_log("Reversa de recibido", bl, categoria)
-                invalidar_caches()
-                avisar_tras_recarga(f"El BL {bl} volvió a '{categoria}'.")
-                st.rerun()
-            else:
-                st.error(mensaje)
 
-    with st.expander("Corregir fechas de un recibido", expanded=False):
-        st.caption("Para cuando la llegada, la declaración o la entrada a almacén se registraron con "
-                   "otra fecha. Si cambias la de almacén, el embarque puede pasar de mes en el histórico.")
-        opciones_f = _etiquetas_desambiguadas(filtrado, con_categoria=False, largo_desc=40)
-        elegido_f = st.selectbox("Embarque", opciones_f, key=f"sel_fechas_recibido{sfx}")
-        fila_f = filtrado.iloc[opciones_f.index(elegido_f)]
-        bl_f = str(fila_f[COL_BL]).strip()
-        sufijo = f"{bl_f}_{fila_f.get('FilaSheet', '')}"
+def _form_fechas_recibido(fila_f: dict, sfx: str):
+    st.caption("Si cambias la de almacén, el embarque puede pasar de mes en el histórico.")
+    bl_f = str(fila_f[COL_BL]).strip()
+    sufijo = f"{bl_f}_{fila_f.get('FilaSheet', '')}"
+    f_puerto, f_decl, f_alm = (_fecha_o_none(fila_f.get(k)) for k in ("F_Puerto", "F_Declaracion", "F_Almacen"))
+    with st.form(f"form_fechas_recibido_{sufijo}"):
+        nueva_llegada = st.date_input("Llegada a puerto", value=f_puerto,
+                                      format="DD/MM/YYYY", key=f"fr_llegada_{sufijo}")
+        nueva_decl = st.date_input("Fecha de declaración", value=f_decl,
+                                   format="DD/MM/YYYY", key=f"fr_decl_{sufijo}")
+        es_cif_f = str(fila_f.get("Tipo_Recepcion", "") or "").strip() in ("Venta CIF", "Enviado al Cliente")
+        if es_cif_f:
+            st.caption("Venta CIF / Enviado al Cliente: no tiene fecha de almacén; el mes del histórico es el de la declaración.")
+            nuevo_alm = None
+        else:
+            nuevo_alm = st.date_input("Fecha de recepción en almacén", value=f_alm,
+                                      format="DD/MM/YYYY", key=f"fr_alm_{sufijo}")
+        guardar_f = st.form_submit_button("Guardar fechas", type="primary")
+    if guardar_f:
+        def _cambio(nueva, vieja):
+            return nueva if (nueva and nueva != vieja) else None
+        c_llegada = _cambio(nueva_llegada, f_puerto)
+        c_decl = _cambio(nueva_decl, f_decl)
+        c_alm = _cambio(nuevo_alm, f_alm)
+        ok, mensaje = corregir_fechas_recibido(
+            bl_f, fila_sugerida=fila_f.get("FilaSheet"), llegada=c_llegada,
+            declaracion=c_decl, almacen=c_alm,
+            sello_esperado=str(fila_f.get(COL_ACTUALIZACION, "") or "").strip())
+        if ok and not mensaje:
+            detalle = "; ".join(f"{n} {f.isoformat()}" for n, f in
+                                (("llegada", c_llegada), ("declaración", c_decl), ("almacén", c_alm)) if f)
+            registrar_log("Fechas de recibido corregidas", bl_f, str(fila_f.get("Categoria_Origen", "")), detalle)
+            invalidar_caches()
+            avisar_tras_recarga(f"Fechas corregidas para el BL {bl_f}: {detalle}.")
+            st.rerun()
+        elif ok:
+            st.info(mensaje)
+        else:
+            st.error(mensaje)
 
-        def _fecha_o_none(v):
-            return v if isinstance(v, date) and not pd.isna(v) else None
-        f_puerto, f_decl, f_alm = (_fecha_o_none(fila_f.get(k)) for k in ("F_Puerto", "F_Declaracion", "F_Almacen"))
-        with st.form(f"form_fechas_recibido_{sufijo}"):
-            nueva_llegada = st.date_input("Llegada a puerto", value=f_puerto,
-                                          format="DD/MM/YYYY", key=f"fr_llegada_{sufijo}")
-            nueva_decl = st.date_input("Fecha de declaración", value=f_decl,
-                                       format="DD/MM/YYYY", key=f"fr_decl_{sufijo}")
-            es_cif_f = str(fila_f.get("Tipo_Recepcion", "") or "").strip() in ("Venta CIF", "Enviado al Cliente")
-            if es_cif_f:
-                st.caption("Venta CIF / Enviado al Cliente: no tiene fecha de almacén; el mes del histórico es el de la declaración.")
-                nuevo_alm = None
-            else:
-                nuevo_alm = st.date_input("Fecha de recepción en almacén", value=f_alm,
-                                          format="DD/MM/YYYY", key=f"fr_alm_{sufijo}")
-            guardar_f = st.form_submit_button("Guardar fechas", type="primary")
-        if guardar_f:
-            def _cambio(nueva, vieja):
-                return nueva if (nueva and nueva != vieja) else None
-            c_llegada = _cambio(nueva_llegada, f_puerto)
-            c_decl = _cambio(nueva_decl, f_decl)
-            c_alm = _cambio(nuevo_alm, f_alm)
-            ok, mensaje = corregir_fechas_recibido(
-                bl_f, fila_sugerida=fila_f.get("FilaSheet"), llegada=c_llegada,
-                declaracion=c_decl, almacen=c_alm,
-                sello_esperado=str(fila_f.get(COL_ACTUALIZACION, "") or "").strip())
-            if ok and not mensaje:
-                detalle = "; ".join(f"{n} {f.isoformat()}" for n, f in
-                                    (("llegada", c_llegada), ("declaración", c_decl), ("almacén", c_alm)) if f)
-                registrar_log("Fechas de recibido corregidas", bl_f, str(fila_f.get("Categoria_Origen", "")), detalle)
-                invalidar_caches()
-                avisar_tras_recarga(f"Fechas corregidas para el BL {bl_f}: {detalle}.")
-                st.rerun()
-            elif ok:
-                st.info(mensaje)
-            else:
-                st.error(mensaje)
+
+def _resumen_anual(df: pd.DataFrame, sfx: str, arch: str):
+    """Lo que antes encabezaba la pestaña (gráfico del año, resumen por mes y categoría y las
+    descargas completas), ahora cerrado al pie para no competir con la tabla."""
+    hoy = hoy_rd()
+    with st.expander("Resumen anual y descargas"):
+        anios = sorted(df["Anio"].unique(), reverse=True)
+        idx_anio = anios.index(hoy.year) if hoy.year in anios else 0
+        anio_sel = int(st.selectbox("Año", anios, index=idx_anio, key=f"hist_anio{sfx}"))
+        df_anio = df[df["Anio"] == anio_sel]
+        _grafico_anual(df_anio, anio_sel, sfx)
+        resumen = pd.crosstab(df_anio["Mes"], df_anio["Categoria_Origen"])
+        resumen = resumen.reindex(range(1, 13), fill_value=0)
+        resumen.insert(len(resumen.columns), "Total", resumen.sum(axis=1))
+        resumen.index = [MESES_ES[m] for m in range(1, 13)]
+        resumen.index.name = "Mes"
+        fila_total = pd.DataFrame([resumen.sum(axis=0)], index=[f"Total {anio_sel}"])
+        tabla_resumen = pd.concat([resumen, fila_total])
+        st.markdown(f"**Resumen {anio_sel} por mes y categoría**")
+        st.dataframe(tabla_resumen, width="stretch")
+        d1, d2 = st.columns(2)
+        d1.download_button(
+            f"Descargar resumen {anio_sel}",
+            data=lambda: _df_a_excel(tabla_resumen.reset_index().rename(columns={"index": "Mes"}), f"Resumen {anio_sel}"),
+            on_click="ignore",
+            file_name=f"resumen_recibidos{arch}_{anio_sel}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key=f"dl_resumen_anio{sfx}", width="stretch",
+        )
+        d2.download_button(
+            "Descargar histórico completo",
+            data=lambda: _df_a_excel(_tabla_detalle(df), "Historico"),
+            on_click="ignore",
+            file_name=f"historico_recibidos{arch}_completo.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key=f"dl_historico_total{sfx}", width="stretch",
+        )
 
 
 # ---------------------------------------------------------------------------

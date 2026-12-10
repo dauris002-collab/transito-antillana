@@ -130,10 +130,10 @@ def test_flujo_completo_alta_llegada_declaracion_almacen_reversa(libros):
     # Reversa desde el Histórico
     ir(at, "Histórico")
     sin_errores(at)
-    # v5.58: se abre la fila del embarque y se revierte desde su panel
-    [x for x in at.button if (x.key or "").startswith("hexpb_") and "nuevo_001" in x.key][0].click().run()
+    # v5.59: la flecha de la fila abre la franja de confirmación; ahí se revierte
+    [x for x in at.button if (x.key or "").startswith("hrev_") and "nuevo_001" in x.key][0].click().run()
     sin_errores(at)
-    assert "hi-panel" in "".join(m.value for m in at.markdown)
+    assert any("Revertir la recepción de NUEVO-001" in m.value for m in at.markdown)
     at.button(key="btn_revertir").click()
     at.run()
     sin_errores(at)

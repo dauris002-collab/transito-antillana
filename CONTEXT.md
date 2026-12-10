@@ -7,7 +7,7 @@ Repo PÚBLICO: aquí no van credenciales, PINs, correos de cuentas de servicio n
 
 ## Qué es
 
-App Streamlit (v5.58 [L]) sobre un Google Sheet vía gspread. Secciones: Tránsito (clave interna "Dashboard"; rótulo desde v5.57), Analítica (solo lectura), Histórico, Estatus de Pago y, solo para admin, Agregar, Editar, Carga masiva y Herramientas.
+App Streamlit (v5.59 [L]) sobre un Google Sheet vía gspread. Secciones: Tránsito (clave interna "Dashboard"; rótulo desde v5.57), Analítica (solo lectura), Histórico, Estatus de Pago y, solo para admin, Agregar, Editar, Carga masiva y Herramientas.
 Despliegue: Streamlit Community Cloud, gratis, rama `main` [D]. No hay README.
 - OJO (17 nov 2026): al subir a `main`, Community Cloud recarga los módulos cambiados en caliente y puede quedarse con la versión VIEJA de `sheets_io.py` en memoria. Si un módulo nuevo importa nombres nuevos de `sheets_io`, la app cae con ImportError hasta reiniciarla: después de un push así, Reboot desde share.streamlit.io (pasó con la v5.15, ~4 min caída).
 
@@ -19,7 +19,7 @@ sheets_io.py     constantes de columnas/pestañas, acceso a Sheets, caché, rein
   ← logica.py        reglas de negocio puras, sin Streamlit.
   ← trazabilidad.py  tarjeta de trazabilidad (v5.55) y liquidación manual (v5.45); lo usan ui_componentes y vistas_admin.
   ← ui_componentes.py  HTML/CSS, dashboard, ficha del embarque.
-  ← ui_historico.py   HTML del Histórico (v5.58): indicadores, tabla y fila abierta con el trayecto.
+  ← ui_historico.py   HTML del Histórico de Cargas (v5.59): indicadores, gráficos y lista.
   ← vistas_admin.py · pagos.py · analitica.py
   ← app.py           login, sesión, navegación.
 ```

@@ -8,7 +8,7 @@ import pytest
 import entrega_provisional as ep
 import sheets_io as sio
 import trazabilidad as tz
-from conftest import abrir_app, ir, sin_errores
+from conftest import abrir_app, boton, ir, sin_errores
 
 HOY = sio.hoy_rd
 PUERTO = "Puerto/Aeropuerto · Estatus"
@@ -286,30 +286,34 @@ def test_entrega_provisional_ilegible_no_tumba_puerto(libros, monkeypatch):
     assert any("No se pudo leer Entrega Provisional" in c.value for c in at.caption)
 
 
+def _hist(pin, flujo=None):
+    at = abrir_app(pin, "Histórico")
+    if flujo:
+        at.session_state["hist_flujo"] = flujo
+        at.run()
+    sin_errores(at)
+    return at
+
+
 def test_historico_pestana_liquidacion(libros):
-    at = abrir_app("1111", "Histórico")
+    at = _hist("1111", "liq")
+    assert 'Sin liquidar</div><div class="kpi-value">5<' in _md(at)
+    boton(at, "Marcar como liquidado").click().run()
     sin_errores(at)
-    assert [t.label for t in at.tabs][-1] == "Liquidación"
-    pestana = at.tabs[-1]
-    assert 'Sin liquidar</div><div class="kpi-value">5<' in _md(pestana)
-    [b for b in pestana.button if str(b.label) == "Marcar como liquidado"][0].click().run()
-    sin_errores(at)
-    pestana = at.tabs[-1]
-    assert 'Sin liquidar</div><div class="kpi-value">4<' in _md(pestana)
-    assert 'Liquidados</div><div class="kpi-value">1<' in _md(pestana)
+    assert 'Sin liquidar</div><div class="kpi-value">4<' in _md(at)
+    assert 'Liquidados</div><div class="kpi-value">1<' in _md(at)
     at.radio(key="hist_liq_ver").set_value("Liquidados").run()
     sin_errores(at)
-    assert _nodos(_md(at.tabs[-1])).get("Liquidado") == ("ok", f"{HOY():%d/%m/%Y}")
-    [b for b in at.tabs[-1].button if str(b.label) == "Quitar liquidado"][0].click().run()
+    assert _nodos(_md(at)).get("Liquidado") == ("ok", f"{HOY():%d/%m/%Y}")
+    boton(at, "Quitar liquidado").click().run()
     sin_errores(at)
-    assert 'Liquidados</div><div class="kpi-value">0<' in _md(at.tabs[-1])
+    assert 'Liquidados</div><div class="kpi-value">0<' in _md(at)
 
 
 def test_historico_viewer_ve_sin_marcar(libros):
-    at = abrir_app("2222", "Histórico")
-    sin_errores(at)
-    assert "Sin liquidar" in _md(at.tabs[-1])
-    assert not [b for b in at.tabs[-1].button if "liquidado" in str(b.label).lower()]
+    at = _hist("2222", "liq")
+    assert "Sin liquidar" in _md(at)
+    assert not [b for b in at.button if "liquidado" in str(b.label).lower()]
 
 
 # ------------------------------------------------------------ Estatus de Pago
@@ -345,7 +349,7 @@ def test_ya_no_sale_el_aviso_de_expedientes_sin_montos(libros):
     assert not [c for c in at.caption if "sin montos" in c.value or "montos cargados" in c.value]
 
 
-# ------------------------------------------------ Histórico v5.58 (diseño «Trayecto»)
+# ------------------------------------------------ Histórico v5.59 (opción 10, ronda 5)
 import ui_historico as uh
 
 
@@ -355,60 +359,83 @@ def test_historico_promedio_no_mediana():
     assert uh.promedio([]) == ("—", 0)
 
 
-def test_historico_panel_oculta_lo_que_no_se_lleno():
-    fila = {"BL": "SZES1", "Descripcion": "Generadores 400 kW ×2", "Pais_Origen": "China", "Cantidad": "",
-            "Modelo_Serie": "", "CLIENTE / STOCK": "STOCK-XYZ", "Via_Transporte": ""}
-    h = uh.html_panel(fila, "Sin empresa", None, date(2026, 11, 29), None, date(2026, 12, 7), None)
-    assert "Cliente" not in h and "STOCK-XYZ" not in h, "Cliente / Stock no se muestra nunca"
-    assert "sin dato" not in h.lower()
-    for rotulo in ("Cantidad", "Empresa", "Modelo / serie", "Declaración", "en tránsito", "salida"):
-        assert rotulo not in h, rotulo
-    assert "Recibido en almacén" in h and "07/12/2026" in h and "llegada 29/11/2026" in h
+def test_historico_fila_sin_dato_queda_vacia():
+    fila = {"BL": "SZES1", "Descripcion": "Generadores", "Pais_Origen": "", "CLIENTE / STOCK": "STOCK-XYZ"}
+    h = uh.html_fila(fila, "Sin empresa", date(2026, 12, 7), None, None)
+    assert "sin dato" not in h.lower() and "STOCK-XYZ" not in h and "Sin liquidar" in h
+    h = uh.html_fila(fila, "Tecnicaribe", date(2026, 12, 7), date(2026, 12, 8), 8)
+    assert "emp-tec" in h and "Liquidado 08/12" in h and "8 d" in h and "07/12/2026" in h
 
 
-def test_historico_panel_con_todo():
-    fila = {"BL": "SZES1", "Descripcion": "Generadores", "Pais_Origen": "China", "Cantidad": "2",
-            "Modelo_Serie": "H26H044312 // H26H044313", "Via_Transporte": ""}
-    h = uh.html_panel(fila, "Tecnicaribe", date(2026, 8, 26), date(2026, 11, 29), date(2026, 11, 30),
-                      date(2026, 12, 7), date(2026, 12, 8))
-    assert "95 d en tránsito" in h and "salida 26/08/2026" in h
-    assert "H26H044312<br>H26H044313" in h and "Tecnicaribe" in h and "Liquidado 08/12/2026" in h
+def test_historico_meses_y_paises():
+    h = uh.html_meses({7: 12, 9: 22, 12: 5}, 2026, 12)
+    assert "<span>Jul</span>" in h and "<span>Dic</span>" in h
+    assert h.count('class="hi-mes"') == 6, "de julio a diciembre, agosto en cero incluido"
+    assert "Por país de origen" in uh.html_paises(["China", "India", "China", ""])
 
 
-def _abrir_fila_hist(at, bl_slug):
-    [b for b in at.button if (b.key or "").startswith("hexpb_") and bl_slug in b.key][0].click().run()
-    sin_errores(at)
-
-
-def _periodo_anio(at):
-    sel = at.selectbox(key="hist_periodo")
+def _periodo_anio(at, sfx=""):
+    sel = at.selectbox(key=f"hist_periodo{sfx}")
     anio = int([o for o in sel.options if o.startswith("Todo")][0].split()[1])
     sel.set_value(("anio", anio, 0)).run()
     sin_errores(at)
 
 
-def test_historico_tabla_kpis_y_acciones_admin(libros):
-    at = abrir_app("1111", "Histórico")
-    sin_errores(at)
+def test_historico_encabezado_kpis_y_lista(libros):
+    at = _hist("1111")
     _periodo_anio(at)
-    html = _md(at.tabs[0])
-    assert "Puerto → almacén · promedio" in html and "Llegada → declaración · promedio" in html
-    assert "mediana" not in html.lower()
-    assert 'class="hi-enc"' in html and "<span>Origen</span>" in html
-    assert "Archivado HIS-1" in html and "Archivado HIS-1 · China" not in html, "el origen va en su columna"
-    _abrir_fila_hist(at, "his_1")
-    html = _md(at.tabs[0])
-    assert "hi-panel" in html and "Cliente" not in html
-    etiquetas = [str(b.label) for b in at.tabs[0].button]
-    assert "Quitar de recibido y devolver" in etiquetas and "Marcar como liquidado" in etiquetas
-    _abrir_fila_hist(at, "his_1")
-    assert "hi-panel" not in _md(at.tabs[0]), "el mismo botón cierra la fila"
+    html = _md(at)
+    assert "Histórico de Cargas" in html and "eh-ruta" in html, "encabezado de Tránsito con logos"
+    for t in ("Puerto → almacén · promedio", "Llegada → declaración · promedio", "Liquidados", "Recibidos por mes", "Por país de origen"):
+        assert t in html, t
+    assert "mediana" not in html.lower() and 'class="hi-enc admin"' in html
+    assert "Archivado HIS-1" in html and "Cliente" not in html.split('class="hi-enc')[1]
 
 
-def test_historico_viewer_abre_fila_sin_acciones(libros):
-    at = abrir_app("2222", "Histórico")
-    sin_errores(at)
+def test_historico_filtro_por_bl(libros):
+    at = _hist("1111")
     _periodo_anio(at)
-    _abrir_fila_hist(at, "his_1")
-    assert "hi-panel" in _md(at.tabs[0])
-    assert not [b for b in at.tabs[0].button if "devolver" in str(b.label) or "liquidado" in str(b.label).lower()]
+    at.text_input(key="hist_busca").set_value("his-1").run()
+    sin_errores(at)
+    html = _md(at)
+    assert "Archivado HIS-1" in html and "Archivado HIS-2" not in html
+
+
+def _boton_fila(at, prefijo, slug):
+    return [b for b in at.button if (b.key or "").startswith(prefijo) and slug in b.key][0]
+
+
+def test_historico_franjas_solo_al_pulsar(libros):
+    at = _hist("1111")
+    _periodo_anio(at)
+    assert "Revertir la recepción" not in _md(at), "la franja no sale hasta pulsar la flecha"
+    _boton_fila(at, "hrev_", "his_1").click().run()
+    sin_errores(at)
+    assert "Revertir la recepción de HIS-1" in _md(at)
+    at.button(key="btn_rev_cancelar").click().run()
+    sin_errores(at)
+    assert "Revertir la recepción" not in _md(at)
+    _boton_fila(at, "hed_", "his_1").click().run()
+    sin_errores(at)
+    assert "Fecha de recibido de HIS-1" in _md(at)
+    assert [d for d in at.date_input if (d.key or "").startswith("fr_alm_")]
+
+
+def test_historico_cambiar_fecha_de_recibido(libros):
+    at = _hist("1111")
+    _periodo_anio(at)
+    _boton_fila(at, "hed_", "his_1").click().run()
+    nueva = HOY() - timedelta(days=1)
+    [d for d in at.date_input if (d.key or "").startswith("fr_alm_")][0].set_value(nueva)
+    [b for b in at.button if str(b.label) == "Guardar fecha"][0].click().run()
+    sin_errores(at)
+    rec = libros.LIBRO.hoja(sio.RECIBIDO_SHEET)
+    fila = next(r for r in range(2, 200) if str(rec.valor(r, "BL")) == "HIS-1")
+    assert rec.valor(fila, "Fecha_Almacen") == nueva.isoformat()
+
+
+def test_historico_viewer_sin_acciones(libros):
+    at = _hist("2222")
+    _periodo_anio(at)
+    assert "Archivado HIS-1" in _md(at)
+    assert not [b for b in at.button if (b.key or "").startswith(("hrev_", "hed_"))]

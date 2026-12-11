@@ -451,3 +451,12 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 - **Pruebas:** e2e de reversa ahora pulsa la flecha y confirma; `test_trazabilidad.py` cubre encabezado y KPI, filtro por BL, franjas solo al pulsar, cambio de fecha guardado en el Sheet, viewer sin acciones y la vista Liquidación por el selector. El bloque 5 de `verificar.sh` falla en las pruebas de la base que buscaban `hexpb_`, `hi-panel` o `at.tabs` del Histórico: es el cambio pedido.
 - **Sin verificar:** el Sheet real y Community Cloud.
 
+
+66. **v5.60 (10 dic 2026): «Liquidar con cotejo» en cada fila del Histórico.** Pedido de Dauris. La liquidación sigue siendo un cotejo MANUAL (#51): no se deriva de pagos ni de almacén; con fecha = liquidado.
+- **Qué hay:** un tercer ícono ✓ (solo admin) antes del lápiz y la flecha. Al pulsarlo se abre una franja verde SOLO entonces, con el cotejo del BL: Llegada, Declaración, Impuestos (Pagado / Pendiente / Entrega provisional; gris si no hay ADUANAS en Pagos), cada adicional (Pagado / Pendiente) y Almacén (gris «No entra» en Venta CIF y Enviado al cliente). Un dato sin llenar queda gris y vacío. Debajo, fecha de liquidación (hoy por defecto), Cancelar y Liquidar.
+- **Con pendientes:** si Pagos o Entrega Provisional todavía dan algo por pendiente, aparece el aviso y «Liquidar» queda deshabilitado hasta marcar «Cotejé y liquido aunque figure pendiente». No se bloquea del todo porque el cotejo es criterio del administrador (mismo criterio de la vista Liquidación, que solo avisaba). El log guarda «cotejo completo» o «con pendientes: …».
+- **Ya liquidado:** el mismo ícono muestra el cotejo, la fecha y «Quitar liquidado».
+- **Escritura:** la misma de siempre (`tz.fijar_liquidacion` sobre `Recibido (Mes)`): valida rol admin, que no sea futura ni anterior a la llegada y el sello de actualización. Sin columnas nuevas ni cambios en el Sheet; la vista «Liquidación» no cambia.
+- **Costo:** leer cargos (Pagos y Entrega Provisional) solo ocurre al abrir la franja, no al dibujar la lista.
+- **Pruebas:** `test_trazabilidad.py` (html del cotejo, liquidar y quitar con escritura al Sheet, pendientes que exigen confirmar y quedan en el log, viewer sin el botón).
+- **Sin verificar:** el Sheet real y Community Cloud.

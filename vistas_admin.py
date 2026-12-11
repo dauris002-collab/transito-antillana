@@ -806,7 +806,7 @@ def _historico_vista(df: pd.DataFrame, rol: str, sfx: str, arch: str, datos: dic
         st.info(f"Ningún BL coincide con «{busqueda.strip()}»." if busqueda and busqueda.strip()
                 else "No hay embarques en este periodo.")
     else:
-        _lista_historico(filtrado.iloc[::-1], liquidaciones, rol, sfx, es_almacen)
+        _lista_historico(filtrado.iloc[::-1], liquidaciones, rol, sfx, es_almacen, datos)
 
     _resumen_anual(df, sfx, arch)
 
@@ -815,7 +815,8 @@ def _fecha_o_none(v):
     return v if isinstance(v, date) and not pd.isna(v) else None
 
 
-def _lista_historico(vista: pd.DataFrame, liquidaciones: pd.Series, rol: str, sfx: str, es_almacen: bool):
+def _lista_historico(vista: pd.DataFrame, liquidaciones: pd.Series, rol: str, sfx: str, es_almacen: bool,
+                     datos: dict):
     """Lista con lo más reciente primero, por páginas. Las acciones solo las ve el administrador."""
     admin = rol == "admin"
     llave, llave_n = f"hist_accion{sfx}", f"hist_n{sfx}"
@@ -849,9 +850,15 @@ def _lista_historico(vista: pd.DataFrame, liquidaciones: pd.Series, rol: str, sf
                 c_fila, c_acc = st.columns([12, 1], vertical_alignment="center")
                 c_fila.markdown(html_fila, unsafe_allow_html=True)
                 with c_acc.container(key=f"hacc_{clave}{sfx}"):
-                    b1, b2 = st.columns(2)
+                    b0, b1, b2 = st.columns(3)
+                    liq_on = activa and accion[0] == "liq"
                     ed_on = activa and accion[0] == "ed"
                     rev_on = activa and accion[0] == "rev"
+                    with b0.container(key=f"hbliq{'_on' if liq_on else ''}_{clave}{sfx}"):
+                        st.button(":material/task_alt:", key=f"hliq_{clave}{sfx}", on_click=_accion,
+                                  help=(f"Liquidación de {bl}: ver cotejo" if liquidaciones.get(idx) is not None
+                                        else f"Liquidar {bl} con cotejo"),
+                                  args=(llave, "liq", clave))
                     with b1.container(key=f"hbed{'_on' if ed_on else ''}_{clave}{sfx}"):
                         st.button(":material/edit:", key=f"hed_{clave}{sfx}", help=f"Cambiar fecha de recibido de {bl}",
                                   on_click=_accion, args=(llave, "ed", clave))
@@ -872,9 +879,67 @@ def _lista_historico(vista: pd.DataFrame, liquidaciones: pd.Series, rol: str, sf
     if tipo == "rev":
         with st.container(key=f"hfranja_rev{sfx}"):
             _revertir_recepcion(fila, sfx, llave)
+    elif tipo == "liq":
+        with st.container(key=f"hfranja_liq{sfx}"):
+            _liquidar_con_cotejo(fila, sfx, llave, datos)
     else:
         with st.container(key=f"hfranja_ed{sfx}"):
             _form_fechas_recibido(fila, sfx, llave)
+
+
+def _liquidar_con_cotejo(fila: dict, sfx: str, llave: str, datos: dict):
+    """v5.60: liquidar desde el Histórico con el cotejo a la vista (llegada, declaración, impuestos,
+    adicionales y almacén). La liquidación sigue siendo un cotejo MANUAL (DECISIONS #51): si algo
+    figura pendiente, el administrador puede liquidar igual, pero debe confirmarlo y queda en el log."""
+    bl = str(fila.get(COL_BL, "")).strip()
+    categoria = str(fila.get("Categoria_Origen", "")).strip()
+    fecha_liq, ilegible = tz.liquidacion_de(fila)
+    cargos, aviso = tz.leer_cargos(datos, [bl])
+    cargo = cargos.get(clave_bl(bl))
+    faltan = tz.pendientes_de(cargo)
+    llegada = parsear_fecha(fila.get(COL_FECHA_LLEGADA_PUERTO, "")) or parsear_fecha(fila.get(COL_ETA, ""))
+    declaracion = parsear_fecha(fila.get(COL_FECHA_DECLARACION, ""))
+    almacen = parsear_fecha(fila.get(COL_FECHA_ALMACEN, ""))
+    sello = str(fila.get(COL_ACTUALIZACION, "") or "").strip()
+
+    st.markdown(f"**{'Liquidación' if fecha_liq else 'Liquidar'} {esc(bl)} con cotejo**")
+    st.markdown(uh.html_cotejo(llegada, declaracion, almacen, cargo, fila.get("Tipo_Recepcion", "")),
+                unsafe_allow_html=True)
+    if aviso:
+        st.caption(aviso)
+
+    def _guardar(nueva, detalle):
+        ok, mensaje = tz.fijar_liquidacion(bl, RECIBIDO_SHEET, nueva, fila_sugerida=fila.get("FilaSheet"),
+                                           sello_esperado=sello)
+        if not ok:
+            st.error(mensaje)
+            return
+        registrar_log("Liquidado" if nueva else "Liquidación quitada", bl, categoria, detalle)
+        st.session_state[llave] = None
+        invalidar_caches()
+        avisar_tras_recarga(f"BL {bl}: liquidado el {nueva:%d/%m/%Y}." if nueva else f"BL {bl}: quedó sin liquidar.")
+        st.rerun()
+
+    cancelar = lambda: st.session_state.update({llave: None})   # noqa: E731
+    clave = f"{bl}_{fila.get('FilaSheet', '')}{sfx}"
+    if fecha_liq:
+        st.caption(f"Liquidado el {fecha_liq:%d/%m/%Y}. Quítalo solo si se marcó por error.")
+        c1, c2, _ = st.columns([1, 1.4, 3])
+        c1.button("Cerrar", key=f"liq_cerrar_{clave}", width="stretch", on_click=cancelar)
+        if c2.button("Quitar liquidado", key=f"liq_quitar_{clave}", width="stretch"):
+            _guardar(None, f"estaba {fecha_liq.isoformat()}")
+        return
+    if ilegible:
+        st.warning(f"La celda Fecha_Liquidado dice «{ilegible}», que no es una fecha. Al liquidar aquí se reemplaza.")
+    confirmado = True
+    if faltan:
+        st.warning("Todavía figura pendiente: " + ", ".join(faltan) + ".")
+        confirmado = st.checkbox("Cotejé y liquido aunque figure pendiente", key=f"liq_conf_{clave}")
+    c0, c1, c2, _ = st.columns([1.3, 1, 1.4, 2], vertical_alignment="bottom")
+    nueva = c0.date_input("Fecha de liquidación", value=hoy_rd(), format="DD/MM/YYYY", key=f"liq_fecha_{clave}")
+    c1.button("Cancelar", key=f"liq_cancelar_{clave}", width="stretch", on_click=cancelar)
+    if c2.button("Liquidar", key=f"liq_ok_{clave}", type="primary", width="stretch", disabled=not confirmado):
+        _guardar(nueva, "cotejo completo" if not faltan else "con pendientes: " + ", ".join(faltan))
 
 
 def _revertir_recepcion(fila: dict, sfx: str, llave: str):

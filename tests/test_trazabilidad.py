@@ -438,4 +438,64 @@ def test_historico_viewer_sin_acciones(libros):
     at = _hist("2222")
     _periodo_anio(at)
     assert "Archivado HIS-1" in _md(at)
-    assert not [b for b in at.button if (b.key or "").startswith(("hrev_", "hed_"))]
+    assert not [b for b in at.button if (b.key or "").startswith(("hrev_", "hed_", "hliq_"))]
+
+
+# ------------------------------------------------ Histórico v5.60: liquidar con cotejo
+def test_historico_html_cotejo():
+    cargo = {"impuestos": False, "ep": False, "adicionales": [("FLETE", True), ("HIT", False)]}
+    h = uh.html_cotejo(date(2026, 11, 1), None, None, cargo, "")
+    assert '<span class="ok">Llegada <b>01/11/2026</b></span>' in h
+    assert '<span class="no">Declaración</span>' in h, "lo que no se llenó queda gris y vacío"
+    assert '<span class="falta">Impuestos <b>Pendiente</b></span>' in h and '<span class="ok">FLETE <b>Pagado</b></span>' in h
+    assert "No entra" in uh.html_cotejo(None, None, None, None, "Venta CIF")
+    assert "Entrega provisional" in uh.html_cotejo(None, None, None, {"impuestos": None, "ep": True, "adicionales": []})
+
+
+def test_historico_liquidar_con_cotejo(libros):
+    at = _hist("1111")
+    _periodo_anio(at)
+    assert "con cotejo" not in _md(at), "la franja no sale hasta pulsar el ✓"
+    _boton_fila(at, "hliq_", "his_1").click().run()
+    sin_errores(at)
+    html = _md(at)
+    assert "Liquidar HIS-1 con cotejo" in html and 'class="hi-cot"' in html
+    assert not at.checkbox, "sin pendientes no pide confirmación extra"
+    [b for b in at.button if str(b.label) == "Liquidar"][0].click().run()
+    sin_errores(at)
+    rec = libros.LIBRO.hoja(sio.RECIBIDO_SHEET)
+    fila = next(r for r in range(2, 200) if str(rec.valor(r, "BL")) == "HIS-1")
+    assert rec.valor(fila, "Fecha_Liquidado") == HOY().isoformat()
+    assert "Liquidado" in _md(at) and "con cotejo" not in _md(at), "la franja se cierra al guardar"
+    _boton_fila(at, "hliq_", "his_1").click().run()
+    sin_errores(at)
+    assert "Liquidación HIS-1 con cotejo" in _md(at)
+    [b for b in at.button if str(b.label) == "Quitar liquidado"][0].click().run()
+    sin_errores(at)
+    assert not rec.valor(fila, "Fecha_Liquidado")
+
+
+def test_historico_liquidar_con_pendientes_pide_confirmar(libros, monkeypatch):
+    pendiente = {"impuestos": False, "ep": False, "adicionales": [("FLETE", False)]}
+    monkeypatch.setattr(tz, "leer_cargos", lambda datos, bls=None: ({tz.clave_bl("HIS-2"): pendiente}, ""))
+    at = _hist("1111")
+    _periodo_anio(at)
+    _boton_fila(at, "hliq_", "his_2").click().run()
+    sin_errores(at)
+    assert "Todavía figura pendiente: IMPUESTOS, FLETE" in " ".join(w.value for w in at.warning)
+    liquidar = [b for b in at.button if str(b.label) == "Liquidar"][0]
+    assert liquidar.disabled, "con pendientes no se liquida sin confirmar el cotejo"
+    at.checkbox[0].check().run()
+    [b for b in at.button if str(b.label) == "Liquidar"][0].click().run()
+    sin_errores(at)
+    rec = libros.LIBRO.hoja(sio.RECIBIDO_SHEET)
+    fila = next(r for r in range(2, 200) if str(rec.valor(r, "BL")) == "HIS-2")
+    assert rec.valor(fila, "Fecha_Liquidado") == HOY().isoformat()
+    log = libros.LIBRO.hoja("Log")
+    assert any("con pendientes: IMPUESTOS, FLETE" in str(log.valor(r, "Detalle")) for r in range(2, 20))
+
+
+def test_historico_viewer_sin_boton_liquidar(libros):
+    at = _hist("2222")
+    _periodo_anio(at)
+    assert not [b for b in at.button if (b.key or "").startswith("hliq_")]

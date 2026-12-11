@@ -19,7 +19,7 @@ sheets_io.py     constantes de columnas/pestañas, acceso a Sheets, caché, rein
   ← logica.py        reglas de negocio puras, sin Streamlit.
   ← trazabilidad.py  tarjeta de trazabilidad (v5.55) y liquidación manual (v5.45); lo usan ui_componentes y vistas_admin.
   ← ui_componentes.py  HTML/CSS, dashboard, ficha del embarque.
-  ← ui_historico.py   HTML del Histórico de Cargas (v5.59): indicadores, gráficos y lista.
+  ← ui_historico.py   HTML del Histórico de Cargas (v5.59; v5.60 suma el cotejo de liquidación): indicadores, gráficos y lista.
   ← vistas_admin.py · pagos.py · analitica.py
   ← app.py           login, sesión, navegación.
 ```

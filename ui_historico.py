@@ -20,7 +20,7 @@ from sheets_io import (COL_BL, COL_DESC, COL_PAIS, EMPRESA_ANTILLANA, EMPRESA_MO
 
 AZUL, TURQUESA, INDIGO, VERDE, ROJO = "#2E86DE", "#17A2B8", "#5C6BC0", "#2E7D32", "#D7263D"
 DEGRADADO = f"linear-gradient(90deg,{AZUL},{TURQUESA})"
-ANCHO_ACCIONES = "5.4rem"
+ANCHO_ACCIONES = "7.6rem"
 
 # Empresa, BL, Descripción, Origen, Recibido, días, Estado.
 COLUMNAS = ("minmax(0,1.35fr) minmax(0,1.25fr) minmax(0,1.5fr) minmax(0,1fr) minmax(0,.95fr) "
@@ -65,6 +65,7 @@ CSS = f"""<style>
 [class*="st-key-hacc"] button:hover{{background:#F3F4F6;color:#4B5563;border-color:#E5E7EB}}
 [class*="st-key-hbrev_on"] button{{background:#FDECEE !important;color:{ROJO} !important;border-color:#F3B4BC !important}}
 [class*="st-key-hbed_on"] button{{background:#E6F1FC !important;color:{AZUL} !important;border-color:#BFD8F0 !important}}
+[class*="st-key-hbliq_on"] button{{background:#E8F5E9 !important;color:{VERDE} !important;border-color:#A5D6A7 !important}}
 .hi-enc,.hi-fila{{display:grid;grid-template-columns:{COLUMNAS};gap:10px;align-items:center;text-align:center}}
 .hi-enc{{background:{DEGRADADO};color:#fff;font-size:.69rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;
   padding:12px 18px}}
@@ -72,9 +73,17 @@ CSS = f"""<style>
 .hi-fila{{padding:12px 18px;font-size:.88rem;color:#1E293B;border-left:4px solid var(--b)}}
 .hi-fila .bl{{font-weight:700;color:#111827;overflow-wrap:anywhere}}
 .hi-badge{{display:inline-block;padding:3px 11px;border-radius:999px;font-size:.73rem;font-weight:700;color:#fff;white-space:nowrap}}
-[class*="st-key-hfranja_rev"],[class*="st-key-hfranja_ed"]{{border-radius:10px;padding:10px 14px;margin-top:.6rem}}
+[class*="st-key-hfranja_rev"],[class*="st-key-hfranja_ed"],[class*="st-key-hfranja_liq"]{{border-radius:10px;padding:10px 14px;margin-top:.6rem}}
 [class*="st-key-hfranja_rev"]{{background:#FFF8F8;border:1px solid #F3B4BC}}
 [class*="st-key-hfranja_ed"]{{background:#F3F9FE;border:1px solid #BFD8F0}}
+[class*="st-key-hfranja_liq"]{{background:#F6FBF6;border:1px solid #A5D6A7}}
+[class*="st-key-hfranja_liq"] button[kind="primary"]{{background:{VERDE} !important;border-color:{VERDE} !important}}
+.hi-cot{{display:flex;flex-wrap:wrap;gap:8px;margin:.35rem 0 .6rem}}
+.hi-cot span{{display:inline-flex;gap:6px;align-items:baseline;padding:4px 11px;border-radius:999px;font-size:.78rem;
+  font-weight:600;border:1px solid #E5E7EB;background:#F3F4F6;color:#6B7280}}
+.hi-cot span b{{font-weight:800}}
+.hi-cot .ok{{background:#E8F5E9;border-color:#A5D6A7;color:#1B5E20}}
+.hi-cot .falta{{background:#FDECEE;border-color:#F3B4BC;color:#B3172B}}
 [class*="st-key-hfranja_rev"] button[kind="primary"]{{background:{ROJO} !important;border-color:{ROJO} !important}}
 @media (max-width:640px){{
   .hi-enc,.hi-fila{{grid-template-columns:minmax(0,1.2fr) minmax(0,1.3fr) minmax(0,1.1fr)}}
@@ -185,3 +194,28 @@ def html_fila(fila: dict, empresa: str, fecha_recibido, fecha_liq, dias_col) -> 
               f"<strong>{f'{d} d' if d is not None else ''}</strong>",
               f"<span>{html_estado(fecha_liq)}</span>")
     return f'<div class="hi-fila" style="--b:{borde}">' + "".join(celdas) + "</div>"
+
+
+def html_cotejo(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "") -> str:
+    """Cotejo previo a liquidar: cada paso con su estado (verde = cumplido, rojo = pendiente,
+    gris = sin dato o no aplica). Lo que no se llenó queda en gris y sin texto inventado."""
+    cargo = cargo or {"impuestos": None, "adicionales": []}
+    pasos = [("Llegada", "ok" if llegada else "no", fecha(llegada) if llegada else ""),
+             ("Declaración", "ok" if declaracion else "no", fecha(declaracion) if declaracion else "")]
+    if cargo.get("ep"):
+        pasos.append(("Impuestos", "ok", "Entrega provisional"))
+    elif cargo.get("impuestos") is None:
+        pasos.append(("Impuestos", "no", ""))
+    else:
+        pasos.append(("Impuestos", "ok" if cargo["impuestos"] else "falta", "Pagado" if cargo["impuestos"] else "Pendiente"))
+    for concepto, pagado in cargo.get("adicionales") or []:
+        pasos.append((str(concepto), "ok" if pagado else "falta", "Pagado" if pagado else "Pendiente"))
+    if almacen:
+        pasos.append(("Almacén", "ok", fecha(almacen)))
+    elif str(tipo_recepcion or "").strip() in ("Venta CIF", "Enviado al Cliente"):
+        pasos.append(("Almacén", "no", "No entra"))
+    else:
+        pasos.append(("Almacén", "no", ""))
+    return '<div class="hi-cot">' + "".join(
+        f'<span class="{est}">{html.escape(n)}' + (f' <b>{html.escape(v)}</b>' if v else "") + "</span>"
+        for n, est, v in pasos) + "</div>"

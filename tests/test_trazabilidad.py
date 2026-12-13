@@ -295,25 +295,66 @@ def _hist(pin, flujo=None):
     return at
 
 
+def _confirmar_pendientes(at):
+    for c in at.checkbox:
+        if (c.key or "").startswith("liq_conf_"):
+            c.check().run()
+
+
 def test_historico_pestana_liquidacion(libros):
     at = _hist("1111", "liq")
     assert 'Sin liquidar</div><div class="kpi-value">5<' in _md(at)
-    boton(at, "Marcar como liquidado").click().run()
+    assert "BL seleccionado" in _md(at) and "con cotejo" not in _md(at).split("BL seleccionado")[1]
+    at.button(key="hist_liq_abrir").click().run()
+    sin_errores(at)
+    assert "con cotejo" in _md(at)
+    assert 'Liquidados</div><div class="kpi-value">0<' in _md(at), "abrir el cotejo no escribe"
+    _confirmar_pendientes(at)
+    [b for b in at.button if (b.key or "").startswith("liq_ok_")][0].click().run()
     sin_errores(at)
     assert 'Sin liquidar</div><div class="kpi-value">4<' in _md(at)
     assert 'Liquidados</div><div class="kpi-value">1<' in _md(at)
     at.radio(key="hist_liq_ver").set_value("Liquidados").run()
     sin_errores(at)
-    assert _nodos(_md(at)).get("Liquidado") == ("ok", f"{HOY():%d/%m/%Y}")
-    boton(at, "Quitar liquidado").click().run()
+    assert "Liquidado el" in _md(at)
+    at.button(key="hist_liq_abrir").click().run()
+    [b for b in at.button if (b.key or "").startswith("liq_quitar_")][0].click().run()
     sin_errores(at)
     assert 'Liquidados</div><div class="kpi-value">0<' in _md(at)
 
 
+def test_bandeja_elegir_otro_embarque_cierra_el_cotejo(libros):
+    at = _hist("1111", "liq")
+    lista = [b for b in at.button if (b.key or "").startswith("hist_liq") is False and (b.key or "").startswith("hbdjb_")]
+    assert len(lista) == 5
+    at.button(key="hist_liq_abrir").click().run()
+    [b for b in at.button if (b.key or "").startswith("hbdjb_")][1].click().run()
+    sin_errores(at)
+    assert not [b for b in at.button if (b.key or "").startswith("liq_ok_")]
+    at.button(key="hist_liq_fechas").click().run()
+    sin_errores(at)
+    assert "Fecha de recibido de" in _md(at)
+    at.text_input(key="hist_liq_busca").set_value("zzz-no-existe").run()
+    sin_errores(at)
+    assert any("No hay embarques" in i.value for i in at.info)
+
+
+def test_bandeja_primer_paso_que_falta():
+    f = date(2026, 11, 1)
+    ok = {"impuestos": True, "ep": False, "adicionales": []}
+    assert uh.estado_bandeja(f, f, f, ok, False)[0] == "ok"
+    assert uh.estado_bandeja(f, None, f, ok, False)[1] == "Falta declaración"
+    assert uh.estado_bandeja(f, f, f, None, False)[1] == "Impuestos sin dato"
+    assert uh.estado_bandeja(f, f, f, {**ok, "impuestos": False}, False)[0] == "imp"
+    assert uh.estado_bandeja(f, f, f, {**ok, "adicionales": [("HIT", False)]}, False)[0] == "adi"
+    assert uh.estado_bandeja(f, f, None, ok, False)[1] == "Sin fecha de almacén"
+    assert uh.estado_bandeja(f, f, None, ok, True)[0] == "ok", "Venta CIF no entra a almacén"
+
+
 def test_historico_viewer_ve_sin_marcar(libros):
     at = _hist("2222", "liq")
-    assert "Sin liquidar" in _md(at)
-    assert not [b for b in at.button if "liquidado" in str(b.label).lower()]
+    assert "Sin liquidar" in _md(at) and "BL seleccionado" in _md(at)
+    assert not [b for b in at.button if (b.key or "") in ("hist_liq_abrir", "hist_liq_fechas")]
 
 
 # ------------------------------------------------------------ Estatus de Pago

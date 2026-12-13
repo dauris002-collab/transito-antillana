@@ -213,6 +213,12 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 - **Sin verificar:** el Sheet real y Community Cloud.
 
 
+68. **v5.62 (12 dic 2026): Liquidación como «bandeja» (opción 3 de las maquetas).** Pedido de Dauris. Sustituye la vista de #55 en Histórico → Liquidación; Puerto/Aeropuerto no cambia.
+- Cinco KPI, lista a la izquierda y ficha del BL elegido a la derecha. En el teléfono la ficha va arriba y la lista debajo.
+- Orden: sin liquidar, lo que lleva más días desde la fecha de recibido; liquidados, lo último liquidado.
+- Estado de la lista: el PRIMER paso que falta. «Pasos completos · por confirmar» no significa liquidado: la liquidación sigue siendo un cotejo manual (#51). «Impuestos sin dato» cuenta como pendiente en la lista y los KPI, pero el cotejo sigue avisando solo lo que Pagos da por pendiente (#66).
+- Liquidar y quitar usan la misma franja de cotejo de #66; nada se escribe sin confirmar. «Editar fechas» usa el mismo formulario del Histórico.
+
 ## Limitación, no decisión
 - **Repo público:** quedó público por un problema de permisos con repos privados que no se resolvió [CHAT]. No contiene credenciales. Es una limitación, no una elección.
 

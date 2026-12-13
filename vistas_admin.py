@@ -39,7 +39,7 @@ from logica import (
 )
 from ui_componentes import (
     COLOR_RECIBIDAS_MES, COLOR_TOTAL, VERSION_APP, _df_a_excel,
-    _enriquecer_cacheado, selector_horizontal, tarjeta_kpi,
+    _enriquecer_cacheado, selector_horizontal,
 )
 from ui_encabezado import avisar_tras_recarga, encabezado_html
 import trazabilidad as tz
@@ -623,67 +623,116 @@ def _tabla_detalle(df: pd.DataFrame) -> pd.DataFrame:
     return salida.reset_index(drop=True)
 
 
-LIQUIDACION_POR_PAGINA = 10
+LIQUIDACION_POR_PAGINA = 25
 
 
 @st.fragment
 def _liquidacion_vista(df: pd.DataFrame, rol: str, datos: dict):
-    """Pestaña «Liquidación» del Histórico: todo lo recibido (cualquier año y tipo), separado en
-    sin liquidar y liquidado, con su trazabilidad. El administrador marca o quita la liquidación."""
-    st.markdown(tz.CSS, unsafe_allow_html=True)
-    liquidado = pd.Series([f is not None for f in tz.fechas_liquidacion(df)], index=df.index, dtype=bool)
+    """Pestaña «Liquidación» del Histórico (v5.62, «bandeja»): todo lo recibido (cualquier año y tipo),
+    lista a la izquierda (mayor espera primero) y ficha del BL elegido a la derecha. El administrador
+    liquida o quita la liquidación con el cotejo a la vista y puede corregir las fechas."""
+    liquidaciones = pd.Series(tz.fechas_liquidacion(df), index=df.index, dtype=object)
+    liquidado = liquidaciones.notna()
+    cargos, aviso = tz.leer_cargos(datos, df[COL_BL])
+    hoy = hoy_rd()
 
-    k1, k2 = st.columns(2)
-    k1.markdown(tarjeta_kpi("Sin liquidar", int((~liquidado).sum()), "#B91C1C"), unsafe_allow_html=True)
-    k2.markdown(tarjeta_kpi("Liquidados", int(liquidado.sum()), COLOR_RECIBIDAS_MES), unsafe_allow_html=True)
-    st.write("")
-    c1, c2 = st.columns([1, 2])
-    ver = c1.radio("Mostrar", ["Sin liquidar", "Liquidados"], horizontal=True, key="hist_liq_ver")
-    busqueda = c2.text_input("Buscar", key="hist_liq_busca", placeholder="BL, descripción, modelo o cliente…")
+    def _fechas(fila):
+        return (parsear_fecha(fila.get(COL_FECHA_LLEGADA_PUERTO, "")) or parsear_fecha(fila.get(COL_ETA, "")),
+                parsear_fecha(fila.get(COL_FECHA_DECLARACION, "")), parsear_fecha(fila.get(COL_FECHA_ALMACEN, "")))
 
-    vista = df[liquidado if ver == "Liquidados" else ~liquidado]
-    if busqueda and busqueda.strip():
-        vista = vista[vista["Buscar"].str.contains(_norm(busqueda), regex=False, na=False)]
-    if vista.empty:
-        st.info("No hay embarques con esta selección.")
-        return
-    vista = vista.iloc[::-1]   # lo recibido más reciente primero
-
-    firma = (ver, busqueda)
-    if st.session_state.get("hist_liq_firma") != firma:
-        st.session_state["hist_liq_firma"] = firma
-        st.session_state["hist_liq_n"] = LIQUIDACION_POR_PAGINA
-    n = st.session_state.get("hist_liq_n", LIQUIDACION_POR_PAGINA)
-
-    pagina = vista.head(n)
-    cargos, aviso = tz.leer_cargos(datos, pagina[COL_BL])
+    filas = df.to_dict("records")
+    estados = pd.Series([uh.estado_bandeja(*_fechas(f), cargos.get(clave_bl(str(f.get(COL_BL, "")).strip())),
+                                           bool(str(f.get("Tipo_Recepcion", "") or "").strip())) for f in filas],
+                        index=df.index, dtype=object)
+    espera = pd.Series([max((hoy - f["FechaParsed"]).days, 0) for f in filas], index=df.index, dtype=int)
+    completos = int(sum(1 for i, e in estados.items() if not liquidado[i] and e[0] == "ok"))
+    sin_liquidar = int((~liquidado).sum())
+    st.markdown(uh.html_kpis([
+        uh.html_kpi("Sin liquidar", sin_liquidar, uh.ROJO),
+        uh.html_kpi("Pasos completos · por confirmar", completos, uh.VERDE),
+        uh.html_kpi("Con pasos pendientes", sin_liquidar - completos, uh.AMBAR),
+        uh.html_kpi("Espera promedio sin liquidar", uh.promedio(espera[~liquidado])[0], uh.INDIGO),
+        uh.html_kpi("Liquidados", int(liquidado.sum()), uh.AZUL),
+    ]), unsafe_allow_html=True)
     if aviso:
         st.caption(aviso)
-    for fila in pagina.to_dict("records"):
-        bl = str(fila.get(COL_BL, "")).strip()
-        categoria = str(fila.get("Categoria_Origen", "")).strip()
-        cargo = cargos.get(clave_bl(bl))
-        llegada = (parsear_fecha(fila.get(COL_FECHA_LLEGADA_PUERTO, ""))
-                   or parsear_fecha(fila.get(COL_ETA, "")))
-        almacen = parsear_fecha(fila.get(COL_FECHA_ALMACEN, ""))
-        dias = fila.get("CicloPuertoAlmacen")
-        puerto_a_almacen = (f"{int(dias)} días puerto→almacén"
-                            if es_numero(dias) and not pd.isna(dias) else "")
-        clave = clave_fila("hist_liq", bl, fila.get("FilaSheet", ""))
-        with st.container(border=True, key=f"tzcard_{clave}"):
-            st.markdown(
-                tz.html_tarjeta(bl, (fila.get(COL_DESC, ""), categoria, puerto_a_almacen),
-                                tz.liquidacion_de(fila)[0], llegada, parsear_fecha(fila.get(COL_FECHA_DECLARACION, "")),
-                                almacen, cargo, fila.get("Tipo_Recepcion", "")),
-                unsafe_allow_html=True,
-            )
-            if rol == "admin":
-                with st.container(key=f"tzpie_{clave}"):
-                    tz.control_liquidacion(fila, clave, RECIBIDO_SHEET, categoria, cargo)
 
-    if len(vista) > n:
-        st.button(f"Mostrar más ({len(vista) - n} restantes)", key="hist_liq_mas", width="stretch",
-                  on_click=lambda: st.session_state.update(hist_liq_n=n + LIQUIDACION_POR_PAGINA))
+    with st.container(key="hist_bdj_cuerpo"):
+        izquierda, derecha = st.columns([1, 2.6])
+    with izquierda.container(key="hist_bdj_lista"):
+        ver = st.radio("Mostrar", ["Sin liquidar", "Liquidados"], horizontal=True, key="hist_liq_ver")
+        busqueda = st.text_input("Buscar", key="hist_liq_busca", placeholder="BL, descripción, modelo o cliente…")
+        vista = df[liquidado if ver == "Liquidados" else ~liquidado]
+        if busqueda and busqueda.strip():
+            vista = vista[vista["Buscar"].str.contains(_norm(busqueda), regex=False, na=False)]
+        # Sin liquidar: lo que lleva más tiempo, primero. Liquidados: lo último liquidado, primero.
+        orden = (liquidaciones if ver == "Liquidados" else espera).loc[vista.index]
+        vista = vista.loc[orden.sort_values(ascending=False, kind="stable").index]
+
+        firma = (ver, busqueda)
+        if st.session_state.get("hist_liq_firma") != firma:
+            st.session_state["hist_liq_firma"] = firma
+            st.session_state["hist_liq_n"] = LIQUIDACION_POR_PAGINA
+        n = st.session_state.get("hist_liq_n", LIQUIDACION_POR_PAGINA)
+        claves = {i: clave_fila("hist_liq", str(df.at[i, COL_BL]).strip(),
+                                df.at[i, "FilaSheet"] if "FilaSheet" in df.columns else "") for i in vista.index}
+        elegida = st.session_state.get("hist_liq_sel")
+        actual = next((i for i, c in claves.items() if c == elegida), vista.index[0] if len(vista) else None)
+
+        if actual is not None:
+            with st.container(height=520, border=False, key="hist_bdj_scroll"):
+                visibles = list(vista.index[:n])
+                if actual not in visibles:
+                    visibles.append(actual)
+                for i in visibles:
+                    bl = str(df.at[i, COL_BL]).strip() or "(sin BL)"
+                    codigo, rotulo = estados[i]
+                    dato = (f"liquidado {liquidaciones[i]:%d/%m}" if ver == "Liquidados" else f"{espera[i]} d")
+                    nota = "" if ver == "Liquidados" else f"  \n{rotulo}"
+                    with st.container(key=f"hbdj_{codigo}_{'sel_' if i == actual else ''}{claves[i]}"):
+                        st.button(f"**{bl}** · {dato}{nota}", key=f"hbdjb_{claves[i]}", width="stretch",
+                                  on_click=lambda c=claves[i]: st.session_state.update(hist_liq_sel=c,
+                                                                                       hist_liq_accion=None))
+                if len(vista) > n:
+                    st.button(f"Mostrar más ({len(vista) - n} restantes)", key="hist_liq_mas", width="stretch",
+                              on_click=lambda: st.session_state.update(hist_liq_n=n + LIQUIDACION_POR_PAGINA))
+
+    with derecha.container(key="hist_bdj_ficha"):
+        if actual is None:
+            st.info("No hay embarques con esta selección.")
+            return
+        fila = df.loc[actual].to_dict()
+        bl = str(fila.get(COL_BL, "")).strip()
+        clave = claves[actual]
+        categoria = str(fila.get("Categoria_Origen", "")).strip()
+        llegada, declaracion, almacen = _fechas(fila)
+        fecha_liq = liquidaciones[actual]
+        ciclo = uh.dias(fila.get("CicloPuertoAlmacen"))
+        st.markdown(uh.html_ficha(
+            bl, empresa_de_embarque(categoria, fila.get(COL_EMPRESA_EMBARQUE, "")),
+            " · ".join(t for t in (str(fila.get(COL_DESC, "") or "").strip(), categoria) if t),
+            uh.pasos_ficha(llegada, declaracion, almacen, cargos.get(clave_bl(bl)), fila.get("Tipo_Recepcion", "")),
+            [("Puerto → almacén", f"{ciclo} d" if ciclo is not None else ""),
+             ("Liquidado el", uh.fecha(fecha_liq)) if fecha_liq else ("Esperando liquidación", f"{espera[actual]} d"),
+             ("Origen", fila.get(COL_PAIS, ""))]), unsafe_allow_html=True)
+        if rol != "admin" or not bl:
+            return
+        llave = "hist_liq_accion"
+        c1, c2 = st.columns(2)
+        c1.button(":material/remove_done: Quitar liquidación" if fecha_liq else ":material/task_alt: Liquidar con cotejo",
+                  key="hist_liq_abrir", type="secondary" if fecha_liq else "primary", width="stretch",
+                  on_click=_accion, args=(llave, "liq", clave))
+        c2.button(":material/edit: Editar fechas", key="hist_liq_fechas", width="stretch",
+                  on_click=_accion, args=(llave, "ed", clave))
+        accion = st.session_state.get(llave)
+        if not accion or accion[1] != clave:
+            return
+        if accion[0] == "liq":
+            with st.container(key="hfranja_liq_bdj"):
+                _liquidar_con_cotejo(fila, "_bdj", llave, datos)
+        else:
+            with st.container(key="hfranja_ed_bdj"):
+                _form_fechas_recibido(fila, "_bdj", llave)
 
 
 def mostrar_historico(datos: dict, rol: str):

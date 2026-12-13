@@ -1,5 +1,5 @@
 """
-ui_historico.py — HTML del Histórico de Cargas (v5.61: KPI centrados con tendencia, curva por mes y dona por país).
+ui_historico.py — HTML del Histórico de Cargas (v5.62: Histórico v5.61 y Liquidación como bandeja).
 
 Solo arma texto HTML/CSS; no lee ni escribe el Sheet. Mismo lenguaje visual que Tránsito:
 encabezado con los logos (ui_encabezado), selector con el degradado azul → turquesa de las
@@ -19,6 +19,7 @@ from sheets_io import (COL_BL, COL_DESC, COL_PAIS, EMPRESA_ANTILLANA, EMPRESA_MO
                        EMPRESA_TECNICARIBE, MESES_ES_CORTO, NO_ESPECIFICADO)
 
 AZUL, TURQUESA, INDIGO, VERDE, ROJO = "#2E86DE", "#17A2B8", "#5C6BC0", "#2E7D32", "#D7263D"
+AMBAR, GRIS = "#B7791F", "#6B7280"
 DEGRADADO = f"linear-gradient(90deg,{AZUL},{TURQUESA})"
 ANCHO_ACCIONES = "12rem"
 
@@ -113,7 +114,50 @@ CSS = f"""<style>
 .hi-cot .ok{{background:#E8F5E9;border-color:#A5D6A7;color:#1B5E20}}
 .hi-cot .falta{{background:#FDECEE;border-color:#F3B4BC;color:#B3172B}}
 [class*="st-key-hfranja_rev"] button[kind="primary"]{{background:{ROJO} !important;border-color:{ROJO} !important}}
+/* v5.62: Liquidación como bandeja (lista a la izquierda, ficha a la derecha) */
+[class*="st-key-hist_bdj_lista"],[class*="st-key-hist_bdj_ficha"]{{background:#fff;border:1px solid #E5E7EB;border-radius:14px;
+  box-shadow:0 1px 3px rgba(17,24,39,.07);padding:12px}}
+[class*="st-key-hist_bdj_ficha"]{{padding:22px;text-align:center}}
+[class*="st-key-hist_bdj_ficha"] [data-testid="stMarkdownContainer"] p{{text-align:center}}
+[class*="st-key-hist_bdj_ficha"] [data-testid="stHorizontalBlock"]{{justify-content:center}}
+[class*="st-key-hist_bdj_scroll"]{{gap:.3rem}}
+[class*="st-key-hbdj_"] button{{justify-content:flex-start;text-align:left;border:1px solid #EEF2F6;border-left:4px solid {GRIS};
+  border-radius:8px;background:#fff;color:#111827;padding:7px 12px}}
+[class*="st-key-hbdj_"] button>div{{justify-content:flex-start;width:100%}}
+[class*="st-key-hbdj_"] button p{{text-align:left;font-size:.84rem;line-height:1.45}}
+[class*="st-key-hbdj_ok_"] button{{border-left-color:{VERDE}}}
+[class*="st-key-hbdj_imp_"] button{{border-left-color:{ROJO}}}
+[class*="st-key-hbdj_adi_"] button{{border-left-color:{AMBAR}}}
+[class*="st-key-hbdj_dec_"] button{{border-left-color:{INDIGO}}}
+[class*="st-key-hbdj_"][class*="_sel_"] button{{background:#E6F1FC;border-top-color:#BFD8F0;border-right-color:#BFD8F0;border-bottom-color:#BFD8F0}}
+[class*="st-key-hist_bdj_ficha"] .hi-frot,[class*="st-key-hist_bdj_ficha"] .hi-fbl,[class*="st-key-hist_bdj_ficha"] .hi-fsub,
+[class*="st-key-hist_bdj_ficha"] .hi-datos>div{{text-align:center}}
+[class*="st-key-hist_bdj_lista"] [data-testid="stWidgetLabel"]{{justify-content:center;width:100%}}
+.st-key-hist_liq_ver,.st-key-hist_liq_ver [data-testid="stRadio"]{{width:100% !important;align-items:center}}
+.st-key-hist_liq_ver [role="radiogroup"]{{justify-content:center;width:100%}}
+[class*="st-key-hist_bdj_lista"] input{{text-align:center}}
+[class*="st-key-hist_liq_abrir"] button[kind="primary"]{{background:{VERDE} !important;border-color:{VERDE} !important}}
+.hi-fbl{{font-size:1.75rem;font-weight:800;color:#111827;overflow-wrap:anywhere;line-height:1.25}}
+.hi-frot{{font-size:.72rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#6B7280}}
+.hi-fsub{{margin-top:4px;color:#1E293B}}
+.hi-pasos{{display:flex;margin:22px 0}}
+.hi-pasos>div{{flex:1;min-width:0;position:relative;display:flex;flex-direction:column;align-items:center;font-size:.8rem}}
+.hi-pasos>div+div::before{{content:"";position:absolute;top:17px;right:50%;width:100%;height:3px;background:#D1D5DB}}
+.hi-pasos>div.ok+div.ok::before{{background:#86C7A4}}
+.hi-pasos i{{position:relative;z-index:1;width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-style:normal;font-weight:800;color:#fff;background:{VERDE};margin-bottom:6px}}
+.hi-pasos .falta i{{background:{ROJO}}}
+.hi-pasos .no i{{background:#fff;border:2px dashed #CBD5E1}}
+.hi-pasos small{{color:#6B7280;text-align:center}}
+.hi-datos{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:8px}}
+.hi-datos>div{{border:1px solid #E5E7EB;border-radius:12px;padding:10px;min-height:66px}}
+.hi-datos b{{display:block;font-size:1.15rem;color:#111827}}
 @media (max-width:640px){{
+  [class*="st-key-hist_bdj_cuerpo"] [data-testid="stHorizontalBlock"]:has([class*="st-key-hist_bdj_lista"]){{flex-direction:column-reverse}}
+  [class*="st-key-hist_bdj_cuerpo"] [data-testid="stColumn"]:has([class*="st-key-hist_bdj_"]){{min-width:100% !important}}
+  .hi-pasos{{font-size:.7rem}}
+  .hi-pasos>div{{font-size:.66rem}}
+  .hi-datos{{grid-template-columns:1fr}}
   .hi-enc,.hi-fila{{grid-template-columns:minmax(0,1.2fr) minmax(0,1.3fr) minmax(0,1.1fr)}}
   .hi-enc>:nth-child(1),.hi-enc>:nth-child(4),.hi-enc>:nth-child(5),.hi-enc>:nth-child(6),
   .hi-fila>:nth-child(1),.hi-fila>:nth-child(4),.hi-fila>:nth-child(5),.hi-fila>:nth-child(6){{display:none}}
@@ -309,3 +353,53 @@ def html_cotejo(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "") 
     return '<div class="hi-cot">' + "".join(
         f'<span class="{est}">{html.escape(n)}' + (f' <b>{html.escape(v)}</b>' if v else "") + "</span>"
         for n, est, v in pasos) + "</div>"
+
+
+# v5.62 — bandeja de Liquidación
+def estado_bandeja(llegada, declaracion, almacen, cargo, es_cif: bool) -> tuple:
+    """(código, texto) del PRIMER paso que falta. Códigos: ok, imp, adi, dec, sin (falta una fecha
+    de llegada o de almacén, o los impuestos no tienen dato)."""
+    cargo = cargo or {"impuestos": None, "adicionales": []}
+    if not llegada:
+        return "sin", "Sin fecha de llegada"
+    if not declaracion:
+        return "dec", "Falta declaración"
+    if not cargo.get("ep"):
+        if cargo.get("impuestos") is None:
+            return "sin", "Impuestos sin dato"
+        if not cargo["impuestos"]:
+            return "imp", "Falta impuestos"
+    if any(not pagado for _, pagado in cargo.get("adicionales", [])):
+        return "adi", "Falta adicionales"
+    if not almacen and not es_cif:
+        return "sin", "Sin fecha de almacén"
+    return "ok", "Pasos completos"
+
+
+def html_ficha(bl: str, empresa: str, detalle: str, pasos: list, datos: list) -> str:
+    """pasos: [(nombre, "ok" | "falta" | "no", valor)]; datos: [(rótulo, valor)]. Todo se escapa aquí."""
+    ruta = "".join(f'<div class="{est}"><i>{"✓" if est == "ok" else "!" if est == "falta" else ""}</i><b>{html.escape(n)}</b>'
+                   f'<small>{html.escape(v)}</small></div>' for n, est, v in pasos)
+    cajas = "".join(f'<div><span class="hi-frot">{html.escape(r)}</span><b>{texto(v)}</b></div>' for r, v in datos)
+    return (f'<div class="hi-frot">BL seleccionado</div><div class="hi-fbl">{texto(bl) or "(sin BL)"}</div>'
+            f'<div class="hi-fsub">{html_empresa(empresa)} {texto(detalle)}</div>'
+            f'<div class="hi-pasos">{ruta}</div><div class="hi-datos">{cajas}</div>')
+
+
+def pasos_ficha(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "") -> list:
+    """Los cinco pasos de la ficha, con las mismas reglas que la ruta y el cotejo."""
+    cargo = cargo or {"impuestos": None, "adicionales": []}
+    de_fecha = lambda f: ("ok", fecha(f)) if f else ("no", "")   # noqa: E731
+    if cargo.get("ep"):
+        imp = ("ok", "Entrega Provisional")
+    elif cargo.get("impuestos") is None:
+        imp = ("no", "Sin dato")
+    else:
+        imp = ("ok", "Pagado") if cargo["impuestos"] else ("falta", "Pendiente")
+    adi = cargo.get("adicionales", [])
+    pagados = sum(1 for _, p in adi if p)
+    paso_adi = ("ok" if pagados == len(adi) else "falta", f"{pagados} de {len(adi)}" if adi else "")
+    tipo = str(tipo_recepcion or "").strip()
+    paso_alm = de_fecha(almacen) if almacen or not tipo else ("ok", tipo)
+    return [("Llegada", *de_fecha(llegada)), ("Declaración", *de_fecha(declaracion)), ("Impuestos", *imp),
+            ("Adicionales", *paso_adi), ("Almacén", *paso_alm)]

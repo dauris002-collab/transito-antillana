@@ -26,7 +26,7 @@ $PY -m pytest tests/test_diferencial.py -q -p no:cacheprovider -rs || fallos=$((
 paso "5/5 Las pruebas de $BASE_REF contra ESTE código (un cambio no puede aflojar sus propios controles)"
 tmp="$(mktemp -d)"
 if git archive "$BASE_REF" -- tests 2>/dev/null | tar -x -C "$tmp" 2>/dev/null && [ -f "$tmp/tests/test_e2e.py" ]; then
-  cp ./*.py requirements.txt "$tmp"/ && cp -r assets "$tmp"/ 2>/dev/null
+  cp ./*.py requirements.txt "$tmp"/ && cp -r assets .streamlit "$tmp"/ 2>/dev/null
   # El diferencial se excluye: aquí no hay historial de git (ya corrió en el paso 4).
   (cd "$tmp" && $PY -m pytest tests -q -p no:cacheprovider --deselect tests/test_diferencial.py) || fallos=$((fallos+1))
 else

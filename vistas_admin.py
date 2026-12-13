@@ -784,24 +784,29 @@ def _historico_vista(df: pd.DataFrame, rol: str, sfx: str, arch: str, datos: dic
             width="stretch",
         )
 
-    # Indicadores del periodo (promedios, DECISIONS #64)
+    # Indicadores del periodo (promedios, DECISIONS #64). La tendencia es del año, por mes de recibido (#67).
     rotulo_periodo = etiqueta.lower() if periodo[0] == "mes" else str(periodo[1])
+    df_anio = df[df["Anio"] == periodo[1]]
+    liquidado_anio = pd.Series(tz.fechas_liquidacion(df_anio), index=df_anio.index, dtype=object).notna()
+    series = uh.series_por_mes(df_anio, liquidado_anio)
+    tendencia = f"Tendencia {periodo[1]} por mes de recibido"
     st.markdown(uh.html_kpis([
-        tarjeta_kpi(f"Recibidos en {rotulo_periodo}", len(filtrado), COLOR_TOTAL),
-        tarjeta_kpi("Sin liquidar", int((~liquidado).sum()), uh.ROJO),
-        tarjeta_kpi("Liquidados", int(liquidado.sum()), uh.AZUL),
-        tarjeta_kpi("Puerto → almacén · promedio",
-                    uh.promedio(filtrado["CicloPuertoAlmacen"])[0] if es_almacen else "—", uh.INDIGO),
-        tarjeta_kpi("Llegada → declaración · promedio", uh.promedio(filtrado["CicloLlegadaDeclaracion"])[0],
-                    COLOR_RECIBIDAS_MES),
+        uh.html_kpi(f"Recibidos en {rotulo_periodo}", len(filtrado), COLOR_TOTAL, series["recibidos"], tendencia),
+        uh.html_kpi("Sin liquidar", int((~liquidado).sum()), uh.ROJO, series["sin"], tendencia),
+        uh.html_kpi("Liquidados", int(liquidado.sum()), uh.AZUL, series["liquidados"], tendencia),
+        uh.html_kpi("Puerto → almacén · promedio",
+                    uh.promedio(filtrado["CicloPuertoAlmacen"])[0] if es_almacen else "—", uh.INDIGO,
+                    series["puerto_almacen"] if es_almacen else (), tendencia),
+        uh.html_kpi("Llegada → declaración · promedio", uh.promedio(filtrado["CicloLlegadaDeclaracion"])[0],
+                    COLOR_RECIBIDAS_MES, series["llegada_declaracion"], tendencia),
     ]), unsafe_allow_html=True)
 
-    df_anio = df[df["Anio"] == periodo[1]]
     st.markdown(uh.html_graficos(
         uh.html_meses(df_anio.groupby("Mes").size().to_dict(), periodo[1], periodo[2]),
         uh.html_paises(filtrado[COL_PAIS] if COL_PAIS in filtrado.columns else [])), unsafe_allow_html=True)
 
-    st.caption(f"Mostrando {len(filtrado)} de {len(del_periodo)} embarque(s) · {etiqueta}")
+    with st.container(key=f"hist_cuenta{sfx}"):
+        st.caption(f"Mostrando {len(filtrado)} de {len(del_periodo)} embarque(s) · {etiqueta}")
     if filtrado.empty:
         st.info(f"Ningún BL coincide con «{busqueda.strip()}»." if busqueda and busqueda.strip()
                 else "No hay embarques en este periodo.")
@@ -854,8 +859,10 @@ def _lista_historico(vista: pd.DataFrame, liquidaciones: pd.Series, rol: str, sf
                     liq_on = activa and accion[0] == "liq"
                     ed_on = activa and accion[0] == "ed"
                     rev_on = activa and accion[0] == "rev"
-                    with b0.container(key=f"hbliq{'_on' if liq_on else ''}_{clave}{sfx}"):
-                        st.button(":material/task_alt:", key=f"hliq_{clave}{sfx}", on_click=_accion,
+                    pendiente = liquidaciones.get(idx) is None
+                    with b0.container(key=f"hbliq{'_on' if liq_on else ''}_{'pend' if pendiente else 'ok'}_{clave}{sfx}"):
+                        st.button(":material/task_alt: Liquidar" if pendiente else ":material/remove_done: Quitar",
+                                  key=f"hliq_{clave}{sfx}", on_click=_accion,
                                   help=(f"Liquidación de {bl}: ver cotejo" if liquidaciones.get(idx) is not None
                                         else f"Liquidar {bl} con cotejo"),
                                   args=(llave, "liq", clave))
@@ -1024,7 +1031,7 @@ def _resumen_anual(df: pd.DataFrame, sfx: str, arch: str):
     """Resumen por mes y categoría y las descargas completas, cerrado al pie (el gráfico del año
     va arriba desde v5.59)."""
     hoy = hoy_rd()
-    with st.expander("Resumen anual y descargas"):
+    with st.container(key=f"hist_resumen{sfx}"), st.expander("Resumen anual y descargas"):
         anios = sorted(df["Anio"].unique(), reverse=True)
         idx_anio = anios.index(hoy.year) if hoy.year in anios else 0
         anio_sel = int(st.selectbox("Año", anios, index=idx_anio, key=f"hist_anio{sfx}"))
@@ -1036,8 +1043,9 @@ def _resumen_anual(df: pd.DataFrame, sfx: str, arch: str):
         resumen.index.name = "Mes"
         fila_total = pd.DataFrame([resumen.sum(axis=0)], index=[f"Total {anio_sel}"])
         tabla_resumen = pd.concat([resumen, fila_total])
-        st.markdown(f"**Resumen {anio_sel} por mes y categoría**")
-        st.dataframe(tabla_resumen, width="stretch")
+        st.markdown(f'<p style="text-align:center;font-weight:700">Resumen {anio_sel} por mes y categoría</p>', unsafe_allow_html=True)
+        centrado = {c: st.column_config.Column(alignment="center") for c in ["_index", *tabla_resumen.columns]}
+        st.dataframe(tabla_resumen, width="stretch", column_config=centrado)
         d1, d2 = st.columns(2)
         d1.download_button(
             f"Descargar resumen {anio_sel}",

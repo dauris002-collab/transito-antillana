@@ -1,9 +1,9 @@
 """
-ui_historico.py — HTML del Histórico de Cargas (v5.59, opción 10 de la ronda 5 de maquetas).
+ui_historico.py — HTML del Histórico de Cargas (v5.61: KPI centrados con tendencia, curva por mes y dona por país).
 
 Solo arma texto HTML/CSS; no lee ni escribe el Sheet. Mismo lenguaje visual que Tránsito:
 encabezado con los logos (ui_encabezado), selector con el degradado azul → turquesa de las
-categorías, tarjetas KPI de color sólido (tarjeta_kpi), barras por país con PALETA_PAISES y la
+categorías, tarjetas KPI de color sólido (clases kpi-*), dona por país con PALETA_PAISES y la
 lista con encabezado en degradado, etiqueta de empresa y franja de color a la izquierda.
 Un dato que no se llenó en Tránsito queda vacío (nunca «sin dato»).
 """
@@ -20,7 +20,7 @@ from sheets_io import (COL_BL, COL_DESC, COL_PAIS, EMPRESA_ANTILLANA, EMPRESA_MO
 
 AZUL, TURQUESA, INDIGO, VERDE, ROJO = "#2E86DE", "#17A2B8", "#5C6BC0", "#2E7D32", "#D7263D"
 DEGRADADO = f"linear-gradient(90deg,{AZUL},{TURQUESA})"
-ANCHO_ACCIONES = "7.6rem"
+ANCHO_ACCIONES = "12rem"
 
 # Empresa, BL, Descripción, Origen, Recibido, días, Estado.
 COLUMNAS = ("minmax(0,1.35fr) minmax(0,1.25fr) minmax(0,1.5fr) minmax(0,1fr) minmax(0,.95fr) "
@@ -38,15 +38,39 @@ CSS = f"""<style>
 @media (max-width:900px){{.hi-kpis{{grid-template-columns:repeat(2,minmax(0,1fr))}}}}
 .hi-graf{{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px;margin-bottom:.6rem}}
 @media (max-width:900px){{.hi-graf{{grid-template-columns:1fr}}}}
-.hi-bx{{background:#fff;border:1px solid #E5E7EB;border-radius:14px;padding:16px 18px;box-shadow:0 1px 3px rgba(17,24,39,.06)}}
-.hi-bx h4{{margin:0 0 10px;padding:0;font-size:.75rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#6B7280}}
-.hi-meses{{display:flex;gap:6px;align-items:flex-end;height:180px;border-bottom:1px solid #E5E7EB}}
-.hi-mes{{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px;height:100%}}
-.hi-mes b{{font-size:.75rem;color:#374151}} .hi-mes i{{width:70%;border-radius:6px 6px 0 0;display:block}}
-.hi-mes span{{font-size:.75rem;color:#6B7280}}
-.hi-pf{{display:grid;grid-template-columns:minmax(72px,34%) 1fr 30px;align-items:center;gap:8px;padding:4px 0;font-size:.85rem;color:#374151}}
-.hi-pb{{background:rgba(0,0,0,.06);border-radius:6px;height:14px;overflow:hidden}} .hi-pb i{{display:block;height:100%;border-radius:6px}}
-.hi-pf b{{text-align:right}}
+.hi-kpis .kpi-card{{padding:12px 10px;min-height:118px}}
+.hi-kpis .kpi-label{{min-height:2.9em;line-height:1.35;display:flex;align-items:center;justify-content:center;margin-bottom:4px}}
+.hi-spark{{display:block;width:104px;height:26px;margin-top:8px}}
+.hi-bx{{background:#fff;border:1px solid #E5E7EB;border-radius:14px;padding:16px 18px;box-shadow:0 1px 3px rgba(17,24,39,.06);
+  display:flex;flex-direction:column;align-items:center;text-align:center}}
+.hi-bx h4{{margin:0 0 10px;padding:0;font-size:.75rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#6B7280;text-align:center}}
+.hi-bx h4 a{{display:none}}
+.hi-area{{position:relative;width:100%;height:180px}}
+.hi-area svg{{position:absolute;left:0;top:0;width:100%;height:150px}}
+.hi-meses{{position:absolute;inset:0;display:flex}}
+.hi-mes{{flex:1;position:relative}}
+.hi-mes b{{position:absolute;left:0;right:0;font-size:.75rem;color:#374151}}
+.hi-mes i{{position:absolute;left:50%;width:11px;height:11px;margin:-6px 0 0 -6px;border-radius:50%;background:#fff;border:3px solid {AZUL};box-sizing:content-box}}
+.hi-mes i.act{{border-color:{TURQUESA};background:{TURQUESA}}}
+.hi-mes span{{position:absolute;left:0;right:0;bottom:2px;font-size:.75rem;color:#6B7280}}
+.hi-dona-caja{{display:flex;flex:1;align-items:center;justify-content:center;gap:22px;flex-wrap:wrap}}
+.hi-dona{{width:128px;height:128px;border-radius:50%;display:flex;align-items:center;justify-content:center}}
+.hi-dona span{{width:90px;height:90px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;font-size:1.7rem;font-weight:800;color:#111827}}
+.hi-leg{{display:flex;flex-direction:column;gap:4px;font-size:.85rem;color:#374151;text-align:left}}
+.hi-leg i{{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:7px}}
+.hi-kpis>:last-child:nth-child(odd){{grid-column:auto}}
+@media (max-width:900px){{.hi-kpis>:last-child:nth-child(odd){{grid-column:1/-1}}}}
+[class*="st-key-hfranja"] [data-testid="stMarkdownContainer"] p,[class*="st-key-hfranja"] [data-testid="stCaptionContainer"]{{text-align:center}}
+[class*="st-key-hfranja"] .hi-cot{{justify-content:center}}
+[class*="st-key-hfranja"] [data-testid="stHorizontalBlock"]{{justify-content:center}}
+[class*="st-key-hfranja"] [data-testid="stColumn"]:last-child:not(:has([data-testid="stElementContainer"])){{display:none}}
+[class*="st-key-hist_busca"] [data-testid="stWidgetLabel"],[class*="st-key-hist_periodo"] [data-testid="stWidgetLabel"]{{justify-content:center;width:100%}}
+[class*="st-key-hist_busca"] input{{text-align:center}}
+[class*="st-key-hist_cuenta"] [data-testid="stCaptionContainer"]{{text-align:center}}
+[class*="st-key-hist_resumen"] summary{{display:flex;justify-content:center}}
+[class*="st-key-hist_resumen"] summary>span{{display:flex;justify-content:center;width:100%}}
+[class*="st-key-hist_resumen"] summary>span>div{{flex:0 0 auto;width:auto}}
+[class*="st-key-hist_anio"] [data-testid="stWidgetLabel"]{{justify-content:center;width:100%}}
 .hi-vacio{{color:#9CA3AF;font-size:.85rem;margin:0}}
 [class*="st-key-hlista"]{{background:#fff;border:1px solid #E5E7EB;border-radius:14px;overflow:hidden;
   box-shadow:0 1px 3px rgba(17,24,39,.06);gap:0}}
@@ -65,11 +89,15 @@ CSS = f"""<style>
 [class*="st-key-hacc"] button:hover{{background:#F3F4F6;color:#4B5563;border-color:#E5E7EB}}
 [class*="st-key-hbrev_on"] button{{background:#FDECEE !important;color:{ROJO} !important;border-color:#F3B4BC !important}}
 [class*="st-key-hbed_on"] button{{background:#E6F1FC !important;color:{AZUL} !important;border-color:#BFD8F0 !important}}
+[class*="st-key-hbliq"] button{{width:6.4rem;font-weight:700;border:1px solid #D1D5DB;background:#fff;color:#374151;white-space:nowrap}}
+[class*="st-key-hbliq"] button p{{font-size:.8rem;white-space:nowrap}}
+[class*="st-key-hbliq"][class*="_pend_"] button,[class*="st-key-hbliq"][class*="_pend_"] button:hover{{background:{VERDE};border-color:{VERDE};color:#fff}}
 [class*="st-key-hbliq_on"] button{{background:#E8F5E9 !important;color:{VERDE} !important;border-color:#A5D6A7 !important}}
 .hi-enc,.hi-fila{{display:grid;grid-template-columns:{COLUMNAS};gap:10px;align-items:center;text-align:center}}
 .hi-enc{{background:{DEGRADADO};color:#fff;font-size:.69rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;
   padding:12px 18px}}
-.hi-enc.admin{{padding-right:calc(18px + {ANCHO_ACCIONES})}}
+.hi-enc.admin{{position:relative;padding-right:calc(18px + {ANCHO_ACCIONES})}}
+.hi-enc.admin::after{{content:"Acciones";position:absolute;right:0;top:50%;transform:translateY(-50%);width:{ANCHO_ACCIONES};text-align:center}}
 .hi-fila{{padding:12px 18px;font-size:.88rem;color:#1E293B;border-left:4px solid var(--b)}}
 .hi-fila .bl{{font-weight:700;color:#111827;overflow-wrap:anywhere}}
 .hi-badge{{display:inline-block;padding:3px 11px;border-radius:999px;font-size:.73rem;font-weight:700;color:#fff;white-space:nowrap}}
@@ -90,6 +118,13 @@ CSS = f"""<style>
   .hi-enc>:nth-child(1),.hi-enc>:nth-child(4),.hi-enc>:nth-child(5),.hi-enc>:nth-child(6),
   .hi-fila>:nth-child(1),.hi-fila>:nth-child(4),.hi-fila>:nth-child(5),.hi-fila>:nth-child(6){{display:none}}
   .hi-badge{{white-space:normal}}
+  .hi-enc{{font-size:.62rem;letter-spacing:0;padding-left:10px}}
+  [class*="st-key-hrow"] [data-testid="stColumn"]:last-child{{flex:0 0 7.6rem;min-width:7.6rem}}
+  [class*="st-key-hbliq"] button{{width:2.6rem}}
+  [class*="st-key-hbliq"] button p{{font-size:0}}
+  [class*="st-key-hbliq"] button p span{{font-size:1.05rem}}
+  .hi-enc.admin{{padding-right:calc(18px + 7.6rem)}}
+  .hi-enc.admin::after{{width:7.6rem}}
 }}
 </style>"""
 
@@ -125,38 +160,93 @@ def fecha(f) -> str:
     return f"{f:%d/%m/%Y}" if f is not None and not pd.isna(f) else ""
 
 
+def _spark(serie, ayuda: str) -> str:
+    """Línea de tendencia (SVG). Con menos de dos puntos no se dibuja nada."""
+    v = [float(x) for x in serie if x is not None]
+    if len(v) < 2 or not any(v):
+        return ""
+    bajo, alto = min(v), max(v)
+    rango = (alto - bajo) or 1
+    puntos = " ".join(f"{2 + i * 100 / (len(v) - 1):.1f},{(13 if alto == bajo else 23 - (x - bajo) / rango * 20):.1f}"
+                      for i, x in enumerate(v))
+    return (f'<svg class="hi-spark" viewBox="0 0 104 26" role="img" aria-label="{html.escape(ayuda)}">'
+            f'<title>{html.escape(ayuda)}</title><polyline points="{puntos}" fill="none" stroke="#fff" '
+            f'stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/></svg>')
+
+
+def html_kpi(rotulo: str, valor, color: str, serie=(), ayuda: str = "") -> str:
+    """Tarjeta KPI centrada de color sólido, con la tendencia mensual debajo del número."""
+    return (f'<div class="kpi-card" style="background:{color};"><div class="kpi-label">{html.escape(rotulo)}</div>'
+            f'<div class="kpi-value">{valor}</div>{_spark(serie, ayuda)}</div>')
+
+
+def series_por_mes(df_anio: pd.DataFrame, liquidado) -> dict:
+    """Series del año para las tendencias de las tarjetas, por MES DE RECIBIDO, del primero al último
+    con datos. `liquidado`: serie bool alineada con df_anio (estado de hoy, no el que había en el mes).
+    Los promedios saltan los meses sin ningún dato."""
+    claves = ("recibidos", "sin", "liquidados", "puerto_almacen", "llegada_declaracion")
+    series = {k: [] for k in claves}
+    if df_anio.empty:
+        return series
+    for m in range(int(df_anio["Mes"].min()), int(df_anio["Mes"].max()) + 1):
+        del_mes = df_anio["Mes"] == m
+        series["recibidos"].append(int(del_mes.sum()))
+        series["sin"].append(int((del_mes & ~liquidado).sum()))
+        series["liquidados"].append(int((del_mes & liquidado).sum()))
+        for clave, columna in (("puerto_almacen", "CicloPuertoAlmacen"), ("llegada_declaracion", "CicloLlegadaDeclaracion")):
+            valores = [d for d in (dias(v) for v in df_anio.loc[del_mes, columna]) if d is not None]
+            series[clave].append(sum(valores) / len(valores) if valores else None)
+    return series
+
+
 def html_kpis(tarjetas: list) -> str:
-    """tarjetas: HTML de ui_componentes.tarjeta_kpi, en el orden en que se muestran."""
+    """tarjetas: HTML de html_kpi, en el orden en que se muestran."""
     return '<div class="hi-kpis">' + "".join(tarjetas) + "</div>"
 
 
 def html_meses(conteo: dict, anio: int, mes_activo: int) -> str:
-    """Barras de recibidos por mes, del primer al último mes con datos del año.
-    conteo: {mes: n}. El mes del periodo elegido va en turquesa."""
+    """Curva de recibidos por mes, del primer al último mes con datos del año.
+    conteo: {mes: n}. El mes del periodo elegido va relleno en turquesa."""
+    titulo = f'<div class="hi-bx"><h4>Recibidos por mes · {anio}</h4>'
     meses = sorted(m for m, n in conteo.items() if n)
     if not meses:
-        return f'<div class="hi-bx"><h4>Recibidos por mes · {anio}</h4><p class="hi-vacio">Sin recibidos en {anio}.</p></div>'
+        return titulo + f'<p class="hi-vacio">Sin recibidos en {anio}.</p></div>'
+    rango = range(meses[0], meses[-1] + 1)
     tope = max(conteo.values()) or 1
-    barras = []
-    for m in range(meses[0], meses[-1] + 1):
+    puntos, columnas = [], []
+    for i, m in enumerate(rango):
         n = int(conteo.get(m, 0))
-        color = TURQUESA if m == mes_activo else AZUL
-        barras.append(f'<div class="hi-mes"><b>{n}</b><i style="height:{round(n / tope * 140)}px;background:{color}"></i>'
-                      f'<span>{MESES_ES_CORTO[m].capitalize()}</span></div>')
-    return f'<div class="hi-bx"><h4>Recibidos por mes · {anio}</h4><div class="hi-meses">{"".join(barras)}</div></div>'
+        y = round(24 + (1 - n / tope) * 114)
+        puntos.append(((i + .5) * 100 / len(rango), y))
+        columnas.append(f'<div class="hi-mes"><b style="top:{y - 24}px">{n}</b><i class="{"act" if m == mes_activo else ""}" '
+                        f'style="top:{y}px"></i><span>{MESES_ES_CORTO[m].capitalize()}</span></div>')
+    linea = "M" + " L".join(f"{x:.2f} {y}" for x, y in puntos)
+    area = f"{linea} L{puntos[-1][0]:.2f} 148 L{puntos[0][0]:.2f} 148 Z"
+    svg = (f'<svg viewBox="0 0 100 150" preserveAspectRatio="none" aria-hidden="true">'
+           f'<path d="{area}" fill="{AZUL}" fill-opacity=".13"/><path d="{linea}" fill="none" stroke="{AZUL}" '
+           f'stroke-width="3" vector-effect="non-scaling-stroke"/></svg>')
+    return titulo + f'<div class="hi-area">{svg}<div class="hi-meses">{"".join(columnas)}</div></div></div>'
 
 
 def html_paises(paises) -> str:
+    """Dona por país. Más de 8 países: los menores se suman en «Otros» para que la dona cuadre."""
+    titulo = '<div class="hi-bx"><h4>Por país de origen</h4>'
     serie = pd.Series(list(paises), dtype=object).astype(str).str.strip().replace("", NO_ESPECIFICADO).value_counts()
     if serie.empty:
-        return '<div class="hi-bx"><h4>Por país de origen</h4><p class="hi-vacio">Sin embarques en el periodo.</p></div>'
-    tope = int(serie.max()) or 1
-    filas = []
-    for i, (pais, n) in enumerate(serie.head(8).items()):
-        filas.append(f'<div class="hi-pf"><span>{html.escape(str(pais))}</span><span class="hi-pb">'
-                     f'<i style="width:{max(4.0, int(n) / tope * 100):.1f}%;background:{PALETA_PAISES[i % len(PALETA_PAISES)]}"></i>'
-                     f'</span><b>{int(n)}</b></div>')
-    return f'<div class="hi-bx"><h4>Por país de origen</h4>{"".join(filas)}</div>'
+        return titulo + '<p class="hi-vacio">Sin embarques en el periodo.</p></div>'
+    partes = [(str(p), int(n)) for p, n in serie.items()]
+    if len(partes) > 8:
+        partes = partes[:7] + [("Otros", sum(n for _, n in partes[7:]))]
+    total = sum(n for _, n in partes)
+    tramos, leyenda, desde = [], [], 0
+    for i, (pais, n) in enumerate(partes):
+        color = PALETA_PAISES[i % len(PALETA_PAISES)]
+        hasta = desde + n
+        tramos.append(f"{color} {desde / total * 100:.2f}% {hasta / total * 100:.2f}%")
+        leyenda.append(f'<span><i style="background:{color}"></i>{html.escape(pais)} <b>{n}</b></span>')
+        desde = hasta
+    return (titulo + f'<div class="hi-dona-caja"><div class="hi-dona" style="background:conic-gradient({",".join(tramos)})">'
+            f'<span>{total}</span></div><div class="hi-leg">{"".join(leyenda)}</div></div></div>')
 
 
 def html_graficos(meses: str, paises: str) -> str:

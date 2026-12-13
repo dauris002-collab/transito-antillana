@@ -205,6 +205,14 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 - **Costo aceptado:** un número de declaración repetido solo se avisa (al admin), no se rechaza; las ediciones directas en el Sheet tardan hasta 120 s en verse (o con ↻ Actualizar).
 - **Reconsiderar si:** se necesita registrar el pago desde la app (formulario con bitácora, como Taller) o más de una moneda.
 
+67. **v5.61 (12 dic 2026): Histórico centrado, con tendencias (maqueta A01).** Pedido de Dauris. Modifica #65 y #66; sus reglas siguen.
+- **KPI:** mismos cinco y mismos colores, centrados, con una línea de tendencia del año elegido **por mes de recibido**. No es un historial: «Sin liquidar» y «Liquidados» son el estado de HOY de lo recibido en cada mes. La tendencia no cambia con el filtro por BL. Con menos de dos meses, o todo en cero, no se dibuja.
+- **Gráficos:** curva por mes (antes barras) y dona por país (antes barras; del noveno país en adelante, «Otros»).
+- **Fila del admin:** botón «Liquidar» / «Quitar» con texto (en celular, solo ícono) en lugar del ✓. Sigue abriendo la franja con cotejo: no liquida de un clic.
+- **Centrado:** filtros, contador, franjas y «Resumen anual y descargas».
+- **Sin verificar:** el Sheet real y Community Cloud.
+
+
 ## Limitación, no decisión
 - **Repo público:** quedó público por un problema de permisos con repos privados que no se resolvió [CHAT]. No contiene credenciales. Es una limitación, no una elección.
 

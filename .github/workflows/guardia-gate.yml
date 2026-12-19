@@ -1,0 +1,31 @@
+# Falla si un PR toca los archivos que deciden qué pasa o no pasa (el gate mismo).
+# No puede protegerse a sí mismo: un PR que edite este archivo se ve en el diff; revísalo.
+# Un PR legítimo que cambie el gate quedará en rojo aquí: lo apruebas tú mergeando a conciencia.
+name: guardia-gate
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  guardia-gate:
+    name: guardia-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: PR sin cambios al gate
+        run: |
+          protegidos='^(tests/acceptance/|tests/verificar\.sh$|tests/test_diferencial\.py$|scripts/check\.sh$|\.claude/(hooks/|settings)|\.github/)'
+          tocados="$(git diff --name-only origin/main...HEAD | grep -E "$protegidos" || true)"
+          if [ -n "$tocados" ]; then
+            echo "::error::Este PR cambia archivos del gate. Revisa el diff a mano antes de mergear:"
+            echo "$tocados"
+            exit 1
+          fi
+          echo "Sin cambios al gate."

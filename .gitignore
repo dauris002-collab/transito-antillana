@@ -14,3 +14,7 @@ app_ORIGINAL_BACKUP.py
 # Pruebas
 .pytest_cache/
 .hypothesis/
+
+# Claude Code: ajustes locales
+.claude/settings.local.json
+.venv/

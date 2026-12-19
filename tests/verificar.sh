@@ -11,11 +11,15 @@ export BASE_REF
 fallos=0
 paso() { echo; echo "== $1"; }
 
-paso "1/5 Compilar todos los módulos"
-$PY -m py_compile ./*.py tests/*.py && echo OK || fallos=$((fallos+1))
+paso "1/5 Compilar todos los módulos y contratos (tests/acceptance)"
+$PY -m py_compile ./*.py tests/*.py tests/acceptance/*.py && echo OK || fallos=$((fallos+1))
+$PY -m pytest tests/acceptance -q -p no:cacheprovider || fallos=$((fallos+1))
 
 paso "2/5 Punta a punta (app completa sobre un Sheet falso)"
-$PY -m pytest tests/test_e2e.py tests/test_rendimiento.py tests/test_trazabilidad.py -q -p no:cacheprovider || fallos=$((fallos+1))
+# test_calentador va PRIMERO: exige que no haya hilos vivos y test_e2e deja uno corriendo.
+$PY -m pytest tests/test_calentador.py tests/test_e2e.py tests/test_rendimiento.py tests/test_trazabilidad.py \
+  tests/test_ordenes.py tests/test_entrega_provisional.py \
+  -q -p no:cacheprovider || fallos=$((fallos+1))
 
 paso "3/5 Propiedades (miles de entradas generadas)"
 $PY -m pytest tests/test_propiedades.py -q -p no:cacheprovider || fallos=$((fallos+1))

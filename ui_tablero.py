@@ -136,6 +136,7 @@ CSS = f"""<style>
 [class*="st-key-tbtabs_"] [data-testid="stTab"][aria-selected="true"] {{ background:{DEGRADADO}; color:#fff !important; }}
 [class*="st-key-tbtabs_"] [data-testid="stTab"][aria-selected="true"] p {{ color:#fff !important; font-weight:600; }}
 [class*="st-key-tbtabs_"] .react-aria-SelectionIndicator {{ display:none !important; }}
+[class*="st-key-tbtabs_"] [data-testid="stTabsScrollRight"], [class*="st-key-tbtabs_"] [data-testid="stTabsScrollLeft"] {{ display:none !important; }}
 [class*="st-key-tbtabs_"] [data-testid="stTabPanel"] {{ padding-top:1rem; }}
 [class*="st-key-tbtabs_"] [data-testid="stTabPanel"] :is(.eh-marca,.eh-ruta,.eh-titulo) {{ display:none; }}
 @media (max-width:780px) {{ [class*="st-key-tbtabs_"] [data-testid="stTab"] {{ padding:0 .5rem !important; min-height:2.75rem; }}
@@ -239,6 +240,12 @@ CSS = f"""<style>
 .tb-gG {{ grid-template-columns:minmax(8.75rem,1.05fr) minmax(0,1.05fr) 5.6rem minmax(0,1.6fr) minmax(0,.8fr) minmax(0,.85fr) minmax(6rem,.8fr) minmax(7.2rem,.9fr) 1rem; }}
 .tb-gH {{ grid-template-columns:minmax(0,1.15fr) minmax(8.75rem,1.1fr) minmax(0,1.6fr) minmax(0,.95fr) minmax(0,.9fr) minmax(0,1fr) minmax(7rem,1fr) 1rem; }}
 .tb-gL {{ grid-template-columns:minmax(8.75rem,1.05fr) minmax(0,1.6fr) minmax(0,1.1fr) 5.4rem minmax(11rem,1.2fr) minmax(0,1.25fr) 1rem; }}
+/* v6.2: E = Entrega Provisional, R = Repuesto y Taller, O = órdenes, A = responsables, D = líneas de orden */
+.tb-gE {{ grid-template-columns:minmax(11.5rem,1.15fr) minmax(8.75rem,1fr) minmax(0,1.6fr) minmax(0,.9fr) minmax(0,1.05fr) minmax(7.2rem,.9fr) 1rem; }}
+.tb-gR {{ grid-template-columns:minmax(0,1.5fr) minmax(0,1.1fr) 5.6rem minmax(0,1.2fr) minmax(0,.9fr) minmax(0,.9fr) minmax(6.4rem,.85fr) minmax(7.2rem,.9fr) 1rem; }}
+.tb-gO {{ grid-template-columns:minmax(7rem,.95fr) minmax(0,1.3fr) minmax(0,1.15fr) minmax(0,1fr) minmax(11rem,1.15fr) minmax(0,1.1fr) minmax(0,.85fr) minmax(0,.9fr) 1rem; }}
+.tb-gA {{ grid-template-columns:minmax(0,1.6fr) repeat(4,minmax(0,1fr)) 1rem; }}
+.tb-gD {{ grid-template-columns:minmax(7rem,.95fr) minmax(0,.9fr) minmax(0,1.5fr) 4.6rem 6rem 5.4rem minmax(11rem,1.15fr) minmax(0,.95fr) minmax(0,.85fr) 1rem; }}
 .tb-dias b {{ font-size:1.12rem; }}
 .tb-enc {{ min-height:2.75rem; background:{DEGRADADO}; color:#fff; font-size:.94rem; font-weight:600; line-height:1.15; border-radius:12px 12px 0 0;
     -webkit-print-color-adjust:exact; print-color-adjust:exact; }}
@@ -281,8 +288,35 @@ CSS = f"""<style>
   .tb-dl.amplia {{ flex-wrap:nowrap; gap:0; max-width:56rem; margin:1.9rem auto .9rem; }}
   .tb-dl.amplia > span {{ flex:0 1 15rem; min-width:0; padding:.15rem 1rem; }}
   .tb-dl.amplia > span > small {{ margin-bottom:.35rem; }}
+  .tb-dl.muchos {{ flex-wrap:wrap; row-gap:1.1rem; max-width:62rem; margin-top:1.1rem; }} .tb-dl.muchos > span {{ flex:0 0 12rem; }}
 }}
 @media (max-width:780px) {{ .tb-det .tb-dl.amplia {{ margin:1.5rem 0 .7rem; row-gap:1rem; }} }}
+/* Lista dentro de una fila abierta: las líneas de una orden (L) o las órdenes de una persona (R) */
+.tb-li {{ max-width:66rem; margin:1.1rem auto .3rem; font-size:.94rem; color:{TINTA}; line-height:1.3; }}
+.tb-li .r {{ display:grid; gap:0 .8rem; align-items:center; text-align:center; padding:.5rem .4rem; border-top:1px solid {LINEA}; }}
+.tb-li .r > span {{ min-width:0; overflow-wrap:break-word; }}
+.tb-li .cab {{ border-top:0; color:{GRIS}; font-size:.875rem; padding:.15rem .4rem .35rem; }}
+.tb-li.L > .r {{ grid-template-columns:minmax(0,1.5fr) 4rem 5.6rem 5.2rem 11rem minmax(0,1fr) minmax(0,.9fr) minmax(0,.9fr); }}
+.tb-li.R > .r, .tb-li.R > details > .r {{ grid-template-columns:7.4rem minmax(0,1.3fr) 11rem minmax(0,1.1fr) minmax(0,1fr) 1rem; }}
+.tb-li b {{ font-weight:600; }} .tb-li .tx {{ display:none; }}
+.tb-so > summary {{ list-style:none; cursor:pointer; }} .tb-so > summary::-webkit-details-marker {{ display:none; }}
+.tb-so > summary:hover, .tb-so[open] > summary {{ background:#F6F9FD; }}
+.tb-so > summary:focus-visible {{ outline:3px solid #F0B90B; outline-offset:-3px; }}
+.tb-so .tb-ch {{ transform:none; }} .tb-so[open] > summary .tb-ch {{ transform:rotate(180deg); }}
+.tb-so .tb-li {{ margin:.3rem 0 .9rem; padding:0 1rem; background:#FBFCFE; }}
+.tb-nota {{ text-align:center; color:{GRIS}; padding:.35rem 1rem .3rem; font-size:.94rem; }} .tb-nota b {{ color:{TINTA}; font-weight:600; }}
+.tb-av {{ display:inline-flex; width:2rem; height:2rem; border-radius:50%; align-items:center; justify-content:center; background:#E6F0FB;
+    color:{AZUL_TEXTO}; font-weight:600; font-size:.8rem; margin-right:.6rem; }}
+@media (max-width:1240px) {{
+  .tb-li.L > .r {{ grid-template-columns:minmax(0,1.4fr) 3.4rem 5.2rem 4.8rem 7.4rem minmax(0,1fr) minmax(0,.9fr); }} .tb-li.L .t8 {{ display:none; }}
+  .tb-li.R > .r, .tb-li.R > details > .r {{ grid-template-columns:7rem minmax(0,1.2fr) 7.6rem minmax(0,1.1fr) minmax(0,1fr) 1rem; }}
+}}
+@media (max-width:780px) {{
+  .tb-li .cab {{ display:none; }} .tb-li {{ margin-top:.8rem; }} .tb-so .tb-li {{ padding:0 .3rem; }}
+  .tb-li.L > .r, .tb-li.R > .r, .tb-li.R > details > .r {{ grid-template-columns:minmax(0,1fr) auto; text-align:left; gap:.2rem .8rem; padding:.7rem .1rem; }}
+  .tb-li .r > .der {{ text-align:right; }} .tb-li .solo-pc {{ display:none; }} .tb-li .tx {{ display:inline; }}
+  .tb-li .tz-mini {{ width:8.6rem; margin:0; }} .tb-li.R .tb-ch {{ display:none; }}
+}}
 /* La barra de categorías no muestra «Todos»: el total ya sale en los filtros (v6.1) */
 .st-key-tbseg_categorias_ancha div[data-testid="stButtonGroup"] button:first-of-type {{ display:none; }}
 .tb-ficha > summary {{ list-style:none; cursor:pointer; text-align:center; color:{AZUL}; font-weight:600; padding:.7rem 0 .55rem; }}
@@ -305,12 +339,17 @@ CSS = f"""<style>
   .tb-gP, .tb-gL {{ grid-template-columns:8.4rem minmax(0,1.5fr) minmax(0,1.05fr) 4.2rem 9.6rem minmax(0,1.05fr) .9rem; }} .tz-mini {{ width:9.4rem; }}
   .tb-gG {{ grid-template-columns:8.4rem 5rem minmax(0,1.3fr) 5.4rem 4.6rem 5.4rem 6.5rem .9rem; }}
   .tb-gH {{ grid-template-columns:5.5rem 8.4rem minmax(0,1.5fr) minmax(0,.8fr) 5.8rem 5rem 6.2rem .9rem; }}
+  .tb-gE {{ grid-template-columns:10.6rem 8.4rem minmax(0,1.3fr) 5.6rem minmax(0,1fr) 6.4rem .9rem; }}
+  .tb-gR {{ grid-template-columns:minmax(0,1.5fr) 4.6rem 5.8rem 5.2rem 6.2rem 6.6rem .9rem; }}
+  .tb-gO {{ grid-template-columns:6.6rem minmax(0,1.3fr) minmax(0,1fr) 7.6rem minmax(0,1.1fr) 5.8rem 5.6rem .9rem; }}
+  .tb-gD {{ grid-template-columns:6.2rem minmax(0,1.4fr) 3.4rem 5.2rem 4.6rem 7.2rem minmax(5.6rem,1fr) 5.6rem .9rem; }}
+  .tb-gO .tz-mini, .tb-gD .tz-mini, .tb-li .tz-mini {{ width:6.8rem; }}
   .tb-dq {{ display:none !important; }}
 }}
 @media (min-width:1241px) {{ .tb-cq {{ display:none !important; }} }}
 @media (max-width:780px) {{
   .tb-f > summary > .tb-g, .tb-enc {{ display:none; }} .tb-m {{ display:block; }} .tb-f > summary {{ font-size:1rem; }}
-  .tb-det {{ padding:.35rem .875rem .3rem; }} .tb-dl .tb-solo-m {{ display:block; }}
+  .tb-det {{ padding:.35rem .875rem .3rem; }} .tb-dl .tb-solo-m {{ display:block; }} .tb-solo-pc {{ display:none !important; }}
   .tb-dl {{ display:grid; grid-template-columns:1fr 1fr; gap:.6rem 1rem; }} .tb-dl > span {{ text-align:left; overflow-wrap:anywhere; }}
   [class*="st-key-tbd_"] {{ padding:.35rem .875rem 1.1rem; }}
 }}
@@ -333,6 +372,7 @@ CSS = f"""<style>
 [class*="st-key-tbd_"] [data-baseweb="input"] > div {{ background:#fff !important; }}
 [class*="st-key-tbd_"] input {{ font-size:1rem !important; font-weight:600; color:{TINTA}; }}
 [class*="st-key-tbd_"] button[kind="tertiary"] {{ color:{AZUL} !important; min-height:2.75rem; }}
+[class*="st-key-tbform_ancho"] {{ max-width:none !important; }}
 [class*="st-key-tbform_"] {{ max-width:46rem; margin:.3rem auto 0; background:#F8FAFD; border-color:#E2E8F0; }}
 [class*="st-key-tbpie_"] [data-testid="stCaptionContainer"] {{ text-align:center; }}
 [class*="st-key-tbpie_"] {{ align-items:center; }} [class*="st-key-tbpie_"] [data-testid="stElementContainer"] {{ width:auto !important; }}
@@ -457,8 +497,9 @@ def html_fila(rejilla: str, celdas: list, movil: list, detalle: str = "", abiert
 
 def datos_fila(pares: list, amplia: bool = False) -> str:
     """Datos de la fila abierta: [(rótulo, valor[, solo_en_teléfono])]. Escapa aquí; lo vacío no se muestra.
-    `amplia`: repartidos a lo ancho y separados de lo de arriba (debajo de una ruta)."""
-    return f'<div class="tb-dl{" amplia" if amplia else ""}">' + "".join(
+    `amplia`: repartidos a lo ancho y separados de lo de arriba (debajo de una ruta); con más de seis, en dos renglones."""
+    muchos = sum(1 for p in pares if str(p[1] or "").strip() and not (len(p) > 2 and p[2])) > 6
+    return f'<div class="tb-dl{" amplia" if amplia else ""}{" muchos" if amplia and muchos else ""}">' + "".join(
         f'<span{" class=" + chr(34) + "tb-solo-m" + chr(34) if len(p) > 2 and p[2] else ""}><small>{escape(p[0])}</small>'
         f'{escape(str(p[1]))}</span>' for p in pares if str(p[1] or "").strip()) + "</div>"
 
@@ -471,6 +512,35 @@ def fila_con_acciones(clave: str, html: str, horizontal: bool = True):
         with st.container(key=f"tbd_{clave}", horizontal=horizontal, horizontal_alignment="center",
                           vertical_alignment="bottom" if horizontal else "top"):
             yield
+
+
+def recargar():
+    """Vuelve a dibujar solo la vista tocada si vive en un fragmento; si no, toda la página."""
+    try:
+        st.rerun(scope="fragment")
+    except Exception:  # noqa: BLE001 - fuera de un fragmento Streamlit no acepta ese alcance
+        st.rerun()
+
+
+FILAS_POR_PAGINA = 20
+
+
+def filas_a_la_vista(clave: str, firma) -> int:
+    """Cuántas filas dibujar. Cambiar un filtro (`firma`) vuelve a la primera página."""
+    if st.session_state.get(f"tbn_{clave}_firma") != firma:
+        st.session_state[f"tbn_{clave}_firma"] = firma
+        st.session_state[f"tbn_{clave}"] = FILAS_POR_PAGINA
+    return max(FILAS_POR_PAGINA, int(st.session_state.get(f"tbn_{clave}", FILAS_POR_PAGINA)))
+
+
+def ver_mas(clave: str, total: int, n: int):
+    """Botones «Mostrar N más» y «Mostrar todos», dentro del contenedor que abra quien llama."""
+    if total <= n:
+        return
+    for rotulo, nuevo in ((f"Mostrar {min(FILAS_POR_PAGINA, total - n)} más", n + FILAS_POR_PAGINA), (f"Mostrar todos ({total})", total)):
+        if st.button(rotulo, key=f"tbn_{clave}_{'todos' if nuevo == total and 'todos' in rotulo else 'mas'}"):
+            st.session_state[f"tbn_{clave}"] = nuevo
+            recargar()
 
 
 # ---------------------------------------------------------------------------

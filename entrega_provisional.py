@@ -45,8 +45,9 @@ from sheets_io import (
     EMPRESA_ANTILLANA, MESES_ES_CORTO, _codigo_api, _con_reintento, _df_desde_valores, _norm_encabezado,
     a_numero, ahora_rd, hoy_rd, parsear_fecha,
 )
-from ui_encabezado import (encabezado_html, recordar_filtro, restaurar_filtro, selectbox_sincronizado,
-                           valor_previo)
+from ui_encabezado import limpiar_filtro, recordar_filtro, restaurar_filtro, selectbox_sincronizado, valor_previo
+import trazabilidad as tz
+import ui_tablero as tb
 
 NOMBRE_EP = "Entrega Provisional"          # nombre visible del Origen y de la pestaña
 PESTANA_SIGUIENTE = "Pagos"                # la pestaña nueva se inserta justo antes de esta
@@ -74,7 +75,8 @@ ALIAS_ENCABEZADOS_EP = {
 DIAS_ROJO_EP = 2          # más de 2 días de retraso: el contador sale en rojo
 MAX_FILAS_EP = 5000
 TTL_EP = 120              # igual que Taller: toda escritura de la app limpia la caché
-_ESTATUS = ["Todos", "Pendiente", "Pagado"]
+_ESTATUS = ["Pendiente", "Pagado", "Todos"]
+_ESTATUS_INICIAL = "Pendiente"   # v6.2: abre en lo que se debe, como Embarques
 _COLUMNAS = ["Fila", "Empresa", "Declaracion", "BL", "Descripcion", "Cantidad", "Llegada",
              "Limite", "Pago", "Pagado", "Dias", "DOP"]
 
@@ -340,9 +342,11 @@ def _enriquecer_leido(llave: str, _df, hoy):
 
 
 def ordenar_pendientes(df: pd.DataFrame) -> pd.DataFrame:
-    """Más días de retraso primero; los que aún no vencen (sin contador) después."""
-    clave = pd.DataFrame({"s": df["Dias"].isna(), "d": -df["Dias"].fillna(0), "f": df["Fila"]}, index=df.index)
-    return df.loc[clave.sort_values(["s", "d", "f"]).index]
+    """Más días de retraso primero; después los que aún no vencen, del vencimiento más cercano al más lejano,
+    y al final los que no tienen fecha."""
+    vence = [d.toordinal() if _hay(d) else float("inf") for d in df["Limite"]]
+    clave = pd.DataFrame({"s": df["Dias"].isna(), "d": -df["Dias"].fillna(0), "v": vence, "f": df["Fila"]}, index=df.index)
+    return df.loc[clave.sort_values(["s", "d", "v", "f"]).index]
 
 
 def tiempo_promedio_pago(pagados: pd.DataFrame):
@@ -359,67 +363,12 @@ def total_por_pagar(pend: pd.DataFrame) -> float:
 # ---------------------------------------------------------------------------
 # PRESENTACIÓN
 # ---------------------------------------------------------------------------
-_CSS = (
-    "<style>"
-    ".ep-wrap { overflow-x:auto; margin:6px 0 16px; }"
-    ".ep-tabla { width:100%; border-collapse:separate; border-spacing:0; background:#fff;"
-    " border:1px solid #E5E7EB; border-radius:12px; overflow:hidden; box-shadow:0 1px 4px rgba(17,24,39,0.06); }"
-    ".ep-tabla thead tr { background:linear-gradient(90deg,#2E86DE,#17A2B8); }"
-    ".ep-tabla th { color:#fff; font-size:0.72rem; font-weight:700; text-transform:uppercase;"
-    " letter-spacing:0.05em; padding:13px 14px; text-align:center; vertical-align:middle; white-space:nowrap; }"
-    ".ep-tabla td { padding:11px 14px; text-align:center; vertical-align:middle; font-size:0.88rem; color:#111827;"
-    " border-top:1px solid #EEF2F6; line-height:1.35; }"
-    ".ep-tabla tbody tr:nth-child(even) { background:#FBFCFE; }"
-    ".ep-tabla tbody tr:hover { background:#EFF6FF; }"
-    ".ep-tabla td.d { font-weight:800; } .ep-tabla td.v { color:#9CA3AF; }"
-    ".ep-tabla td.rojo { font-weight:800; color:#B91C1C; }"
-    ".ep-card { border:1px solid #E5E7EB; border-radius:12px; padding:16px 20px; margin-bottom:14px;"
-    " background:#fff; box-shadow:0 1px 4px rgba(17,24,39,0.06); }"
-    ".ep-cabeza { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:8px; }"
-    ".ep-bl { font-weight:700; font-size:1.02rem; color:#111827; }"
-    ".ep-emp { display:inline-block; background:#EEF2FF; color:#3730A3; font-size:0.72rem; font-weight:700;"
-    " padding:1px 10px; border-radius:999px; margin-left:10px; }"
-    ".ep-estado { display:inline-block; font-size:0.75rem; font-weight:700; color:#fff; padding:2px 12px;"
-    " border-radius:999px; }"
-    ".ep-meta { color:#6B7280; font-size:0.85rem; margin-top:2px; }"
-    ".ep-decl { color:#1E3A8A; font-size:0.82rem; font-weight:600; margin-top:2px; }"
-    ".ep-totales { display:flex; flex-wrap:wrap; justify-content:center; align-items:baseline; gap:28px;"
-    " margin-top:14px; }"
-    ".ep-etq { font-size:0.68rem; text-transform:uppercase; letter-spacing:0.04em; color:#6B7280; display:block;"
-    " text-align:center; }"
-    ".ep-val { font-size:1.2rem; font-weight:800; color:#111827; display:block; text-align:center; }"
-    ".ep-val.f { font-size:0.95rem; } .ep-val.rojo { color:#B91C1C; }"
-    ".ep-tarjetas { display:grid; grid-template-columns:repeat(3,1fr); gap:1rem; margin:0.4rem 0 0.8rem; }"
-    ".ep-t { color:#fff; border-radius:14px; min-height:92px; display:flex; flex-direction:column;"
-    " align-items:center; justify-content:center; padding:14px 10px; text-align:center;"
-    " box-shadow:0 2px 8px rgba(17,24,39,0.12); }"
-    ".ep-t .e { font-size:0.68rem; font-weight:700; letter-spacing:0.05em; text-transform:uppercase; opacity:0.92; }"
-    ".ep-t .n { font-size:1.35rem; font-weight:800; margin-top:6px; }"
-    "@media (max-width:640px) { .ep-totales { gap:14px 18px; } .ep-tarjetas { grid-template-columns:1fr; } }"
-    "</style>"
-)
-
-
 def _fd(d) -> str:
     return "—" if d is None or pd.isna(d) else f"{d.day:02d} {MESES_ES_CORTO[d.month]} {d.year}"
 
 
-_MESES_COMPLETOS = ("Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre",
-                    "Octubre", "Noviembre", "Diciembre")
-
-
-def _fn(d) -> str:
-    """Fecha de vencimiento / pago con el mes completo: 01 Diciembre 2027 (sin ambigüedad)."""
-    return "—" if d is None or pd.isna(d) else f"{d.day:02d} {_MESES_COMPLETOS[d.month - 1]} {d.year}"
-
-
 def _dop(x) -> str:
     return "—" if x is None or pd.isna(x) else f"RD$ {x:,.2f}"
-
-
-def _celda(x, clase: str = "") -> str:
-    vacio = x is None or x == "" or (isinstance(x, float) and pd.isna(x))
-    return '<td class="v">—</td>' if vacio else f'<td class="{clase}">{_esc(str(x))}</td>'
 
 
 def _hay(d) -> bool:
@@ -430,82 +379,98 @@ def _rojo(dias) -> bool:
     return not pd.isna(dias) and dias > DIAS_ROJO_EP
 
 
-def _tabla_pendientes(df: pd.DataFrame) -> str:
-    cab = ["Empresa", "Número de Declaración", "BL", "Descripción", "Fecha de Vencimiento", "Días de retraso",
-           "DOP Pendiente"]
-    filas = []
-    for r in df.itertuples():
-        dias = "" if pd.isna(r.Dias) else int(r.Dias)
-        celdas = [_celda(r.Empresa), _celda(r.Declaracion), _celda(r.BL), _celda(r.Descripcion),
-                  _celda(_fn(r.Limite) if _hay(r.Limite) else ""),
-                  _celda(dias, "rojo" if _rojo(r.Dias) else "d"),
-                  _celda(_dop(r.DOP) if not pd.isna(r.DOP) else "")]
-        filas.append("<tr>" + "".join(celdas) + "</tr>")
-    return ('<div class="ep-wrap"><table class="ep-tabla"><thead><tr>'
-            + "".join(f"<th>{c}</th>" for c in cab) + "</tr></thead><tbody>" + "".join(filas)
-            + "</tbody></table></div>")
+def _vencida(dias) -> bool:
+    """Ya pasó su fecha de vencimiento (el mismo día todavía no)."""
+    return not pd.isna(dias) and dias >= 1
 
 
-def _tarjeta(r) -> str:
-    """Desglose de un expediente: BL y empresa, descripción · cantidad · llegada, y totales."""
-    pagado = bool(r.Pagado)
-    partes = [_esc(r.Descripcion) if r.Descripcion else "",
-              _esc(r.Cantidad) if r.Cantidad else "",
-              f"Llegada: {_fd(r.Llegada)}" if _hay(r.Llegada) else ""]
-    meta = " · ".join(p for p in partes if p)
-    dias = "—" if pd.isna(r.Dias) else str(int(r.Dias))
-    clase_dias = " rojo" if (not pagado and _rojo(r.Dias)) else ""
-    totales = [
-        f'<div><span class="ep-etq">{"Monto pagado RD$" if pagado else "Total a pagar RD$"}</span>'
-        f'<span class="ep-val">{_dop(r.DOP)}</span></div>',
-        f'<div><span class="ep-etq">Fecha de vencimiento</span><span class="ep-val f">{_fn(r.Limite)}</span></div>',
-    ]
-    if pagado:
-        totales.append(f'<div><span class="ep-etq">Pagado el</span><span class="ep-val f">{_fn(r.Pago)}</span></div>')
-    totales.append(f'<div><span class="ep-etq">Días de retraso</span><span class="ep-val{clase_dias}">{dias}</span></div>')
-    estado = ('<span class="ep-estado" style="background:#2E7D32;">Pagado</span>' if pagado
-              else '<span class="ep-estado" style="background:#B45309;">Pendiente</span>')
-    return ('<div class="ep-card">'
-            f'<div class="ep-cabeza"><span class="ep-bl">{_esc(r.BL) or "(sin BL)"}'
-            f'<span class="ep-emp">{_esc(r.Empresa)}</span></span>{estado}</div>'
-            + (f'<div class="ep-decl">Declaración {_esc(r.Declaracion)}</div>' if r.Declaracion else "")
-            + (f'<div class="ep-meta">{meta}</div>' if meta else "")
-            + f'<div class="ep-totales">{"".join(totales)}</div></div>')
+def _cuando(r) -> tuple:
+    """(texto, clase) de la columna «Retraso»: cuánto se pasó o cuánto falta para el vencimiento."""
+    if r.Pagado:
+        return f"Pagada {_fd(r.Pago)}", "tb-verde"
+    if not _hay(r.Limite):
+        return "Sin fecha", "tb-gris"
+    faltan = (r.Limite - hoy_rd()).days
+    if faltan < 0:
+        return (f"{-faltan} día tarde" if faltan == -1 else f"{-faltan} días tarde"), ("tb-rojo" if _rojo(-faltan) else "tb-ambar")
+    if faltan <= 1:
+        return ("vence hoy" if faltan == 0 else "vence mañana"), "tb-ambar"
+    return f"vence en {faltan} días", ("tb-ambar" if faltan <= DIAS_ROJO_EP else "tb-gris")
 
 
-def _tarjetas_resumen(pend: pd.DataFrame, pagados: pd.DataFrame) -> str:
-    t = lambda color, etq, val: (f'<div class="ep-t" style="background:{color};"><div class="e">{etq}</div>'
-                                 f'<div class="n">{val}</div></div>')
+def _html_entrega(r) -> str:
+    """Una entrega como fila. Al abrirla: Llegada → Entrega Provisional → Vencimiento → Pago y lo que no cabe."""
+    texto, clase = _cuando(r)
+    monto = "" if pd.isna(r.DOP) else f"{r.DOP:,.2f}"
+    bl = _esc(r.BL) or "(sin BL)"
+    if r.Pagado:
+        vence = "ok"
+    elif not _hay(r.Limite):
+        vence = "no"
+    else:
+        vence = {"tb-rojo": "falta", "tb-ambar": "amb"}.get(clase, "pend")
+    llego = _hay(r.Llegada) and r.Llegada <= hoy_rd()
+    ruta = tz.html_ruta_libre([
+        ("Llegada", _fd(r.Llegada) if _hay(r.Llegada) else "", "ok" if llego else "no", "barco"),
+        ("Entrega Provisional", "", "ok", "documento"),
+        ("Vencimiento", _fd(r.Limite) if _hay(r.Limite) else "sin fecha", vence, "aduana"),
+        ("Pagado", _fd(r.Pago), "ok final", "dinero") if r.Pagado else ("Pago", "Pendiente", "no", "dinero")])
+    retraso = "" if not r.Pagado or pd.isna(r.Dias) else "ninguno" if not r.Dias else f"{int(r.Dias)} día{'' if r.Dias == 1 else 's'}"
+    datos = tb.datos_fila([("Declaración", r.Declaracion, True), ("Cantidad", r.Cantidad), ("Días de retraso", retraso),
+                           ("Monto pagado" if r.Pagado else "Monto por pagar", _dop(r.DOP))], amplia=True)
+    estado = f'<span class="{clase}">{texto}</span>'
+    return tb.html_fila(
+        "tb-gE",
+        [f'<span class="tb-n">{_esc(r.Declaracion)}</span>', f'<b class="tb-n">{bl}</b>', f"<b>{_esc(r.Descripcion)}</b>",
+         (_fd(r.Limite) if _hay(r.Limite) else "", "tb-n"), estado, (f"<b>{monto}</b>", "tb-d tb-n")],
+        [(f'<b class="tb-n">{bl}</b>', estado), (f"<b>{_esc(r.Descripcion)}</b>", ""),
+         (f'<span class="tb-gris">{"Vence " + _fd(r.Limite) if _hay(r.Limite) else ""}</span>', f'<b class="tb-n">RD$ {monto}</b>' if monto else "")],
+        f'<div class="tb-det">{ruta}{datos}</div>')
+
+
+def _contenedores(pend: pd.DataFrame, pagados: pd.DataFrame, estatus: str, vence: str) -> None:
+    """Vencidas, Por vencer y Pagadas filtran; tocar el activo quita el filtro."""
+    vencidas = int(sum(_vencida(d) for d in pend["Dias"]))
     promedio, _n = tiempo_promedio_pago(pagados)
-    return ('<div class="ep-tarjetas">' + t("#2E86DE", "Pendientes", len(pend))
-            + t("#B45309", "Tiempo promedio de pago", "—" if promedio is None else f"{promedio:.0f} d")
-            + t("#0C447C", "Total por pagar", _dop(total_por_pagar(pend))) + "</div>")
+    uno = lambda n: "entrega" if n == 1 else "entregas"   # noqa: E731
+    tocado = tb.contenedores("ep", [
+        dict(id="vencidas", titulo="Vencidas", valor=vencidas, pie=uno(vencidas), color="rojo", activo=vence == "vencidas"),
+        dict(id="por_vencer", titulo="Por vencer", valor=len(pend) - vencidas, pie=uno(len(pend) - vencidas), color="azul",
+             activo=vence == "por_vencer"),
+        dict(id="promedio", titulo="Promedio de pago", valor="—" if promedio is None else f"{promedio:.0f}", pie="días",
+             color="indigo", fijo=True),
+        dict(id="pagadas", titulo="Pagadas", valor=len(pagados), pie=uno(len(pagados)), color="verde", activo=estatus == "Pagado"),
+        dict(id="total", titulo="Total por pagar", valor=_dop(total_por_pagar(pend)), pie=f"{len(pend)} {uno(len(pend))}", color="marino",
+             doble=True, fijo=True),
+    ])
+    if tocado in ("vencidas", "por_vencer", "pagadas"):
+        # el selector Estatus ya se dibujó en esta pasada: el cambio se aplica al empezar la siguiente
+        st.session_state["ep_ir"] = ("Pendiente", "") if tocado in (vence, "pagadas" if estatus == "Pagado" else None) \
+            else ("Pagado", "") if tocado == "pagadas" else ("Pendiente", tocado)
+        tb.recargar()
 
 
-def _encabezado(hora) -> None:
-    sello = f"Pestaña '{NOMBRE_EP}' leída a las {hora.strftime('%I:%M %p').lstrip('0').lower()} (hora RD)"
-    st.markdown(encabezado_html("Estatus de Pagos", "taller", hoy_rd().year, sello, f" · {NOMBRE_EP}"),
-                unsafe_allow_html=True)
+def _limpiar_filtros():
+    st.session_state["ep_estatus"] = st.session_state["ep_estatus_ult"] = _ESTATUS_INICIAL
+    st.session_state["ep_vence"] = ""
+    limpiar_filtro("ep_mes")
 
 
 def _clave_mes(d) -> str:
     return f"{d.year}-{d.month:02d}"
 
 
-def _etiqueta_mes(clave: str, conteo: dict) -> str:
+def _etiqueta_mes(clave: str, conteo) -> str:
+    """`conteo`: entregas pendientes por mes; None con otro Estatus, donde ese número confundiría."""
     if clave == "Todos":
         return "Todos"
-    n = conteo.get(clave, 0)
-    return f"{MESES_ES_CORTO[int(clave[5:])]} {clave[:4]} · {n} {'entrega' if n == 1 else 'entregas'}"
+    return f"{MESES_ES_CORTO[int(clave[5:])]} {clave[:4]}" + ("" if conteo is None else f", {conteo.get(clave, 0)}")
 
 
 def panel_entrega_provisional(es_admin: bool, token: str = ""):
     """Contenido de la pestaña «Entrega Provisional» de Estatus de Pagos. `token`: hora de la
     última lectura del Sheet principal (ver _cargar_ep_remoto)."""
-    st.markdown(_CSS, unsafe_allow_html=True)
     datos = cargar_ep(token)
-    _encabezado(datos["hora"])
-    c1, c2, _c3 = st.columns(3)     # 3 columnas como las otras pestañas: los filtros no saltan al cambiar
     if datos["error"]:
         st.error(datos["error"])
         return
@@ -547,43 +512,47 @@ def panel_entrega_provisional(es_admin: bool, token: str = ""):
         if _hay(d):
             conteo[_clave_mes(d)] += 1
     opciones_mes = ["Todos"] + claves
-    restaurar_filtro("ep_estatus", list(_ESTATUS), _ESTATUS[0])
-    with c1:
+    if st.session_state.get("ep_ir"):
+        st.session_state["ep_estatus"], st.session_state["ep_vence"] = st.session_state.pop("ep_ir")
+    restaurar_filtro("ep_estatus", list(_ESTATUS), _ESTATUS_INICIAL)
+    with st.container(key="tbflt_ep", horizontal=True):
         estatus = st.selectbox("Estatus", _ESTATUS, key="ep_estatus")
         recordar_filtro("ep_estatus")
-    with c2:
-        mes = selectbox_sincronizado("Pendiente por mes", opciones_mes, "ep_mes",
-                                     lambda k: _etiqueta_mes(k, conteo),
+        mes = selectbox_sincronizado("Mes de vencimiento", opciones_mes, "ep_mes",
+                                     lambda k: _etiqueta_mes(k, conteo if estatus == "Pendiente" else None),
                                      valor_previo("ep_mes", opciones_mes, "Todos"))
+        st.button("Limpiar", key="ep_limpiar", on_click=_limpiar_filtros)
+        st.markdown('<details class="tb-mas"><summary>Filtros</summary></details>', unsafe_allow_html=True)
     vista = df
     if mes != "Todos":
         vista = vista[vista["Limite"].apply(lambda d: _hay(d) and _clave_mes(d) == mes)]
+    if estatus != "Pendiente":
+        st.session_state["ep_vence"] = ""
+    vence = st.session_state.get("ep_vence", "")
 
     pend, pagados = vista[~vista["Pagado"]], vista[vista["Pagado"]]
-    st.markdown(_tarjetas_resumen(pend, pagados), unsafe_allow_html=True)
-    n_promedio = tiempo_promedio_pago(pagados)[1]
-    st.caption("Días de retraso: desde la fecha de vencimiento hasta hoy, o hasta el pago realizado. "
-               f"En rojo con más de {DIAS_ROJO_EP}. Pagado = tiene fecha en {COL_PAGADO}. "
-               f"Tiempo promedio de pago: de la llegada al pago ({n_promedio} pagada(s) con ambas fechas).")
-
-    if estatus in ("Todos", "Pendiente"):
-        if pend.empty:
-            st.caption("No hay pendientes con esta selección.")
-        else:
-            st.markdown(_tabla_pendientes(ordenar_pendientes(pend)), unsafe_allow_html=True)
-
+    _contenedores(pend, pagados, estatus, vence)
+    pend = ordenar_pendientes(pend)
+    if vence:
+        pend = pend[[_vencida(d) == (vence == "vencidas") for d in pend["Dias"]]]
     pagados = pagados.sort_values("Pago", ascending=False)
-    mostrar = {"Todos": pd.concat([ordenar_pendientes(pend), pagados]),
-               "Pendiente": ordenar_pendientes(pend),
-               "Pagado": pagados}[estatus]
-    if estatus == "Pagado" and mostrar.empty:
-        st.caption("No hay pagos registrados con esta selección.")
-    if not mostrar.empty:
-        st.markdown("".join(_tarjeta(r) for r in mostrar.itertuples()), unsafe_allow_html=True)
+    mostrar = {"Todos": pd.concat([pend, pagados]), "Pendiente": pend, "Pagado": pagados}[estatus]
+    titulo = {"Todos": "Todas las entregas", "Pendiente": "Pendientes por vencimiento", "Pagado": "Pagadas"}[estatus]
+    n = tb.filas_a_la_vista("ep", (estatus, mes, vence))
+    with st.container(key="tbl_ep", gap=None):
+        cabeza = tb.encabezado_tabla("tb-gE", ["Declaración", "BL", "Descripción", "Vencimiento",
+                                               {"Pendiente": "Retraso", "Pagado": "Pago", "Todos": "Estado"}[estatus],
+                                               ({"Pendiente": "RD$ pendiente", "Pagado": "RD$ pagado", "Todos": "RD$"}[estatus], "tb-d")], tb.titulo(titulo))
+        st.markdown(cabeza + ("".join(_html_entrega(r) for r in mostrar.head(n).itertuples()) if len(mostrar)
+                              else '<div class="tb-vacio">Ninguna entrega coincide con este filtro.</div>'), unsafe_allow_html=True)
+    if len(mostrar) > n:
+        with st.container(key="tblnk_ep", horizontal=True):
+            tb.ver_mas("ep", len(mostrar), n)
 
     if es_admin and avisos:
-        with st.expander(f"Datos por revisar en el Sheet ({len(avisos)})"):
-            for a in avisos[:50]:
-                st.write(a)
-            if len(avisos) > 50:
-                st.write(f"… y {len(avisos) - 50} más.")
+        with st.container(key="tbmas_ep"):
+            with st.expander(f"Datos por revisar en el Sheet ({len(avisos)})"):
+                for a in avisos[:50]:
+                    st.write(a)
+                if len(avisos) > 50:
+                    st.write(f"… y {len(avisos) - 50} más.")

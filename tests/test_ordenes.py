@@ -92,59 +92,39 @@ def test_celdas_vacias_y_marcadores():
 
 
 # ------------------------------------------------------------ lectura
-def _ficha_html(ses, doc):
+def _detalle(ses, doc):
     d = oc.construir(_t(ses), HOY())
     o = d["ordenes"][d["ordenes"].Doc == doc].iloc[0]
-    return oc._seguimiento_html(o, d["lineas"][d["lineas"].Doc == doc])
+    return oc._detalle_orden(o, d["lineas"][d["lineas"].Doc == doc])
 
 
-def test_seguimiento_etapas_tarjetas_y_sin_bloque_donde_esta(ses):
-    h = _ficha_html(ses, "4300000448")   # 1 COLOCADA, 1 DESPACHADO (DHL), 1 COMPLETO cerrada
-    assert h.count('class="oc-fs ') == 6
-    # nombre de la etapa ARRIBA del punto (nm antes de nd) y el chip de quién, vacío si no se sabe
-    assert '<div class="who"></div><div class="nm">Colocada</div><div class="nd">' in h
-    assert 'oc-fs act"><div class="who"></div><div class="nm">Colocada' in h
-    assert 'oc-fs pend"><div class="who"></div><div class="nm">Confirmada' in h
-    assert 'oc-fs act"><div class="who"></div><div class="nm">Despachada' in h
-    assert 'oc-fs pend"><div class="who"></div><div class="nm">En puerto' in h
-    assert 'oc-fs act"><div class="who"></div><div class="nm">Recibida' in h
-    assert "1 línea(s)<small>10 uds</small>" in h and "1 línea(s)<small>4 uds</small>" in h
-    assert "Dónde está ahora" not in h and "Falta despachar" not in h, "bloque retirado a pedido"
-    # ficha v5.29 (opción J): medidor + 4 cifras; ya no hay las 8 tarjetas (fechas y personas van en chips,
-    # puerto/almacén/transportista en la tabla de líneas)
-    assert 'aria-label="29% despachado"' in h and ">29%</text>" in h
-    for k, v in (("Pedidas", "14"), ("Pendientes", "10"), ("Despachadas", "4"), ("Líneas", "2")):
-        assert f'{k}</div><div class="b">{v}</div>' in h, k
-    assert '<div class="u">1 cerrada(s) no se muestran</div>' in h
-    assert "oc-tile" not in h and "oc-chp" not in h
-    for k in ("Puerto", "Almacén", "Transportista", "En tránsito"):
-        assert k not in h.replace("En tránsito</div>", ""), f"{k} ya no va arriba"
+def _etapas(h):
+    """[(etapa, texto, estado)] del recorrido grande de una orden."""
+    import re
+    return [(n, t or "", next(e for e in ("final", "falta", "amb", "pend", "ok", "no") if e in c.split()))
+            for c, n, t in re.findall(r'<div class="tz-nd ([^"]*)"[^>]*>.*?<i class="tz-ti">(.*?)</i>(?:<small>(.*?)</small>)?', h)]
 
 
-def test_seguimiento_chip_de_quien_hizo_la_etapa(ses):
-    d = oc.construir(_t(ses), HOY())
-    o = d["ordenes"][d["ordenes"].Doc == "4300000448"].iloc[0]
-    h = oc._seguimiento_html(o, d["lineas"][d["lineas"].Doc == "4300000448"], {"COLOCADA": "Arelys Pérez"})
-    assert '<div class="who"><span class="oc-who"><i>AP</i>Arelys Pérez</span></div><div class="nm">Colocada' in h
-    assert oc._quien("") == ""
+def test_recorrido_de_la_orden_dice_cuantas_lineas_hay_en_cada_etapa(ses):
+    h = _detalle(ses, "4300000448")   # 1 COLOCADA, 1 DESPACHADO (DHL), 1 COMPLETO cerrada
+    assert _etapas(h) == [("Colocada", "1 línea", "pend"), ("Confirmada", "", "no"), ("Despachada", "1 línea", "pend"),
+                          ("En tránsito", "", "no"), ("En puerto", "", "no"), ("Recibida", "1 línea", "pend")]
+    assert "4 de 14 (29%)" in h, "unidades despachadas"
+    assert "1 línea completa o cancelada no se muestra." in h
 
 
-def test_seguimiento_avisa_lo_que_falta_y_el_backorder(ses):
-    h = _ficha_html(ses, "4300000455")   # BACKORDER + DESPACHADO A INTRANS sin fechas
-    assert '<div class="u">1 línea(s) en backorder</div>' in h
-    assert 'oc-fs ok"><div class="who"></div><div class="nm">Colocada' in h, "todas las líneas ya la pasaron"
-    assert 'oc-fs act"><div class="who"></div><div class="nm">Confirmada' in h
-    d = oc.construir(_t(ses), HOY())
-    assert oc._chip_eta(d["lineas"][d["lineas"].Doc == "4300000455"]) == '<span class="oc-eta sin">🛬 ETA sin fecha</span>', \
-        "algo ya despachado y sin ETA sale en ámbar"
+def test_recorrido_avisa_el_backorder_y_el_eta_que_falta(ses):
+    h = _detalle(ses, "4300000455")   # BACKORDER + DESPACHADO A INTRANS sin fechas
+    e = _etapas(h)
+    assert e[0] == ("Colocada", "", "ok"), "todas las líneas ya la pasaron"
+    assert e[1] == ("Confirmada", "Backorder, 1 línea", "amb")
+    assert "ETA</small>sin fecha" in h, "algo ya despachado y sin ETA se dice"
 
 
-def test_seguimiento_orden_sin_estatus_ni_fechas_no_revienta(ses):
-    h = _ficha_html(ses, "4100003641")   # línea sin estatus
-    assert h.count('class="oc-fs ') == 6 and "oc-fs act" not in h
-    assert 'class="oc-cf c-ped"' in h and "oc-gauge" in h
-    d = oc.construir(_t(ses), HOY())
-    assert oc._chip_eta(d["lineas"][d["lineas"].Doc == "4100003641"]) == "", "sin nada en camino no hay ETA que avisar"
+def test_recorrido_de_orden_sin_estatus_ni_fechas_no_revienta(ses):
+    h = _detalle(ses, "4100003641")   # línea sin estatus
+    assert [x[2] for x in _etapas(h)] == ["no"] * 6
+    assert "Sin estatus" in h and "ETA</small>" not in h, "sin nada en camino no hay ETA que avisar"
 
 
 def test_lectura_y_derivados(ses):
@@ -370,7 +350,7 @@ def test_seccion_se_ve_con_todos_los_roles(libros, pin):
     ir(at, "Órdenes de compra")
     sin_errores(at)
     md = " ".join(m.value for m in at.markdown)
-    assert "Órdenes abiertas" in md and "4300000448" in md and "Cummins Inc" in md
+    assert "4300000448" in md and "Cummins Inc" in md
     assert "4300000457" not in md, "orden COMPLETA oculta"
     pestanas = [t.label for t in at.tabs]
     assert ("Cargar y actualizar" in pestanas) == (pin in ("1111", "444444"))
@@ -382,15 +362,61 @@ def test_admin_ve_avisos_de_datos(libros):
     assert any("Datos por revisar" in str(e.label) for e in at.expander)
 
 
-def test_responsable_filtra_y_boton_abre_la_orden(libros):
-    at = abrir_app("1111", ordenes=True)
+def _seccion(pin="1111"):
+    at = abrir_app(pin, ordenes=True)
     ir(at, "Órdenes de compra")
-    b = [x for x in at.button if x.label == "4300000455"]
-    assert b, "una tarjeta por responsable con sus números de orden"
-    b[0].click().run()
     sin_errores(at)
-    md = " ".join(m.value for m in at.markdown)
-    assert "Orden 4300000455" in md and "Bomba" in md and "sin fecha del fabricante" in md
+    return at
+
+
+def _md(donde):
+    return " ".join(m.value for m in donde.markdown)
+
+
+def _clic(at, clave):
+    next(b for b in at.button if str(b.key) == clave).click().run()
+    sin_errores(at)
+
+
+def test_por_responsable_trae_sus_ordenes_con_lineas_y_comentarios(libros):
+    at = _seccion()
+    md = _md(at.tabs[1])
+    assert "4300000455" in md and "Bomba" in md and "sin fecha del fabricante" in md
+
+
+def test_contenedores_de_ordenes_filtran_la_lista(libros):
+    at = _seccion()
+    claves = [str(b.key) for b in at.tabs[0].button if str(b.key).startswith("tbk")]
+    nombres = [str(b.label).split("\n\n")[0] for b in at.tabs[0].button if str(b.key) in claves]
+    assert nombres == ["Abiertas", "Sin despachar", "Backorder o parcial", "En camino", "Sin actualizar"]
+    todas = _md(at.tabs[0]).count('"tb-g tb-gO"')
+    _clic(at, claves[2])
+    md = _md(at.tabs[0])
+    n = int(str(next(b for b in at.button if str(b.key) == claves[2]).label).split("\n\n")[1])
+    assert md.count('"tb-g tb-gO"') == n < todas and "4300000455" in md
+    _clic(at, claves[2])
+    assert _md(at.tabs[0]).count('"tb-g tb-gO"') == todas, "el segundo toque lo quita"
+
+
+@pytest.mark.parametrize("pin,puede", [("1111", True), ("444444", True), ("2222", False)])
+def test_actualizar_orden_en_la_fila_solo_para_quien_escribe(libros, pin, puede):
+    at = _seccion(pin)
+    assert bool([b for b in at.tabs[0].button if str(b.label) == "Actualizar orden"]) == puede
+
+
+def test_actualizar_orden_desde_la_fila_guarda_el_comentario(libros):
+    at = _seccion()
+    hoja = libros.ORDENES.hoja("Órdenes")
+    antes = dict(hoja.celdas)
+    fila = next(f for (f, c), v in antes.items() if oc._texto(v) == "4300000455")
+    next(b for b in at.tabs[0].button if str(b.label) == "Actualizar orden" and "4300000455" in str(b.key)).click().run()
+    sin_errores(at)
+    at.tabs[0].text_area[0].set_value("Urgente para Taller").run()
+    next(b for b in at.tabs[0].button if str(b.label) == "Guardar cambios").click().run()
+    sin_errores(at)
+    cambiadas = {k for k in set(antes) | set(hoja.celdas) if antes.get(k) != hoja.celdas.get(k)}
+    assert "Urgente para Taller" in [hoja.celdas.get(k) for k in cambiadas] and {f for f, _ in cambiadas} == {fila}
+    assert not at.tabs[0].text_area, "al guardar se cierra el formulario"
 
 
 def test_falla_del_sheet_de_ordenes_no_tumba_la_app(libros):
@@ -406,115 +432,50 @@ def test_falla_del_sheet_de_ordenes_no_tumba_la_app(libros):
 
 # ------------------------------------------------------------ camino por puntos en las tablas de líneas
 def _puntos(h):
-    """Estados de los 6 puntos de UNA celda de ruta, en orden."""
+    """Los 6 puntos de la ruta pequeña, en orden: V verde, A ámbar, - gris (los mismos colores de trazabilidad)."""
     import re
-    return re.findall(r'class="rp (\w+)"', h)
+    import trazabilidad as tz
+    color = {tz._COLOR_MINI["ok"][0]: "V", tz._COLOR_MINI["amb"][1]: "A"}
+    return "".join(color.get(b, color.get(a, "-")) for a, b in re.findall(r'<circle [^>]*fill="(.*?)" stroke="(.*?)"', h))
 
 
-def test_ruta_linea_estados_y_etiqueta():
-    assert _puntos(oc._ruta_linea("DESPACHADO")) == ["ok", "ok", "act", "pend", "pend", "pend"]
-    h = oc._ruta_linea("DESPACHADO")
-    assert '<div class="oc-rl">Despachada</div>' in h
-    assert h.count('class="rc ok"') == 2 and h.count('class="rc"') == 3, "el hilo verde llega hasta el punto actual"
-    assert _puntos(oc._ruta_linea("COLOCADA")) == ["act", "pend", "pend", "pend", "pend", "pend"]
-    assert _puntos(oc._ruta_linea("EN PUERTO")) == ["ok", "ok", "ok", "ok", "act", "pend"]
-    assert _puntos(oc._ruta_linea("COMPLETO")) == ["ok", "ok", "ok", "ok", "ok", "act"]
-
-
-def test_ruta_linea_backorder_en_ambar_y_sin_estatus_en_gris():
-    h = oc._ruta_linea("BACKORDER")
-    assert _puntos(h) == ["ok", "bo", "pend", "pend", "pend", "pend"]
-    assert '<div class="oc-rl bo">Backorder</div>' in h
-    h = oc._ruta_linea("")
-    assert _puntos(h) == ["pend"] * 6 and '<div class="oc-rl sin">Sin estatus</div>' in h and "rc ok" not in h
-
-
-def test_tabla_de_lineas_trae_el_camino_la_leyenda_y_todo_centrado(ses):
-    d = oc.construir(_t(ses), HOY())
-    l = d["lineas"]
-    h = oc._tabla_lineas(l)
-    assert h.count('<td class="ruta">') == len(l), "una ruta por línea, en lugar de la etiqueta de estatus"
-    assert "oc-chip" not in h
-    assert h.startswith('<div class="oc-ley">') and "Camino de la mercancía" in h
-    for _, nombre in oc.ETAPAS:
-        assert nombre in h.split("<table")[0], "la leyenda nombra las 6 etapas"
-    # en la ficha la leyenda sobra (ya está el recorrido grande), pero cada línea conserva su ruta
-    hf = oc._tabla_lineas(l[l.Doc == "4300000448"], con_orden=False)
-    assert "oc-ley" not in hf and hf.count('<td class="ruta">') == 2
-    css = oc._CSS
-    assert ".oc-t th { color:#fff;" in css and "text-align:center; vertical-align:middle" in css
-    assert ".oc-t td.n { font-variant-numeric:tabular-nums; }" in css and "text-align:right" not in css
-    assert "linear-gradient(90deg,#2E86DE,#17A2B8)" in css
+def test_ruta_de_una_linea_llega_hasta_su_etapa():
+    ruta = lambda e: _puntos(oc._mini(oc._rango_etapa(e), e == "BACKORDER"))
+    assert ruta("COLOCADA") == "V-----"
+    assert ruta("DESPACHADO") == "VVV---"
+    assert ruta("EN PUERTO") == "VVVVV-"
+    assert ruta("BACKORDER") == "VA----"
+    assert ruta("") == "------"
+    assert oc._estatus_linea("DESPACHADO")[0] == "Despachada"
+    assert oc._estatus_linea("BACKORDER") == ("Backorder", "tb-ambar")
+    assert oc._estatus_linea("SIN ESTATUS") == ("Sin estatus", "tb-gris")
+    assert _puntos(oc._mini_orden(["DESPACHADO", "BACKORDER"])) == "VA----", "la más atrasada manda"
 
 
 def _lin(estatus, eta):
     return pd.DataFrame({"Estatus": estatus, "ETA": eta})
 
 
-def test_chip_eta_dice_cuantas_lineas_tienen_fecha_y_el_rango():
+def test_eta_de_la_orden_dice_cuantas_lineas_tienen_fecha_y_el_rango():
     f = date
     # una sola fecha en 1 de 7 líneas (el caso real de la 4100003641): no puede parecer que vale para toda la orden
-    h = oc._chip_eta(_lin(["DESPACHADO"] * 7, [f(2026, 11, 27)] + [None] * 6))
-    assert h == '<span class="oc-eta">🛬 Próx. ETA 27/11/2026 · 1 de 7 líneas</span>'
+    assert oc._texto_eta(_lin(["DESPACHADO"] * 7, [f(2026, 11, 27)] + [None] * 6)) == "27 nov 2026 (1 de 7)"
     # todas las líneas con la misma fecha: sin sufijo
-    assert oc._chip_eta(_lin(["DESPACHADO"] * 2, [f(2026, 11, 27)] * 2)) == '<span class="oc-eta">🛬 ETA 27/11/2026</span>'
-    # fechas distintas: primera → última (la última es cuándo termina de llegar todo) y cobertura
-    h = oc._chip_eta(_lin(["DESPACHADO"] * 3, [f(2026, 11, 27), f(2027, 1, 15), None]))
-    assert h == '<span class="oc-eta">🛬 ETA 27/11/2026 → 15/01/2027 · 2 de 3 líneas</span>'
-    # sin fechas: ámbar solo si hay algo en camino; con líneas aún sin despachar no se dibuja nada
-    assert "oc-eta sin" in oc._chip_eta(_lin(["EN PUERTO", "COLOCADA"], [None, None]))
-    assert oc._chip_eta(_lin(["COLOCADA", "BACKORDER"], [None, None])) == ""
-    assert oc._chip_eta(_lin([], [])) == ""
+    assert oc._texto_eta(_lin(["DESPACHADO"] * 2, [f(2026, 11, 27)] * 2)) == "27 nov 2026"
+    # fechas distintas: primera a última (la última es cuándo termina de llegar todo) y cobertura
+    assert oc._texto_eta(_lin(["DESPACHADO"] * 3, [f(2026, 11, 27), f(2027, 1, 15), None])) == "27 nov 2026 a 15 ene 2027 (2 de 3)"
+    # sin fechas: se avisa solo si hay algo en camino
+    assert oc._texto_eta(_lin(["EN PUERTO", "COLOCADA"], [None, None])) == "sin fecha"
+    assert oc._texto_eta(_lin(["COLOCADA", "BACKORDER"], [None, None])) == ""
+    assert oc._texto_eta(_lin([], [])) == ""
 
 
-def test_chips_de_la_ficha_solo_dibujan_lo_que_tiene_dato():
-    o = pd.Series({"Responsable": "Daniel Mojica", "Solicitantes": "Yokaira Martes",
-                   "Recepcion": date(2026, 7, 20), "Colocacion": date(2026, 7, 21)})
-    h = oc._chips_ficha(o)
-    for txt in ("👤 Resp. <b>Daniel Mojica</b>", "🙋 Solicita <b>Yokaira Martes</b>", "🗓️ Solicitada <b>20/07/2026</b>",
-                "📝 Colocada <b>21/07/2026</b>"):
-        assert txt in h
-    assert not any(k in h for k in ("Puerto", "Almacén", "Transporte", "Actualizado", "sin dato", "sin sello"))
-    o2 = pd.Series({"Responsable": "Ana", "Solicitantes": "", "Recepcion": None, "Colocacion": None})
-    assert oc._chips_ficha(o2).count("oc-chp") == 1
+def test_backorder_dice_lo_mismo_en_el_total_y_por_responsable(libros):
+    """El contenedor cuenta también las órdenes despachadas en parte (decisión #37): nunca dice solo «Backorder»."""
+    at = _seccion()
+    nombres = [str(b.label).split("\n\n")[0] for b in at.button if "\n\n" in str(b.label)]
+    assert "Backorder o parcial" in nombres and "Backorder" not in nombres
 
-
-def test_medidor_dibuja_el_porcentaje_y_no_se_pasa_de_100():
-    assert ">53%</text>" in oc._medidor(53) and "despachado</text>" in oc._medidor(53)
-    arco = lambda p: float(oc._medidor(p).split('stroke-dasharray="')[1].split()[0])
-    assert arco(0) == 0 and arco(100) > arco(53) > arco(10)
-
-
-def test_ficha_completa_arma_cabecera_camino_chips_y_tabla_con_almacen(ses, monkeypatch):
-    d = oc.construir(_t(ses), HOY())
-    salida = []
-    monkeypatch.setattr(oc.st, "markdown", lambda h, **k: salida.append(h))
-    oc._ficha(d["ordenes"][d["ordenes"].Doc == "4300000448"].iloc[0], d["lineas"][d["lineas"].Doc == "4300000448"])
-    ficha, tabla = salida
-    assert ficha.index("oc-fh") < ficha.index("oc-gauge") < ficha.index("oc-flow") < ficha.index("oc-chips")
-    assert "oc-eta" in ficha.split("oc-fh")[1].split("oc-j")[0], "el ETA va en la cabecera, junto al estado"
-    assert "oc-barra" not in ficha and "oc-tiles" not in ficha and "unidades despachadas (" not in ficha
-    assert "<th>Almacén</th>" in tabla and "<th>Puerto</th>" in tabla and "<th>Transportista</th>" in tabla
-
-
-def test_tarjeta_por_responsable_dice_lo_mismo_que_la_tarjeta_del_total_y_sin_mayusculas_sueltas(libros):
-    """«Backorder / parcial» cuenta también las órdenes despachadas en parte (decisión #37): la tarjeta de cada
-    responsable decía solo «Backorder» y no cuadraba con la ficha («Despachado parcial», 0 líneas en backorder).
-    Además las etiquetas de las cifras de la ficha y de la tarjeta van en minúscula normal, como el resto del texto."""
-    at = abrir_app("1111", ordenes=True)
-    ir(at, "Órdenes de compra")
-    md = " ".join(m.value for m in at.markdown)
-    assert md.count("<span>Backorder / parcial</span>") >= 1 and "<span>Backorder</span>" not in md
-    assert "Backorder / parcial" in md
-    css = oc._CSS
-    assert ".oc-cf .k { font-size:0.8rem; font-weight:700; }" in css
-    assert "text-transform:uppercase" not in css.split(".oc-mini span")[1].split("}")[0]
-    assert "text-transform:uppercase" not in css.split(".oc-cf .k")[1].split("}")[0]
-
-
-def test_orden_de_compra_no_deja_mayusculas_sueltas_en_su_css():
-    """Etiquetas, tarjetas y encabezados de tabla van en minúscula normal; antes solo algunas iban en MAYÚSCULAS."""
-    assert "text-transform:uppercase" not in oc._CSS
 
 # ------------------------------------------------------------ una pestaña por responsable
 @pytest.fixture
@@ -640,14 +601,14 @@ def test_sin_pestana_de_responsable_ni_desglose_no_es_excepcion(ses2):
     assert r["error"] is None and r["faltan"] and "Juan de Dios" in r["sin_hoja"]
 
 
-def test_no_parte_se_ve_en_la_tabla_de_lineas_y_se_puede_buscar(ses2):
+def test_no_parte_se_ve_en_las_lineas_y_se_puede_buscar(ses2):
     """El «No. Parte» que el responsable llena en su pestaña se leía pero nunca se dibujaba."""
     d = oc.construir(_t(ses2), HOY())
     l = d["lineas"]
-    assert "NParte" in l.columns and l[l.Doc == "4100003641"].set_index("Pos").loc["10", "NParte"] == "P-141132"
-    h = oc._tabla_lineas(l[l.Doc == "4100003641"], con_orden=False)
-    assert "<th>No. Parte</th>" in h and ">P-141132</td>" in h
-    assert h.index("<th>Material</th>") < h.index("<th>Mat. antiguo</th>") < h.index("<th>No. Parte</th>") < h.index("<th>Descripción</th>")
+    r = l[(l.Doc == "4100003641") & (l.Pos == "10")]
+    assert r.iloc[0]["NParte"] == "P-141132"
+    assert "parte P-141132</small>" in oc._lista_lineas(r)
+    assert "No. Parte</small>P-141132" in oc._html_linea(next(r.itertuples()))
     o = d["ordenes"].set_index("Doc")
     assert oc._norm("P-141132") in o.loc["4100003641", "Haystack"], "la búsqueda de la Vista general encuentra el No. Parte"
 
@@ -688,25 +649,22 @@ def test_pendiente_escrito_como_comentario_no_se_borra(ses2):
 
 
 def test_vista_general_muestra_los_comentarios_de_las_lineas(ses2):
-    """La Vista general solo leía el comentario de la orden (pestaña Órdenes) y dejaba en «—» lo que el Desglose sí mostraba."""
+    """La Vista general solo leía el comentario de la orden (pestaña Órdenes) y callaba lo que el Desglose sí mostraba."""
     _poner_coment(ses2, "Daniel Mojica", 2, "Pendiente")
     _poner_coment(ses2, "Daniel Mojica", 3, "Viene de camino")
     _poner_coment(ses2, "Daniel Mojica", 4, "Viene de camino")   # repetido: sale una vez
     d = oc.construir(_t(ses2), HOY())
     o = d["ordenes"].set_index("Doc")
     assert o.loc["4100003641", "ComentLineas"] == "Pendiente · Viene de camino"
-    h = oc._tabla_ordenes(d["ordenes"][d["ordenes"].Doc == "4100003641"])
-    assert "Pendiente · Viene de camino</td>" in h
-    sin = oc._tabla_ordenes(d["ordenes"][d["ordenes"].Doc == "4300000457"])
-    assert sin.rstrip().endswith('<td class="v c">—</td></tr></tbody></table></div>')
+    assert "Comentarios de las líneas: <b>Pendiente · Viene de camino</b>" in _detalle(ses2, "4100003641")
+    assert "Comentario" not in _detalle(ses2, "4300000457")
 
 
 def test_vista_general_junta_comentario_de_la_orden_con_el_de_las_lineas(ses2):
     _poner_coment(ses2, "Daniel Mojica", 2, "Pendiente")
     ses2.ORDENES.hoja("Órdenes").celdas[(2, 6)] = "Urgente para Taller"
-    d = oc.construir(_t(ses2), HOY())
-    h = oc._tabla_ordenes(d["ordenes"][d["ordenes"].Doc == "4100003641"])
-    assert "Urgente para Taller · Pendiente</td>" in h
+    h = _detalle(ses2, "4100003641")
+    assert "Comentario para Taller: <b>Urgente para Taller</b>" in h and "Comentarios de las líneas: <b>Pendiente</b>" in h
 
 
 def test_resumen_de_comentarios_corta_en_tres_y_dice_cuantos_mas():

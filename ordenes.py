@@ -41,7 +41,6 @@ from __future__ import annotations
 
 import hashlib
 import io
-import math
 import re
 import threading
 from datetime import date, datetime
@@ -56,10 +55,12 @@ from gspread.utils import rowcol_to_a1
 
 import sheets_io as sio
 from sheets_io import (
-    EMPRESA_ANTILLANA, EMPRESA_MOTOR_IBERICO, EMPRESA_TECNICARIBE, EPOCH_SHEETS, _codigo_api, _con_reintento,
+    EMPRESA_ANTILLANA, EMPRESA_MOTOR_IBERICO, EMPRESA_TECNICARIBE, EPOCH_SHEETS, MESES_ES_CORTO, _codigo_api, _con_reintento,
     _norm, _norm_encabezado, a_numero, ahora_rd, hoy_rd, parsear_fecha,
 )
 from ui_encabezado import avisar_tras_recarga, encabezado_html, recordar_filtro, restaurar_filtro
+import trazabilidad as tz
+import ui_tablero as tb
 
 NOMBRE_SECCION = "Órdenes de compra"
 PESTANA_ORDENES = "Órdenes"
@@ -72,8 +73,7 @@ CATEGORIA_LOG = "Órdenes de compra"
 DIAS_SIN_ACTUALIZAR = 7          # más de 7 días sin actualizar: rojo
 MAX_FILAS = 5000                 # tope de filas que la app lee por pestaña
 TTL = 120                        # igual que Taller / Entrega Provisional
-MAX_BOTONES_TARJETA = 40         # números de orden clicables por responsable
-MAX_FILAS_TABLA = 300            # filas que se dibujan por tabla (la descarga CSV trae todas)
+MAX_LINEAS_FILA = 60             # líneas que se dibujan dentro de la fila de una orden (Desglose y el CSV traen todas)
 
 # ---------------------------------------------------------------------------
 # COLUMNAS: (clave interna, encabezado canónico, alias aceptados). Se comparan sin acentos,
@@ -1198,227 +1198,20 @@ def plantilla_excel() -> bytes:
 # ---------------------------------------------------------------------------
 # PRESENTACIÓN
 # ---------------------------------------------------------------------------
-_CSS = (
-    "<style>"
-    ".oc-k { display:grid; grid-template-columns:repeat(5,1fr); gap:14px; margin:6px 0 14px; }"
-    ".oc-k > div { color:#fff; border-radius:14px; min-height:92px; display:flex; flex-direction:column;"
-    " align-items:center; justify-content:center; padding:14px 10px; text-align:center;"
-    " box-shadow:0 2px 8px rgba(17,24,39,0.12); }"
-    ".oc-k .e { font-size:0.82rem; font-weight:700; opacity:0.95; }"
-    ".oc-k .n { font-size:1.9rem; font-weight:800; line-height:1.1; margin-top:6px; }"
-    ".oc-k .s { font-size:0.7rem; opacity:0.9; margin-top:4px; }"
-    ".oc-res { background:#F8FAFC; border:1px solid #E5E7EB; border-left:4px solid #0C447C; border-radius:10px;"
-    " padding:10px 14px; font-size:0.9rem; color:#1F2937; margin:8px 0 12px; text-align:center; }"
-    ".oc-res b { color:#0C447C; } .oc-res .r { color:#B91C1C; font-weight:700; }"
-    ".oc-wrap { overflow-x:auto; margin:6px 0 10px; }"
-    ".oc-t { width:100%; border-collapse:separate; border-spacing:0; background:#fff; border:1px solid #E5E7EB;"
-    " border-radius:12px; overflow:hidden; font-size:0.84rem; box-shadow:0 1px 4px rgba(17,24,39,0.06); }"
-    ".oc-t thead tr { background:linear-gradient(90deg,#2E86DE,#17A2B8); }"
-    ".oc-t th { color:#fff; font-size:0.8rem; padding:13px 12px;"
-    " text-align:center; vertical-align:middle; font-weight:700; white-space:nowrap; }"
-    ".oc-t td { padding:11px 12px; border-top:1px solid #EEF2F6; text-align:center; vertical-align:middle;"
-    " color:#111827; line-height:1.35; }"
-    ".oc-t tbody tr:nth-child(even) { background:#FBFCFE; }"
-    ".oc-t tbody tr:hover { background:#EFF6FF; }"
-    ".oc-t td.oc { font-weight:800; color:#0C447C; white-space:nowrap; }"
-    ".oc-t td.n { font-variant-numeric:tabular-nums; }"
-    ".oc-t td.c { text-align:center; } .oc-t td.s { color:#6B7280; max-width:320px; }"
-    ".oc-t td.ruta { padding:9px 14px; min-width:190px; }"
-    ".oc-rw { display:flex; flex-direction:column; align-items:center; gap:6px; }"
-    ".oc-ruta { display:inline-flex; align-items:center; }"
-    ".oc-ruta .rp { flex:none; width:15px; height:15px; box-sizing:border-box; border-radius:50%; background:#fff;"
-    " border:2px solid #CBD5E1; }"
-    ".oc-ruta .rc { flex:none; width:13px; height:3px; background:#E2E8F0; }"
-    ".oc-ruta .rc.ok { background:#16A34A; }"
-    ".oc-ruta .rp.ok { background:#16A34A; border-color:#16A34A; }"
-    ".oc-ruta .rp.act { background:#2563EB; border-color:#2563EB; box-shadow:0 0 0 4px rgba(37,99,235,0.22); }"
-    ".oc-ruta .rp.bo { background:#F59E0B; border-color:#F59E0B; box-shadow:0 0 0 4px rgba(245,158,11,0.25); }"
-    ".oc-rl { font-size:0.74rem; font-weight:800; color:#1D4ED8; white-space:nowrap; }"
-    ".oc-rl.bo { color:#B45309; } .oc-rl.sin { color:#9CA3AF; font-weight:600; }"
-    ".oc-ley { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:6px 8px; margin:8px 0 2px;"
-    " font-size:0.78rem; color:#374151; }"
-    ".oc-ley .s { background:#F1F5F9; border:1px solid #E2E8F0; border-radius:999px; padding:3px 11px; font-weight:700; }"
-    ".oc-ley i { font-style:normal; color:#9CA3AF; }"
-    ".oc-ley .k { display:inline-flex; align-items:center; gap:5px; margin-left:10px; color:#6B7280; }"
-    ".oc-ley .k u { display:inline-block; width:11px; height:11px; border-radius:50%; text-decoration:none; }"
-    ".oc-ley .k .g { background:#16A34A; } .oc-ley .k .a { background:#2563EB; } .oc-ley .k .m { background:#F59E0B; }"
-    ".oc-ley .k .p { background:#fff; border:2px solid #CBD5E1; box-sizing:border-box; }"
-    ".oc-t .rojo { color:#B91C1C; font-weight:700; } .oc-t .ambar { color:#B45309; font-weight:700; }"
-    ".oc-t .v { color:#9CA3AF; }"
-    ".oc-chip { display:inline-block; padding:3px 9px; border-radius:999px; font-size:0.72rem; font-weight:700;"
-    " white-space:nowrap; border:1px solid transparent; }"
-    ".e-col { background:#EEF2FF; color:#3730A3; border-color:#E0E7FF; }"
-    ".e-conf { background:#E0F2FE; color:#075985; border-color:#BAE6FD; }"
-    ".e-bo { background:#FEF3C7; color:#92400E; border-color:#FDE68A; }"
-    ".e-des { background:#E8F1FC; color:#1D5FA8; border-color:#CFE2F8; }"
-    ".e-pto { background:#F3E8FF; color:#6B21A8; border-color:#E9D5FF; }"
-    ".e-par { background:#DCFCE7; color:#166534; border-color:#BBF7D0; }"
-    ".e-comp { background:#F3F4F6; color:#374151; border-color:#E5E7EB; }"
-    ".oc-emp { display:inline-block; padding:3px 9px; border-radius:8px; font-size:0.74rem; font-weight:700;"
-    " border:1px solid transparent; white-space:nowrap; }"
-    ".emp-a { background:#E8F1FC; color:#1D5FA8; border-color:#CFE2F8; }"
-    ".emp-t { background:#E2F5F2; color:#0F766E; border-color:#C4EBE5; }"
-    ".emp-m { background:#FCEFD9; color:#9A5B0B; border-color:#F6DDB4; }"
-    ".oc-ficha { border:1px solid #E5E7EB; border-left:5px solid #2E86DE; border-radius:12px; padding:16px 20px;"
-    " margin:10px 0 14px; background:#fff; }"
-    ".oc-fh { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;"
-    " margin-bottom:6px; }"
-    ".oc-ft { font-size:1.3rem; font-weight:800; color:#0C447C; } .oc-ft span { font-weight:600; color:#374151;"
-    " font-size:1rem; }"
-    ".oc-etapas { display:flex; gap:8px; flex-wrap:wrap; margin:14px 0 6px; align-items:center; }"
-    ".oc-fr { display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end; }"
-    ".oc-eta { display:inline-block; padding:4px 12px; border-radius:999px; font-size:0.8rem; font-weight:700;"
-    " background:#E0F2FE; color:#075985; border:1px solid #BAE6FD; white-space:nowrap; }"
-    ".oc-eta.sin { background:#FEF3C7; color:#92400E; border-color:#FDE68A; }"
-    ".oc-j { display:flex; flex-wrap:wrap; align-items:center; gap:14px 26px; margin:6px 0 4px; }"
-    ".oc-gauge { flex:none; width:250px; height:auto; }"
-    ".oc-cifras { flex:none; display:grid; grid-template-columns:repeat(2,minmax(128px,1fr)); gap:10px; }"
-    ".oc-cf { border-radius:12px; padding:9px 16px; }"
-    ".oc-cf .k { font-size:0.8rem; font-weight:700; }"
-    ".oc-cf .b { font-size:1.7rem; font-weight:800; line-height:1.15; }"
-    ".oc-cf .u { font-size:0.7rem; font-weight:600; opacity:0.85; }"
-    ".oc-cf.c-ped { background:#EFF6FF; color:#1E40AF; } .oc-cf.c-des { background:#ECFDF5; color:#15803D; }"
-    ".oc-cf.c-pen { background:#FFFBEB; color:#B45309; } .oc-cf.c-lin { background:#F5F3FF; color:#5B21B6; }"
-    ".oc-chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; padding-top:12px;"
-    " border-top:1px solid #EEF2F6; }"
-    ".oc-chp { background:#EEF4FB; border:1px solid #D6E4F5; border-radius:999px; padding:5px 13px;"
-    " font-size:0.84rem; font-weight:600; color:#1F2937; white-space:nowrap; }"
-    ".oc-chp b { font-weight:800; }"
-    ".oc-flow { display:flex; flex:1 1 540px; min-width:0; margin:0; padding:0; }"
-    ".oc-fs { flex:1; min-width:84px; text-align:center; padding:0 4px; }"
-    ".oc-fs .who { min-height:34px; display:flex; align-items:flex-end; justify-content:center; margin-bottom:6px; }"
-    ".oc-flow.sq .who { min-height:0; margin:0; }"
-    ".oc-who { display:inline-flex; align-items:center; gap:6px; background:#0C447C; color:#fff; border-radius:999px;"
-    " padding:3px 11px 3px 4px; font-size:0.74rem; font-weight:700; }"
-    ".oc-who i { font-style:normal; width:22px; height:22px; border-radius:50%; background:#fff; color:#0C447C;"
-    " display:flex; align-items:center; justify-content:center; font-size:0.68rem; font-weight:800; }"
-    ".oc-fs .nm { font-size:0.82rem; font-weight:800; color:#0F172A; letter-spacing:0.01em; }"
-    ".oc-fs.pend .nm { color:#9CA3AF; }"
-    ".oc-fs .nd { position:relative; height:34px; margin-top:6px; }"
-    ".oc-fs:not(:first-child) .nd::before { content:''; position:absolute; top:calc(50% - 2px); left:-50%; width:100%;"
-    " height:4px; border-radius:2px; background:#E5E7EB; }"
-    ".oc-fs.ok .nd::before, .oc-fs.ok + .oc-fs.act .nd::before, .oc-fs.act + .oc-fs.act .nd::before"
-    " { background:linear-gradient(90deg,#22C55E,#16A34A); }"
-    ".oc-dot { position:absolute; z-index:1; left:50%; top:50%; transform:translate(-50%,-50%); width:30px; height:30px;"
-    " border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:0.95rem; background:#fff;"
-    " border:2px dashed #D1D5DB; color:#9CA3AF; }"
-    ".oc-fs.pend .oc-dot { opacity:0.55; filter:grayscale(1); }"
-    ".oc-fs.ok .oc-dot { background:linear-gradient(135deg,#4ADE80,#16A34A); border:2px solid #fff; color:#fff;"
-    " font-weight:800; box-shadow:0 2px 8px rgba(22,163,74,0.35); }"
-    ".oc-fs.act .oc-dot { background:linear-gradient(135deg,#60A5FA,#2563EB); border:2px solid #fff;"
-    " box-shadow:0 0 0 0 rgba(37,99,235,0.5); animation:oc-pulso 2s infinite; }"
-    "@keyframes oc-pulso { 0% { box-shadow:0 0 0 0 rgba(37,99,235,0.45); } 70% { box-shadow:0 0 0 14px rgba(37,99,235,0); }"
-    " 100% { box-shadow:0 0 0 0 rgba(37,99,235,0); } }"
-    ".oc-fs .ct { margin-top:4px; white-space:nowrap; font-size:0.76rem; font-weight:700; color:#1D4ED8; }"
-    ".oc-fs .ct small { display:inline; font-weight:600; color:#1D4ED8; font-size:0.76rem; }"
-    ".oc-fs .ct small::before { content:\" · \"; }"
-    ".oc-fs.ok .ct { color:#15803D; } .oc-fs.pend .ct { color:#C4C9D1; font-weight:600; }"
-    ".oc-nota { background:#FFFBEB; border:1px solid #FDE68A; border-left:4px solid #F0B90B; border-radius:10px;"
-    " padding:9px 14px; font-size:0.88rem; margin-top:10px; }"
-    ".oc-av { width:42px; height:42px; border-radius:50%; background:#0C447C; color:#fff; font-weight:800;"
-    " display:flex; align-items:center; justify-content:center; flex:none; }"
-    ".oc-ch { display:flex; gap:12px; align-items:center; margin-bottom:10px; }"
-    ".oc-nom { font-weight:800; font-size:1.02rem; } .oc-rol { font-size:0.76rem; color:#6B7280; }"
-    ".oc-mini { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:10px; }"
-    ".oc-mini div { background:#F8FAFC; border:1px solid #EEF2F6; border-radius:10px; padding:6px; text-align:center; }"
-    ".oc-mini b { display:block; font-size:1.25rem; } .oc-mini span { font-size:0.74rem; color:#6B7280; }"
-    ".oc-mini .a { color:#B45309; } .oc-mini .r { color:#B91C1C; }"
-    "div[class*='st-key-oc_old_'] button { border-color:#FCA5A5 !important; background:#FEF2F2 !important;"
-    " color:#991B1B !important; }"
-    "div[class*='st-key-oc_old_'] button p { color:#991B1B !important; font-weight:700; }"
-    "@media (max-width:900px) { .oc-k { grid-template-columns:repeat(2,1fr); } }"
-    "</style>"
-)
-_CLASE_EST = {"COLOCADA": "e-col", "CONFIRMADA": "e-conf", "BACKORDER": "e-bo", "DESPACHADO": "e-des",
-              "EN TRÁNSITO": "e-des", "EN PUERTO": "e-pto", "COMPLETO": "e-comp", "CANCELADO": "e-comp"}
+def _hay(d) -> bool:
+    return d is not None and not pd.isna(d)
 
 
 def _fd(d) -> str:
-    return "—" if d is None or (not isinstance(d, (date, datetime)) and pd.isna(d)) else f"{d.day:02d}/{d.month:02d}/{d.year}"
+    return f"{d.day:02d} {MESES_ES_CORTO[d.month]} {d.year}" if _hay(d) else ""
 
 
-def _chip_derivado(d: str) -> str:
-    base = d.replace(" parcial", "")
-    if d == "Despacho parcial" or d.endswith(" parcial"):
-        clase = "e-par"
-    elif d == "En camino":
-        clase = "e-des"
-    else:
-        clase = _CLASE_EST.get(base.upper().replace("EN TRANSITO", "EN TRÁNSITO"), "e-comp")
-    return f'<span class="oc-chip {clase}">{_esc(d)}</span>'
+def _ordenes_txt(n: int) -> str:
+    return f"{n} orden" if n == 1 else f"{n} órdenes"
 
 
-def _chip_emp(e: str) -> str:
-    if not e:
-        return '<span class="v">—</span>'
-    clase = "emp-t" if "tecni" in _norm(e) else "emp-m" if "motor" in _norm(e) else "emp-a"
-    return f'<span class="oc-emp {clase}">{_esc(e)}</span>'
-
-
-def _celda(x, clase: str = "") -> str:
-    vacio = x is None or x == "" or (isinstance(x, float) and pd.isna(x))
-    return '<td class="v c">—</td>' if vacio else f'<td class="{clase}">{x if clase.endswith("raw") else _esc(str(x))}</td>'
-
-
-def _dias_html(dias, sin_sello: bool = False) -> str:
-    if dias is None or pd.isna(dias):
-        return '<span class="v">—</span>'
-    d = int(dias)
-    txt = "hoy" if d == 0 else f"hace {d} d"
-    if sin_sello:
-        txt += "*"
-    clase = "rojo" if es_viejo(d) else ("ambar" if d >= DIAS_SIN_ACTUALIZAR - 2 else "")
-    return f'<span class="{clase}">{txt}</span>'
-
-
-def _tabla_ordenes(df: pd.DataFrame) -> str:
-    cab = ["No. Orden", "Proveedor", "Factura", "Recepción", "Colocación", "Estatus", "Responsable", "Empresa", "ETA",
-           "Actualizado", "Líneas", "Comentarios"]
-    filas = []
-    for r in df.head(MAX_FILAS_TABLA).itertuples():
-        filas.append(
-            "<tr>" + f'<td class="oc">{_esc(r.Doc)}</td>' + _celda(r.Proveedor) + _celda(r.Facturas)
-            + _celda(_fd(r.Recepcion) if r.Recepcion else "") + _celda(_fd(r.Colocacion) if r.Colocacion else "")
-            + f"<td>{_chip_derivado(r.Derivado)}</td>" + _celda(r.Responsable)
-            + f"<td>{_chip_emp(r.Empresa)}</td>" + _celda(_fd(r.ETA) if r.ETA else "")
-            + f"<td>{_dias_html(r.Dias, r.SinSello)}</td>"
-            + f'<td class="c">{r.Abiertas}/{r.Lineas}</td>'
-            + _celda(" · ".join(x for x in (r.Comentario, r.ComentLineas) if x), "s") + "</tr>")
-    return ('<div class="oc-wrap"><table class="oc-t"><thead><tr>' + "".join(f"<th>{c}</th>" for c in cab)
-            + "</tr></thead><tbody>" + "".join(filas) + "</tbody></table></div>")
-
-
-def _tabla_lineas(df: pd.DataFrame, con_orden: bool = True) -> str:
-    cab = (["No. Orden"] if con_orden else []) + ["Pos.", "Material", "Mat. antiguo", "No. Parte", "Descripción", "Pedida",
-                                                 "Despachada", "Pendiente", "Estatus", "Transportista", "Embarque",
-                                                 "ETA", "Puerto", "Almacén", "Solicitante", "Cliente", "Comentario"]
-    filas = []
-    for r in df.head(MAX_FILAS_TABLA).itertuples():
-        rojo = r.Pend is not None and not pd.isna(r.Pend) and r.Pend > 0 and (r.Estatus in AVANZADOS or r.Estatus == "BACKORDER")
-        filas.append(
-            "<tr>" + (f'<td class="oc">{_esc(r.Doc)}</td>' if con_orden else "") + f'<td class="c">{_esc(r.Pos)}</td>'
-            + _celda(r.Material) + _celda(r.MatAnt) + _celda(r.NParte) + _celda(r.Texto)
-            + f'<td class="n">{_cant(r.Pedida)}</td><td class="n">{_cant(r.Desp)}</td>'
-            + f'<td class="n {"rojo" if rojo else ""}">{_cant(r.Pend)}</td>'
-            + f'<td class="ruta">{_ruta_linea(r.Estatus)}</td>' + _celda(r.Transp) + _celda(_fd(r.Embarque) if r.Embarque else "")
-            + _celda(_fd(r.ETA) if r.ETA else "") + _celda(r.Puerto) + _celda(r.Almacen) + _celda(r.Solicitante)
-            + _celda(r.Cliente)
-            + _celda(r.Coment, "s") + "</tr>")
-    # La leyenda solo va en las listas de varias órdenes: la ficha ya trae el recorrido grande arriba.
-    return ((_leyenda_ruta() if con_orden else "")
-            + '<div class="oc-wrap"><table class="oc-t"><thead><tr>' + "".join(f"<th>{c}</th>" for c in cab)
-            + "</tr></thead><tbody>" + "".join(filas) + "</tbody></table></div>")
-
-
-def _tarjetas_kpi(k: dict) -> str:
-    t = lambda color, e, n, s: (f'<div style="background:{color};"><div class="e">{e}</div><div class="n">{n}</div>'
-                                f'<div class="s">{s}</div></div>')
-    return ('<div class="oc-k">' + t("#0C447C", "Órdenes abiertas", k["abiertas"], "con líneas pendientes")
-            + t("#2E86DE", "Sin despachar", k["sin_despachar"], "colocadas o confirmadas")
-            + t("#B45309", "Backorder / parcial", k["backorder"], "con línea en espera")
-            + t("#17A2B8", "En camino", k["camino"], "despachadas, en tránsito o puerto")
-            + t("#B91C1C", f"Sin actualizar +{DIAS_SIN_ACTUALIZAR} d", k["viejas"], "Taller no sabe de ellas")
-            + "</div>")
+def _lineas_txt(n: int) -> str:
+    return f"{n} línea" if n == 1 else f"{n} líneas"
 
 
 def _encabezado(hora, libro: str = "") -> None:
@@ -1426,7 +1219,7 @@ def _encabezado(hora, libro: str = "") -> None:
     comprobar que este nombre es el del Sheet en el que se trabaja (el secret ORDENES_SHEET_ID decide cuál)."""
     sello = f"Sheet de órdenes «{libro}» leído a las " if libro else "Sheet de órdenes leído a las "
     sello += f"{hora.strftime('%I:%M %p').lstrip('0').lower()} (hora RD)"
-    st.markdown(encabezado_html(NOMBRE_SECCION, "taller", hoy_rd().year, sello, " · Compras internacionales"),
+    st.markdown(encabezado_html(NOMBRE_SECCION, "transito", hoy_rd().year, sello),
                 unsafe_allow_html=True)
 
 
@@ -1439,6 +1232,22 @@ def _filtro(etiqueta: str, opciones: list, clave: str, defecto=None):
     v = st.selectbox(etiqueta, opciones, key=clave)
     recordar_filtro(clave)
     return v
+
+
+def _limpiar(prefijo: str, valores: dict):
+    """on_click de «Limpiar»: `valores` = {clave: valor inicial}. Se asigna, no se borra: así el navegador
+    también vacía lo escrito."""
+    for clave, valor in valores.items():
+        st.session_state[clave] = valor
+        if clave.endswith("_q"):
+            continue
+        st.session_state[clave + "_ult"] = valor
+    st.session_state[f"{prefijo}_cont"] = ""
+
+
+def _cierre_filtros(prefijo: str, valores: dict):
+    st.button("Limpiar", key=f"{prefijo}_limpiar", on_click=_limpiar, args=(prefijo, valores))
+    st.markdown('<details class="tb-mas"><summary>Filtros</summary></details>', unsafe_allow_html=True)
 
 
 ETAPAS = [("COLOCADA", "Colocada"), ("CONFIRMADA", "Confirmada"), ("DESPACHADO", "Despachada"),
@@ -1456,224 +1265,251 @@ def _rango_etapa(est: str) -> int:
     return -1
 
 
-def _ruta_linea(est: str) -> str:
-    """Camino por puntos de UNA línea (mismas etapas y colores que el recorrido de la ficha): verde = ya pasó,
-    azul = está aquí, gris = falta. BACKORDER = punto ámbar en «Confirmada» (espera al proveedor).
-    Sin estatus: todo en gris."""
-    rango = _rango_etapa(est)
-    bo = est == "BACKORDER"
-    piezas = []
-    for i, (_, nombre) in enumerate(ETAPAS):
-        if i:
-            piezas.append(f'<span class="rc{" ok" if i <= rango else ""}"></span>')
-        estado = "pend" if rango < 0 or i > rango else ("ok" if i < rango else ("bo" if bo else "act"))
-        piezas.append(f'<span class="rp {estado}" title="{nombre}"></span>')
-    if bo:
-        etiqueta, clase = "Backorder", " bo"
-    elif rango >= 0:
-        etiqueta, clase = ETAPAS[rango][1], ""
-    else:
-        etiqueta, clase = _etq(est), " sin"
-    return (f'<div class="oc-rw"><div class="oc-ruta">{"".join(piezas)}</div>'
-            f'<div class="oc-rl{clase}">{_esc(etiqueta)}</div></div>')
+_ICONO_ETAPA = ("documento", "listo", "camion", "barco", "grua", "almacen")
+_COLOR_ETAPA = ("tb-gris", "tb-gris", "tb-azul", "tb-azul", "tb-verde", "tb-verde")
 
 
-def _leyenda_ruta() -> str:
-    """Cómo leer el camino por puntos: etapas en orden y qué significa cada color."""
-    pasos = '<i>›</i>'.join(f'<span class="s">{_ICONO_ETAPA[k]} {n}</span>' for k, n in ETAPAS)
-    return ('<div class="oc-ley"><b>Camino de la mercancía:</b> ' + pasos
-            + '<span class="k"><u class="g"></u>ya pasó</span><span class="k"><u class="a"></u>está aquí</span>'
-            + '<span class="k"><u class="m"></u>backorder</span><span class="k"><u class="p"></u>falta</span></div>')
+def _mini(rango: int, backorder: bool = False) -> str:
+    """La ruta en pequeño: verde hasta la etapa `rango`; ámbar si ahí espera al proveedor; -1 = todo gris."""
+    return tz.html_mini([(n, "amb" if i == rango and backorder else "ok" if i <= rango else "no", "", "")
+                         for i, (_, n) in enumerate(ETAPAS)])
 
 
-def _medidor(pct: int) -> str:
-    """Medidor semicircular con el % de unidades despachadas sobre las pedidas (líneas abiertas)."""
-    largo = math.pi * 110
-    return ('<svg class="oc-gauge" viewBox="0 0 260 150" role="img" aria-label="' + f"{pct}% despachado" + '">'
-            '<defs><linearGradient id="ocg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2E86DE"/>'
-            '<stop offset="1" stop-color="#17A2B8"/></linearGradient></defs>'
-            '<path d="M20 130 A110 110 0 0 1 240 130" fill="none" stroke="#EEF2F6" stroke-width="20" '
-            'stroke-linecap="round"/>'
-            f'<path d="M20 130 A110 110 0 0 1 240 130" fill="none" stroke="url(#ocg)" stroke-width="20" '
-            f'stroke-linecap="round" stroke-dasharray="{largo * pct / 100:.1f} {largo:.1f}"/>'
-            f'<text x="130" y="104" text-anchor="middle" font-size="54" font-weight="800" fill="#0C447C">{pct}%</text>'
-            '<text x="130" y="130" text-anchor="middle" font-size="15" font-weight="700" fill="#6B7280">'
-            'despachado</text></svg>')
+def _estatus_linea(est: str) -> tuple:
+    """(texto, clase de color) del estatus de una línea."""
+    if est == "BACKORDER":
+        return "Backorder", "tb-ambar"
+    r = _rango_etapa(est)
+    return (ETAPAS[r][1], _COLOR_ETAPA[r]) if r >= 0 else (_etq(est), "tb-gris")
 
 
-def _tarjetas_seguimiento(o: pd.Series, lineas: pd.DataFrame) -> str:
-    """Medidor del % despachado y cuatro cifras (pedidas, despachadas, pendientes, líneas). Se calcula sobre las
-    líneas ABIERTAS (las completas o canceladas no se muestran). Fechas, personas y ETA van en `_chips_ficha`
-    y `_chip_eta`; puerto, almacén y transportista están en la tabla de líneas."""
-    ped = float(lineas["Pedida"].fillna(0).sum()) if len(lineas) else 0.0
-    desp = float(lineas["Desp"].fillna(0).sum()) if len(lineas) else 0.0
-    pct = 0 if not ped else min(100, round(100 * desp / ped))
-    en_bo = int((lineas["Estatus"] == "BACKORDER").sum()) if len(lineas) else 0
+def _estatus_orden(o) -> str:
+    """Clase de color del estatus derivado de una orden."""
+    if o.Derivado == "Backorder" or "parcial" in o.Derivado:
+        return "tb-ambar"
+    if o.Derivado == "En camino":
+        return "tb-azul"
+    r = next((i for i, (_, n) in enumerate(ETAPAS) if o.Derivado in (n, _etq(ETAPAS[i][0]))), -1)
+    return _COLOR_ETAPA[r] if r >= 0 else "tb-gris"
+
+
+def _mini_orden(ests: list) -> str:
+    """La ruta de una orden llega hasta su línea más atrasada."""
+    rangos = [_rango_etapa(e) for e in ests]
+    menor = min(rangos) if rangos else -1
+    return _mini(menor, any(e == "BACKORDER" for e, r in zip(ests, rangos) if r == menor))
+
+
+def _ruta_orden(o, ests: list) -> str:
+    """Recorrido de la orden con lo que el Sheet sabe HOY: cuántas líneas hay en cada etapa. Verde = todas la pasaron."""
+    rangos = [_rango_etapa(e) for e in ests]
     cerradas = max(int(o.Lineas) - int(o.Abiertas), 0)
-
-    def t(clase, icono, k, valor, sub=""):
-        u = f'<div class="u">{_esc(sub)}</div>' if sub else ""
-        return f'<div class="oc-cf {clase}"><div class="k">{icono} {k}</div><div class="b">{valor}</div>{u}</div>'
-
-    return (_medidor(pct) + '<div class="oc-cifras">'
-            + t("c-ped", "📦", "Pedidas", _cant(ped))
-            + t("c-pen", "⏳", "Pendientes", _cant(o.PendUnid), f"{en_bo} línea(s) en backorder" if en_bo else "")
-            + t("c-des", "🚚", "Despachadas", _cant(desp))
-            + t("c-lin", "🧾", "Líneas", _cant(len(lineas)), f"{cerradas} cerrada(s) no se muestran" if cerradas else "")
-            + "</div>")
-
-
-def _chip_eta(lineas: pd.DataFrame) -> str:
-    """ETA de la orden para la cabecera. Una orden trae varias líneas con fechas distintas (o ninguna): un solo
-    «ETA» sin más parecería valer para toda la orden, así que se dice la primera, el rango y cuántas líneas tienen
-    fecha. Sin ETA y con algo ya en camino: aviso ámbar. Sin nada en camino no hay nada que avisar."""
-    n = len(lineas)
-    etas = [x for x in lineas["ETA"] if x is not None and not pd.isna(x)] if n else []
-    if not etas:
-        en_camino = n and lineas["Estatus"].isin(["DESPACHADO", "EN TRÁNSITO", "EN PUERTO"]).any()
-        return '<span class="oc-eta sin">🛬 ETA sin fecha</span>' if en_camino else ""
-    menor, mayor = min(etas), max(etas)
-    todas = len(etas) == n
-    if mayor != menor:
-        txt = f"ETA {_fd(menor)} → {_fd(mayor)}"
-    else:
-        txt = f"{'ETA' if todas else 'Próx. ETA'} {_fd(menor)}"
-    if not todas:
-        txt += f" · {len(etas)} de {n} líneas"
-    return f'<span class="oc-eta">🛬 {_esc(txt)}</span>'
-
-
-def _chips_ficha(o: pd.Series) -> str:
-    """Quién y cuándo, como etiquetas con icono. Lo que no tiene dato no se dibuja."""
-    c = [("👤", "Resp.", o.Responsable), ("🙋", "Solicita", o.Solicitantes),
-         ("🗓️", "Solicitada", _fd(o.Recepcion) if o.Recepcion else ""),
-         ("📝", "Colocada", _fd(o.Colocacion) if o.Colocacion else "")]
-    return ('<div class="oc-chips">' + "".join(f'<span class="oc-chp">{i} {k} <b>{_esc(str(v))}</b></span>'
-                                               for i, k, v in c if v) + "</div>")
-
-
-_ICONO_ETAPA = {"COLOCADA": "📝", "CONFIRMADA": "🤝", "DESPACHADO": "📦", "EN TRÁNSITO": "🚚", "EN PUERTO": "⚓",
-                "COMPLETO": "🏁"}
-
-
-def _quien(nombre: str) -> str:
-    """Chip con iniciales: quién hizo la etapa. Vacío si no se sabe."""
-    if not nombre:
-        return ""
-    ini = "".join(w[0] for w in nombre.split()[:2]).upper()
-    return f'<span class="oc-who"><i>{_esc(ini)}</i>{_esc(nombre)}</span>'
-
-
-def _seguimiento_html(o: pd.Series, lineas: pd.DataFrame, quien: dict | None = None) -> str:
-    """Tarjetas de resumen + recorrido de la orden con lo que el Sheet sabe HOY (estatus actual de cada línea).
-    `quien`: {clave de etapa: nombre} de quien hizo esa etapa; el Sheet no guarda cuándo pasó de una a otra."""
-    quien = quien or {}
-    rangos = [_rango_etapa(e) for e in lineas["Estatus"]] if len(lineas) else []
-    cerradas = max(int(o.Lineas) - int(o.Abiertas), 0)
-    minimo = min(rangos) if rangos else len(ETAPAS) - 1   # sin líneas abiertas: todo lo anterior a «Recibida» pasó
+    menor = min(rangos) if rangos else len(ETAPAS) - 1
     pasos = []
     for i, (clave, nombre) in enumerate(ETAPAS):
-        aqui = sum(1 for r in rangos if r == i) if clave != "COMPLETO" else cerradas
-        # act = hay líneas en esta etapa · ok = TODAS las líneas abiertas ya la pasaron · pend = aún no
-        estado = "act" if aqui else ("ok" if minimo > i else "pend")
-        enlas = lineas[[_rango_etapa(e) == i for e in lineas["Estatus"]]] if len(lineas) and clave != "COMPLETO" else None
-        if estado == "act":
-            uds = ""
-            if enlas is not None and len(enlas):
-                campo = "Pend" if i <= 1 else "Desp"
-                uds = f"<small>{_cant(enlas[campo].fillna(0).sum())} uds</small>"
-            cuenta = f"{aqui} línea(s){uds}"
-        else:
-            cuenta = "hecho" if estado == "ok" else "—"
-        punto = "✓" if estado == "ok" else _ICONO_ETAPA[clave]
-        pasos.append(f'<div class="oc-fs {estado}"><div class="who">{_quien(quien.get(clave, ""))}</div>'
-                     f'<div class="nm">{nombre}</div><div class="nd"><div class="oc-dot">{punto}</div></div>'
-                     f'<div class="ct">{cuenta}</div></div>')
-    return ('<div class="oc-j">' + _tarjetas_seguimiento(o, lineas)
-            + f'<div class="oc-flow{"" if any(quien.values()) else " sq"}">' + "".join(pasos) + "</div></div>")
+        aqui = cerradas if clave == "COMPLETO" else rangos.count(i)
+        en_espera = sum(1 for e in ests if e == "BACKORDER") if i == 1 else 0
+        texto = "" if not aqui else _lineas_txt(aqui) if not en_espera else "Backorder, " + _lineas_txt(aqui) if en_espera == aqui \
+            else f"{_lineas_txt(aqui)}, {en_espera} en backorder"
+        pasos.append((nombre, texto, "amb" if en_espera else "pend" if aqui else "ok" if menor > i else "no", _ICONO_ETAPA[i]))
+    return tz.html_ruta_libre(pasos)
 
 
-def _ficha(o: pd.Series, lineas: pd.DataFrame) -> None:
-    """Orden completa: % despachado, cifras, camino por etapas, ETA y chips con quién y cuándo."""
-    nota = (f'<div class="oc-nota"><b>Comentario para Taller:</b> {_esc(o.Comentario)}</div>' if o.Comentario else "")
-    st.markdown(
-        f'<div class="oc-ficha"><div class="oc-fh"><div class="oc-ft">Orden {_esc(o.Doc)} '
-        f'<span>· {_esc(o.Proveedor or "proveedor sin registrar")}</span></div>'
-        f'<div class="oc-fr">{_chip_eta(lineas)}{_chip_derivado(o.Derivado)}{_chip_emp(o.Empresa)}</div></div>'
-        f'{_seguimiento_html(o, lineas)}{_chips_ficha(o)}{nota}</div>', unsafe_allow_html=True)
-    st.markdown(_tabla_lineas(lineas, con_orden=False), unsafe_allow_html=True)
-    if len(lineas) > MAX_FILAS_TABLA:
-        st.caption(f"Se muestran {MAX_FILAS_TABLA} de {len(lineas)} líneas.")
+def _actualizado(dias, sin_sello: bool) -> str:
+    """Hace cuánto se actualizó la orden. Sin sello se cuenta desde la fecha del documento, y se dice."""
+    if not _hay(dias):
+        return '<span class="tb-gris">sin registro</span>'
+    d = int(dias)
+    texto = "hoy" if d <= 0 else "ayer" if d == 1 else f"hace {d} días"
+    return (f'<span class="{"tb-rojo" if es_viejo(d) else "tb-gris"}">{texto}</span>'
+            + ("<small>sin registro</small>" if sin_sello else ""))
 
 
-def _mostrar_orden(doc: str, ordenes: pd.DataFrame, lineas: pd.DataFrame) -> None:
-    sel = ordenes[ordenes["Doc"] == doc]
-    if sel.empty:
-        st.info(f"La orden {doc} no está abierta (completa, cancelada o ya no existe).")
-        return
-    ls = lineas[lineas["Doc"] == doc]
-    _ficha(sel.iloc[0], ls)
-    if len(ls) < int(sel.iloc[0].Lineas):
-        st.caption(f"{int(sel.iloc[0].Lineas) - len(ls)} línea(s) completas o canceladas no se muestran.")
+def _falta(r) -> str:
+    """Color de «Pendiente»: rojo solo si la línea ya se despachó en parte o espera al proveedor."""
+    return "tb-rojo" if _hay(r.Pend) and r.Pend > 0 and (r.Estatus in AVANZADOS or r.Estatus == "BACKORDER") else ""
+
+
+def _lista_lineas(lineas: pd.DataFrame) -> str:
+    """Las líneas abiertas de una orden, dentro de su fila. Lo demás de cada línea está en Desglose."""
+    if not len(lineas):
+        return ""
+    filas = []
+    for r in lineas.head(MAX_LINEAS_FILA).itertuples():
+        texto, clase = _estatus_linea(r.Estatus)
+        parte = ", ".join(x for x in (r.Material, f"parte {r.NParte}" if r.NParte else "") if x)
+        filas.append(
+            f'<div class="r"><span><b>{_esc(r.Texto or r.Material)}</b><small>{_esc(parte)}</small></span>'
+            f'<span class="solo-pc tb-n">{_cant(r.Pedida)}</span><span class="solo-pc tb-n">{_cant(r.Desp)}</span>'
+            f'<span class="der tb-n {_falta(r)}">{_cant(r.Pend)}<span class="tx"> de {_cant(r.Pedida)} pendientes</span></span>'
+            f'<span>{_mini(_rango_etapa(r.Estatus), r.Estatus == "BACKORDER")}</span><span class="der {clase}">{_esc(texto)}</span>'
+            f'<span class="t8 solo-pc">{_esc(r.Transp)}</span><span class="tb-n{"" if _hay(r.ETA) else " solo-pc"}">'
+            f'{"<span class=tx>ETA </span>" + _fd(r.ETA) if _hay(r.ETA) else ""}</span></div>')
+    cab = ("Material", "Pedida", "Despachada", "Pendiente", "Ruta", "Estatus", "Transportista", "ETA")
+    resto = len(lineas) - MAX_LINEAS_FILA
+    return ('<div class="tb-li L"><div class="r cab">' + "".join(f'<span class="{"t8" if c == "Transportista" else ""}">{c}</span>' for c in cab)
+            + "</div>" + "".join(filas) + "</div>"
+            + (f'<div class="tb-nota">Hay {resto} más: están en Desglose.</div>' if resto > 0 else ""))
+
+
+def _texto_eta(lineas: pd.DataFrame) -> str:
+    """ETA de la orden. Sus líneas pueden traer fechas distintas (o ninguna): se dice la primera, la última y
+    cuántas líneas tienen fecha, para que una sola no parezca valer para toda la orden."""
+    n = len(lineas)
+    etas = [x for x in lineas["ETA"] if _hay(x)] if n else []
+    if not etas:
+        return "sin fecha" if n and lineas["Estatus"].isin(sorted(AVANZADOS)).any() else ""
+    menor, mayor = min(etas), max(etas)
+    return (_fd(menor) if menor == mayor else f"{_fd(menor)} a {_fd(mayor)}") + (f" ({len(etas)} de {n})" if len(etas) < n else "")
+
+
+def _comentarios(o) -> str:
+    return "".join(f'<div class="tb-nota">{k}: <b>{_esc(v)}</b></div>' for k, v in
+                   (("Comentario para Taller", o.Comentario), ("Comentarios de las líneas", o.ComentLineas)) if v)
+
+
+def _detalle_orden(o, lineas: pd.DataFrame) -> str:
+    """La orden abierta: recorrido, sus líneas, quién y cuándo, y los comentarios."""
+    ped, desp = (float(lineas[c].fillna(0).sum()) if len(lineas) else 0.0 for c in ("Pedida", "Desp"))
+    despachado = f"{_cant(desp)} de {_cant(ped)} ({min(100, round(100 * desp / ped))}%)" if ped else ""
+    cerradas = int(o.Lineas) - int(o.Abiertas)
+    datos = tb.datos_fila([
+        ("Empresa", o.Empresa, True), ("Responsable", o.Responsable, True), ("Recepción", _fd(o.Recepcion)),
+        ("Colocación", _fd(o.Colocacion)), ("ETA", _texto_eta(lineas)), ("Unidades despachadas", despachado),
+        ("Solicita", o.Solicitantes)], amplia=True)
+    nota = _comentarios(o)
+    if cerradas > 0:
+        nota += f'<div class="tb-nota">{_lineas_txt(cerradas)} {"completa o cancelada no se muestra" if cerradas == 1 else "completas o canceladas no se muestran"}.</div>'
+    return f'<div class="tb-det">{_ruta_orden(o, list(lineas["Estatus"]))}{_lista_lineas(lineas)}{datos}{nota}</div>'
+
+
+def _html_orden(o, lineas: pd.DataFrame, abierta: bool = False) -> str:
+    """Una orden como fila de la Vista general."""
+    ests = list(lineas["Estatus"])
+    estatus = f'<span class="{_estatus_orden(o)}">{_esc(o.Derivado)}</span>'
+    n = _lineas_txt(int(o.Abiertas)) if o.Abiertas == o.Lineas else f"{o.Abiertas} de {_lineas_txt(int(o.Lineas))}"
+    doc, prov, emp = _esc(o.Doc), _esc(o.Proveedor or "sin proveedor"), _esc(o.Empresa)
+    hace = _actualizado(o.Dias, o.SinSello)
+    return tb.html_fila(
+        "tb-gO",
+        [f'<b class="tb-n">{doc}</b><small>{_esc(o.Facturas)}</small>', f'<b>{prov}</b><small class="tb-cq">{emp}</small>',
+         (emp, "tb-dq"), _esc(o.Responsable), _mini_orden(ests), f"{estatus}<small>{n}</small>", (_fd(o.ETA), "tb-n"), hace],
+        [(f'<b class="tb-n">{doc}</b>', estatus),
+         (f"<b>{prov}</b>", f'<span class="tb-gris">ETA {_fd(o.ETA)}</span>' if _hay(o.ETA) else ""),
+         (f'<span class="tb-gris">{_esc(o.Responsable)}</span>', hace.replace("<small>", '<small class="tb-solo-pc">'))],
+        _detalle_orden(o, lineas), abierta)
+
+
+def _por_doc(lineas: pd.DataFrame) -> dict:
+    return {doc: g for doc, g in lineas.groupby("Doc", sort=False)} if len(lineas) else {}
 
 
 # ------------------------------- pestañas -------------------------------------
+def _contenedores(prefijo: str, v: pd.DataFrame) -> pd.DataFrame:
+    """Los cinco contenedores sobre `v`, y `v` recortada por el que esté activo. Tocar el activo lo quita."""
+    k = kpis(v)
+    activo = st.session_state.get(f"{prefijo}_cont", "")
+    pieza = lambda i, t, n, p, c: dict(id=i, titulo=t, valor=n, pie=p, color=c, activo=i == activo)   # noqa: E731
+    tocado = tb.contenedores(prefijo, [
+        dict(id="todas", titulo="Abiertas", valor=k["abiertas"], pie="orden" if k["abiertas"] == 1 else "órdenes", color="marino"),
+        pieza("SinDespachar", "Sin despachar", k["sin_despachar"], "colocadas o confirmadas", "azul"),
+        pieza("Backorder", "Backorder o parcial", k["backorder"], "con línea en espera", "ambar"),
+        pieza("Camino", "En camino", k["camino"], "despachadas", "teal"),
+        pieza("viejas", "Sin actualizar", k["viejas"], f"más de {DIAS_SIN_ACTUALIZAR} días", "rojo")])
+    if tocado:
+        st.session_state[f"{prefijo}_cont"] = "" if tocado in ("todas", activo) else tocado
+        tb.recargar()
+    if activo == "viejas":
+        return v[[es_viejo(d) for d in v["Dias"]]]
+    return v[v[activo].astype(bool)] if activo else v
+
+
 def _vista_general(d: dict, usuario: str, rol: str) -> None:
     o, l = d["ordenes"], d["lineas"]
-    st.markdown(_tarjetas_kpi(kpis(o)), unsafe_allow_html=True)
     if o.empty:
         st.info("No hay órdenes abiertas. Se cargan en el Sheet de órdenes o con la carga masiva.")
         return
     resps = ["Todos"] + sorted(o["Responsable"].unique())
-    estados = ["Todos"] + sorted(o["Derivado"].unique())
-    provs = ["Todos"] + sorted({p for p in o["Proveedor"] if p})
-    emps = ["Todas"] + sorted({e for e in o["Empresa"] if e})
-    c1, c2, c3, c4, c5 = st.columns(5)
-    with c1:
-        r = _filtro("Responsable", resps, "oc_g_resp", usuario if rol == "compras" else "Todos")
-    with c2:
-        p = _filtro("Proveedor", provs, "oc_g_prov")
-    with c3:
-        e = _filtro("Estatus", estados, "oc_g_est")
-    with c4:
-        em = _filtro("Empresa", emps, "oc_g_emp", "Todas")
-    with c5:
-        q = st.text_input("Buscar orden, factura, material, descripción…", key="oc_g_q")
+    mio = usuario if rol == "compras" and usuario in resps else "Todos"
+    with st.container(key="tbflt_oc_g", horizontal=True):
+        q = st.text_input("Buscar", key="oc_g_q", placeholder="Orden, factura, material o descripción")
+        r = _filtro("Responsable", resps, "oc_g_resp", mio)
+        p = _filtro("Proveedor", ["Todos"] + sorted({p for p in o["Proveedor"] if p}), "oc_g_prov")
+        e = _filtro("Estatus", ["Todos"] + sorted(o["Derivado"].unique()), "oc_g_est")
+        em = _filtro("Empresa", ["Todas"] + sorted({e for e in o["Empresa"] if e}), "oc_g_emp", "Todas")
+        _cierre_filtros("oc_g", {"oc_g_q": "", "oc_g_resp": "Todos", "oc_g_prov": "Todos", "oc_g_est": "Todos", "oc_g_emp": "Todas"})
     v = o
-    if r != "Todos":
-        v = v[v["Responsable"] == r]
-    if p != "Todos":
-        v = v[v["Proveedor"] == p]
-    if e != "Todos":
-        v = v[v["Derivado"] == e]
-    if em != "Todas":
-        v = v[v["Empresa"] == em]
+    for columna, valor in (("Responsable", r), ("Proveedor", p), ("Derivado", e), ("Empresa", em)):
+        if valor not in ("Todos", "Todas"):
+            v = v[v[columna] == valor]
     if q.strip():
         v = v[v["Haystack"].str.contains(_norm(q), regex=False)]
-    k = kpis(v)
-    viejas = v[v["Dias"].apply(es_viejo)]
-    por_resp = ", ".join(f"{n} {c}" for n, c in viejas["Responsable"].value_counts().items())
-    st.markdown(
-        f'<div class="oc-res"><b>{k["abiertas"]} órdenes abiertas</b> · {k["backorder"]} con backorder o parcial · '
-        f'<span class="r">{k["viejas"]} sin actualizar en más de {DIAS_SIN_ACTUALIZAR} días</span>'
-        + (f" ({_esc(por_resp)})" if por_resp else "")
-        + f". {d['cerradas']} orden(es) Completa/Cancelada no se muestran.</div>", unsafe_allow_html=True)
-    if v.empty:
-        st.caption("No hay órdenes con esta selección.")
-        return
-    st.markdown(_tabla_ordenes(v), unsafe_allow_html=True)
-    st.caption(f"Mostrando {min(len(v), MAX_FILAS_TABLA)} de {len(v)} · orden: más tiempo sin actualizar primero. "
-               "* = sin sello de actualización: se cuenta desde la fecha del documento.")
-    st.download_button("⬇ Descargar CSV", _csv(v.drop(columns=["Haystack"])), "ordenes_de_compra.csv", "text/csv",
-                       key="oc_g_csv")
-    docs = ["—"] + list(v["Doc"])
-    abrir = st.selectbox("Ver el desglose de una orden", docs, key="oc_g_abrir")
-    if abrir != "—":
-        _mostrar_orden(abrir, o, l)
+    v = _contenedores("oc_g", v)
+    n = tb.filas_a_la_vista("oc_g", (q, r, p, e, em, st.session_state.get("oc_g_cont", "")))
+    por_doc, vacia = _por_doc(l), l.iloc[0:0]
+    puede = rol in ROLES_ESCRITURA
+    with st.container(key="tbl_oc_g", gap=None):
+        cabeza = tb.encabezado_tabla("tb-gO", ["Orden", "Proveedor", ("Empresa", "tb-dq"), "Responsable", "Ruta", "Estatus", "ETA",
+                                               "Actualizado"])
+        if v.empty:
+            st.markdown(cabeza + '<div class="tb-vacio">Ninguna orden coincide con este filtro.</div>', unsafe_allow_html=True)
+        elif not puede:
+            st.markdown(cabeza + "".join(_html_orden(x, por_doc.get(x.Doc, vacia)) for x in v.head(n).itertuples()), unsafe_allow_html=True)
+        else:
+            st.markdown(cabeza, unsafe_allow_html=True)
+            for x in v.head(n).itertuples():
+                with tb.fila_con_acciones(f"oc_{_slug(x.Doc)}", _html_orden(x, por_doc.get(x.Doc, vacia)), horizontal=False):
+                    _acciones_orden(d, x.Doc)
+    with st.container(key="tblnk_oc_g", horizontal=True):
+        tb.ver_mas("oc_g", len(v), n)
+        st.download_button("Descargar CSV", _csv(v.drop(columns=["Haystack"])), "ordenes_de_compra.csv", "text/csv", key="oc_g_csv")
+    if d["cerradas"]:
+        with st.container(key="tbpie_oc_g"):
+            st.caption(f"{d['cerradas']} orden completa o cancelada no se muestra." if d["cerradas"] == 1
+                       else f"{d['cerradas']} órdenes completas o canceladas no se muestran.")
+
+
+def _alternar_edicion(doc: str):
+    st.session_state["oc_editar"] = None if st.session_state.get("oc_editar") == doc else doc
+
+
+def _acciones_orden(d: dict, doc: str) -> None:
+    """Actualizar la orden sin salir de su fila: el mismo formulario de «Cargar y actualizar»."""
+    abierta = st.session_state.get("oc_editar") == doc
+    with st.container(horizontal=True, horizontal_alignment="center"):
+        st.button("Cerrar" if abierta else "Actualizar orden", key=f"oc_act_{_slug(doc)}", type="tertiary" if abierta else "primary",
+                  on_click=_alternar_edicion, args=(doc,))
+    if abierta:
+        with st.container(key=f"tbform_ancho_oc_{_slug(doc)}", border=True):
+            _form_editar(d, doc, "fila")
 
 
 def _slug(t: str) -> str:
     return re.sub(r"\W+", "_", str(t))
+
+
+def _html_responsable(nombre: str, sub: pd.DataFrame, por_doc: dict, vacia: pd.DataFrame) -> str:
+    """Un responsable como fila. Al abrirla, sus órdenes; cada una se abre a su vez con sus líneas."""
+    k = kpis(sub)
+    num = lambda n, clase="": f'<b class="tb-n {clase if n else "tb-gris"}">{n}</b>'   # noqa: E731
+    ini = "".join(p[0] for p in nombre.split()[:2]).upper() or "?"
+    quien = f'<span class="tb-av">{_esc(ini)}</span><b>{_esc(nombre)}</b>'
+    filas = []
+    for x in sub.itertuples():
+        ls = por_doc.get(x.Doc, vacia)
+        filas.append(
+            f'<details class="tb-so"><summary class="r"><span><b class="tb-n">{_esc(x.Doc)}</b></span>'
+            f'<span class="der">{_esc(x.Proveedor or "sin proveedor")}</span><span>{_mini_orden(list(ls["Estatus"]))}</span>'
+            f'<span class="der {_estatus_orden(x)}">{_esc(x.Derivado)}</span><span>{_actualizado(x.Dias, x.SinSello)}</span>'
+            f'<span class="tb-ch"></span></summary>{_lista_lineas(ls)}{_comentarios(x)}</details>')
+    lista = ('<div class="tb-li R"><div class="r cab"><span>Orden</span><span>Proveedor</span><span>Ruta</span><span>Estatus</span>'
+             '<span>Actualizado</span><span></span></div>' + "".join(filas) + "</div>")
+    abiertas = _ordenes_txt(k["abiertas"])
+    return tb.html_fila(
+        "tb-gA", [quien, num(k["abiertas"]), num(k["sin_despachar"]), num(k["backorder"], "tb-ambar"), num(k["viejas"], "tb-rojo")],
+        [(quien, abiertas), (f'<span class="tb-gris">{k["backorder"]} en backorder o parcial</span>',
+                             f'<span class="{"tb-rojo" if k["viejas"] else "tb-gris"}">{k["viejas"]} sin actualizar</span>')],
+        f'<div class="tb-det">{lista}</div>')
 
 
 def _vista_responsable(d: dict, usuario: str, rol: str) -> None:
@@ -1681,74 +1517,66 @@ def _vista_responsable(d: dict, usuario: str, rol: str) -> None:
     if o.empty:
         st.info("No hay órdenes abiertas.")
         return
-    st.markdown('<div class="oc-res">Cada analista con sus órdenes abiertas. En <span class="r">rojo</span> las que llevan '
-                f'más de {DIAS_SIN_ACTUALIZAR} días sin actualizar. <b>Un clic en un número</b> abre la orden con su '
-                "desglose; <b>Ver todo lo pendiente</b> lista todas las líneas de esa persona.</div>",
-                unsafe_allow_html=True)
-    resps = sorted(o["Responsable"].unique(), key=lambda x: (x == SIN_ASIGNAR, x))
+    with st.container(key="tbflt_oc_r", horizontal=True):
+        q = st.text_input("Buscar", key="oc_r_q", placeholder="Responsable, orden, material o descripción")
+        em = _filtro("Empresa", ["Todas"] + sorted({e for e in o["Empresa"] if e}), "oc_r_emp", "Todas")
+        _cierre_filtros("oc_r", {"oc_r_q": "", "oc_r_emp": "Todas"})
+    v = o if em == "Todas" else o[o["Empresa"] == em]
+    if q.strip():
+        v = v[v["Haystack"].str.contains(_norm(q), regex=False)]
+    v = _contenedores("oc_r", v)
+    resps = sorted(v["Responsable"].unique(), key=lambda x: (x == SIN_ASIGNAR, x))
     if rol == "compras" and usuario in resps:
         resps = [usuario] + [x for x in resps if x != usuario]
-    for fila in range(0, len(resps), 3):
-        cols = st.columns(3)
-        for col, nombre in zip(cols, resps[fila:fila + 3]):
-            sub = o[o["Responsable"] == nombre]
-            k = kpis(sub)
-            with col:
-                with st.container(border=True, key=f"oc_card_{_slug(nombre)}"):
-                    ini = "".join(p[0] for p in nombre.split()[:2]).upper() or "?"
-                    st.markdown(
-                        f'<div class="oc-ch"><div class="oc-av">{_esc(ini)}</div><div><div class="oc-nom">{_esc(nombre)}'
-                        f'</div><div class="oc-rol">Compras internacionales</div></div></div>'
-                        f'<div class="oc-mini"><div><b>{k["abiertas"]}</b><span>Abiertas</span></div>'
-                        f'<div><b class="a">{k["backorder"]}</b><span>Backorder / parcial</span></div>'
-                        f'<div><b class="r">{k["viejas"]}</b><span>+{DIAS_SIN_ACTUALIZAR} d sin actualizar</span></div>'
-                        "</div>", unsafe_allow_html=True)
-                    docs = list(sub["Doc"])
-                    for i in range(0, min(len(docs), MAX_BOTONES_TARJETA), 3):
-                        bs = st.columns(3)
-                        for b, doc in zip(bs, docs[i:i + 3]):
-                            viejo = es_viejo(sub.loc[sub["Doc"] == doc, "Dias"].iloc[0])
-                            with b:
-                                if st.button(doc, key=f"{'oc_old_' if viejo else 'oc_b_'}{_slug(nombre)}_{_slug(doc)}",
-                                             width="stretch",
-                                             type="primary" if st.session_state.get("oc_sel_doc") == doc else "secondary"):
-                                    st.session_state["oc_sel_doc"], st.session_state["oc_sel_resp"] = doc, nombre
-                    if len(docs) > MAX_BOTONES_TARJETA:
-                        st.caption(f"y {len(docs) - MAX_BOTONES_TARJETA} más: usa «Ver todo lo pendiente».")
-                    if st.button("Ver todo lo pendiente", key=f"oc_todo_{_slug(nombre)}", width="stretch"):
-                        st.session_state["oc_sel_resp"] = nombre
-                        st.session_state.pop("oc_sel_doc", None)
-    doc, resp = st.session_state.get("oc_sel_doc"), st.session_state.get("oc_sel_resp")
-    if doc and doc in set(o["Doc"]):
-        _mostrar_orden(doc, o, l)
-    elif resp in resps:
-        sub = l[l["Responsable"] == resp]
-        st.markdown(f'<div class="oc-res">Todo lo pendiente de <b>{_esc(resp)}</b>: {len(sub)} líneas en '
-                    f'{sub["Doc"].nunique()} órdenes.</div>', unsafe_allow_html=True)
-        st.markdown(_tabla_lineas(sub), unsafe_allow_html=True)
-        st.download_button("⬇ Descargar CSV", _csv(sub.drop(columns=["Responsable"])),
-                           f"pendientes_{_slug(resp)}.csv", "text/csv", key="oc_r_csv")
+    por_doc, vacia = _por_doc(l), l.iloc[0:0]
+    with st.container(key="tbl_oc_r", gap=None):
+        st.markdown(tb.encabezado_tabla("tb-gA", ["Responsable", "Órdenes abiertas", "Sin despachar", "Backorder o parcial", "Sin actualizar"])
+                    + ("" if resps else '<div class="tb-vacio">Ninguna orden coincide con este filtro.</div>'), unsafe_allow_html=True)
+        for nombre in resps:
+            sub = v[v["Responsable"] == nombre]
+            with tb.fila_con_acciones(f"ocr_{_slug(nombre)}", _html_responsable(nombre, sub, por_doc, vacia)):
+                suyas = l[l["Doc"].isin(sub["Doc"])]
+                st.download_button("Descargar sus líneas", _csv(suyas.drop(columns=["Responsable"])), f"pendientes_{_slug(nombre)}.csv",
+                                   "text/csv", key=f"oc_r_csv_{_slug(nombre)}", type="tertiary")
+
+
+def _html_linea(r) -> str:
+    """Una línea de orden como fila de Desglose, con todo lo que trae el Sheet al abrirla."""
+    texto, clase = _estatus_linea(r.Estatus)
+    estatus = f'<span class="{clase}">{_esc(texto)}</span>'
+    datos = tb.datos_fila([
+        ("Material", r.Material, True), ("Material antiguo", r.MatAnt), ("No. Parte", r.NParte), ("Proveedor", r.Proveedor),
+        ("Responsable", r.Responsable), ("Solicita", r.Solicitante), ("Cliente", r.Cliente), ("Factura", r.Factura),
+        ("Transportista", r.Transp), ("Embarque", _fd(r.Embarque)), ("Puerto", r.Puerto), ("Almacén", r.Almacen),
+        ("Despacho", _etq(r.Despacho) if r.Despacho else "")], amplia=True)
+    nota = f'<div class="tb-nota">Comentario: <b>{_esc(r.Coment)}</b></div>' if r.Coment else ""
+    return tb.html_fila(
+        "tb-gD",
+        [f'<b class="tb-n">{_esc(r.Doc)}</b><small>Posición {_esc(r.Pos)}</small>', (_esc(r.Material), "tb-n tb-dq"),
+         f'<b>{_esc(r.Texto)}</b><small class="tb-cq">{_esc(r.Material)}</small>', (_cant(r.Pedida), "tb-n"), (_cant(r.Desp), "tb-n"),
+         f'<span class="tb-n {_falta(r)}">{_cant(r.Pend)}</span>', _mini(_rango_etapa(r.Estatus), r.Estatus == "BACKORDER"), estatus,
+         (_fd(r.ETA), "tb-n")],
+        [(f"<b>{_esc(r.Texto or r.Material)}</b>", estatus),
+         (f'<span class="tb-gris tb-n">{_esc(r.Doc)}, posición {_esc(r.Pos)}</span>',
+          f'<span class="{_falta(r) or "tb-gris"}">{_cant(r.Pend)} de {_cant(r.Pedida)} pendientes</span>'),
+         (f'<span class="tb-gris">ETA {_fd(r.ETA)}</span>' if _hay(r.ETA) else "", "")],
+        f'<div class="tb-det">{datos}{nota}<div style="height:.8rem"></div></div>')
 
 
 def _vista_desglose(d: dict, usuario: str, rol: str) -> None:
-    o, l = d["ordenes"], d["lineas"]
+    l = d["lineas"]
     if l.empty:
         st.info("No hay líneas abiertas en la pestaña Desglose.")
         return
-    c1, c2, c3, c4, c5 = st.columns(5)
-    with c1:
-        r = _filtro("Responsable", ["Todos"] + sorted(l["Responsable"].unique()), "oc_d_resp",
-                    usuario if rol == "compras" else "Todos")
-    docs_r = sorted(l["Doc"].unique() if r == "Todos" else l.loc[l["Responsable"] == r, "Doc"].unique())
-    with c2:
+    with st.container(key="tbflt_oc_d", horizontal=True):
+        q = st.text_input("Buscar", key="oc_d_q", placeholder="Material, descripción o cliente")
+        r = _filtro("Responsable", ["Todos"] + sorted(l["Responsable"].unique()), "oc_d_resp", usuario if rol == "compras" else "Todos")
+        docs_r = sorted(l["Doc"].unique() if r == "Todos" else l.loc[l["Responsable"] == r, "Doc"].unique())
         dc = _filtro("Orden", ["Todas"] + docs_r, "oc_d_doc", "Todas")
-    with c3:
         es = _filtro("Estatus", ["Todos"] + [e for e in ESTATUS_LINEA if e in set(l["Estatus"])]
                      + (["SIN ESTATUS"] if (l["Estatus"] == "").any() else []), "oc_d_est")
-    with c4:
         tr = _filtro("Transportista", ["Todos"] + sorted({x for x in l["Transp"] if x}), "oc_d_tr")
-    with c5:
-        q = st.text_input("Buscar material, descripción, cliente…", key="oc_d_q")
+        _cierre_filtros("oc_d", {"oc_d_q": "", "oc_d_resp": "Todos", "oc_d_doc": "Todas", "oc_d_est": "Todos", "oc_d_tr": "Todos"})
     v = l
     if r != "Todos":
         v = v[v["Responsable"] == r]
@@ -1762,20 +1590,27 @@ def _vista_desglose(d: dict, usuario: str, rol: str) -> None:
         n = _norm(q)
         v = v[v.apply(lambda x: n in _norm(" ".join(str(x[c]) for c in
                                                     ("Doc", "Material", "MatAnt", "NParte", "Texto", "Cliente", "Solicitante", "Factura"))), axis=1)]
-    if dc != "Todas":
-        _mostrar_orden(dc, o, l)
-        return
-    pend = v["Pend"].fillna(0)
-    st.markdown(f'<div class="oc-res"><b>{len(v)} líneas</b> en {v["Doc"].nunique()} órdenes · '
-                f'{_cant(v["Pedida"].fillna(0).sum())} unidades pedidas · {_cant(v["Desp"].fillna(0).sum())} despachadas · '
-                f'<span class="r">{_cant(pend.sum())} pendientes</span></div>', unsafe_allow_html=True)
-    if v.empty:
-        st.caption("No hay líneas con esta selección.")
-        return
-    st.markdown(_tabla_lineas(v), unsafe_allow_html=True)
-    st.caption(f"Mostrando {min(len(v), MAX_FILAS_TABLA)} de {len(v)}. Elige una orden arriba para ver su ficha.")
-    st.download_button("⬇ Descargar CSV", _csv(v.drop(columns=["Responsable", "Proveedor"])), "desglose_ordenes.csv",
-                       "text/csv", key="oc_d_csv")
+    pend, docs = v["Pend"].fillna(0), v["Doc"].nunique()
+    solo_pend = st.session_state.get("oc_d_cont", "") == "pendientes"
+    tocado = tb.contenedores("oc_d", [
+        dict(id="lineas", titulo="Líneas", valor=len(v), pie=f"en {_ordenes_txt(docs)}", color="marino", fijo=True),
+        dict(id="pedidas", titulo="Pedidas", valor=_cant(v["Pedida"].fillna(0).sum()), pie="unidades", color="azul", fijo=True),
+        dict(id="despachadas", titulo="Despachadas", valor=_cant(v["Desp"].fillna(0).sum()), pie="unidades", color="teal", fijo=True),
+        dict(id="pendientes", titulo="Pendientes", valor=_cant(pend.sum()), pie="unidades", color="rojo", activo=solo_pend)])
+    if tocado == "pendientes":
+        st.session_state["oc_d_cont"] = "" if solo_pend else "pendientes"
+        tb.recargar()
+    if solo_pend:
+        v = v[pend > 0]
+    n = tb.filas_a_la_vista("oc_d", (q, r, dc, es, tr, solo_pend))
+    with st.container(key="tbl_oc_d", gap=None):
+        st.markdown(tb.encabezado_tabla("tb-gD", ["Orden", ("Material", "tb-dq"), "Descripción", "Pedida", "Despachada", "Pendiente", "Ruta",
+                                                  "Estatus", "ETA"])
+                    + ("".join(_html_linea(x) for x in v.head(n).itertuples()) if len(v)
+                       else '<div class="tb-vacio">Ninguna línea coincide con este filtro.</div>'), unsafe_allow_html=True)
+    with st.container(key="tblnk_oc_d", horizontal=True):
+        tb.ver_mas("oc_d", len(v), n)
+        st.download_button("Descargar CSV", _csv(v.drop(columns=["Responsable", "Proveedor"])), "desglose_ordenes.csv", "text/csv", key="oc_d_csv")
 
 
 # ------------------------------- carga y edición ------------------------------
@@ -1837,20 +1672,25 @@ def _ui_carga_masiva(d: dict, t: dict, usuario: str, rol: str) -> None:
 
 def _ui_editar(d: dict, usuario: str) -> None:
     st.markdown("#### Actualizar una orden")
-    o, l = d["ordenes"], d["lineas"]
+    o = d["ordenes"]
     if o.empty:
         st.info("No hay órdenes abiertas para actualizar.")
         return
     docs = list(o["Doc"])
     etiqueta = {x.Doc: f"{x.Doc} · {x.Proveedor or 'sin proveedor'} · {x.Responsable}" for x in o.itertuples()}
-    doc = st.selectbox("Orden", docs, format_func=lambda x: etiqueta[x], key="oc_e_doc")
+    _form_editar(d, st.selectbox("Orden", docs, format_func=lambda x: etiqueta[x], key="oc_e_doc"))
+
+
+def _form_editar(d: dict, doc: str, pre: str = "") -> None:
+    """Formulario de una orden y sus líneas. `pre` distingue el de la fila del de «Cargar y actualizar»."""
+    o, l = d["ordenes"], d["lineas"]
     ord_ = o[o["Doc"] == doc].iloc[0]
     lin = l[l["Doc"] == doc].reset_index(drop=True)
     firma = hashlib.md5(repr((ord_.Proveedor, ord_.Responsable, ord_.Empresa, ord_.EstatusOrden, ord_.Comentario,
                               lin[["Pos", "Desp", "Estatus", "Despacho", "Transp", "Embarque", "ETA", "Puerto", "Almacen",
                                    "Coment"]].astype(str).values.tolist())).encode()).hexdigest()[:8]
     resp_actual = "" if ord_.Responsable == SIN_ASIGNAR else ord_.Responsable
-    with st.form(f"oc_form_{_slug(doc)}_{firma}"):
+    with st.form(f"oc_form{pre}_{_slug(doc)}_{firma}", border=not pre):
         c1, c2, c3, c4 = st.columns(4)
         prov = c1.text_input("Proveedor", ord_.Proveedor)
         con_pestana = bool(ord_.PorPestana)
@@ -1871,7 +1711,7 @@ def _ui_editar(d: dict, usuario: str) -> None:
             "Embarque": lin["Embarque"], "ETA": lin["ETA"], "Puerto": lin["Puerto"].replace("", None),
             "Almacén": lin["Almacen"].replace("", None), "Comentario": lin["Coment"].replace("", None)})
         editado = st.data_editor(
-            base, hide_index=True, width="stretch", key=f"oc_ed_{_slug(doc)}_{firma}",
+            base, hide_index=True, width="stretch", key=f"oc_ed{pre}_{_slug(doc)}_{firma}",
             disabled=["Pos", "Descripción", "Pedida"],
             column_config={
                 "Despachada": st.column_config.NumberColumn(min_value=0, format="%g"),
@@ -1907,6 +1747,7 @@ def _ui_editar(d: dict, usuario: str) -> None:
         del cam_o["emp"]
     ok, msg = guardar_edicion(doc, cam_o, cam_l)
     if ok:
+        st.session_state["oc_editar"] = None
         avisar_tras_recarga(msg)
         st.rerun()
     else:
@@ -1928,7 +1769,7 @@ def _aislar(fn, *a) -> None:
 
 def panel_ordenes(rol: str, token: str = "") -> None:
     """Contenido de la sección «Órdenes de compra». `token` = hora de la última lectura del Sheet principal."""
-    st.markdown(_CSS, unsafe_allow_html=True)
+    st.markdown(tz.CSS, unsafe_allow_html=True)   # la ruta de etapas
     datos = cargar(token)
     _encabezado(datos["hora"], datos.get("libro", ""))
     if datos["error"]:
@@ -1947,7 +1788,8 @@ def panel_ordenes(rol: str, token: str = "") -> None:
     puede = rol in ROLES_ESCRITURA
     d = construir(t, hoy_rd())
     nombres = ["Vista general", "Por responsable", "Desglose"] + (["Cargar y actualizar"] if puede else [])
-    tabs = st.tabs(nombres)
+    with st.container(key="tbtabs_ordenes"):
+        tabs = st.tabs(nombres)
     with tabs[0]:
         _aislar(_vista_general, d, usuario, rol)
     with tabs[1]:
@@ -1966,8 +1808,9 @@ def panel_ordenes(rol: str, token: str = "") -> None:
             avisos.append("Órdenes con TODAS sus líneas completas que siguen ABIERTA (ciérralas con COMPLETA): "
                           + ", ".join(d["completas_abiertas"][:15]))
         if avisos:
-            with st.expander(f"Datos por revisar en el Sheet ({len(avisos)})"):
-                for a in avisos[:60]:
-                    st.write(a)
-                if len(avisos) > 60:
-                    st.write(f"… y {len(avisos) - 60} más.")
+            with st.container(key="tbmas_oc"):
+                with st.expander(f"Datos por revisar en el Sheet ({len(avisos)})"):
+                    for a in avisos[:60]:
+                        st.write(a)
+                    if len(avisos) > 60:
+                        st.write(f"… y {len(avisos) - 60} más.")

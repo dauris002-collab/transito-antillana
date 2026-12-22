@@ -715,7 +715,7 @@ def _liquidacion_vista(df: pd.DataFrame, rol: str, datos: dict):
         busqueda = st.text_input("Buscar", key="hist_liq_busca", placeholder="BL, descripción, modelo o cliente")
         st.button("Limpiar", key="limpiar_liq", on_click=lambda: st.session_state.update(hist_liq_busca="", hist_liq_ver="sin"))
     promedio = uh.promedio(espera[~liquidado])[0].replace(" d", "")
-    pieza = lambda i, t, p, c: dict(id=i, titulo=t, valor=int(grupos[i].sum()), pie=p, color=c, activo=ver == i and i != "sin")   # noqa: E731
+    pieza = lambda i, t, p, c: dict(id=i, titulo=t, valor=int(grupos[i].sum()), pie=p, color=c, activo=ver == i, base=i == "sin")   # noqa: E731
     tocado = tb.contenedores("liq", [
         pieza("sin", "Sin liquidar", "embarques", "rojo"), pieza("ok", "Listos", "para liquidar", "verde"),
         pieza("falta", "Con pendientes", "les falta un paso", "ambar"),
@@ -856,7 +856,7 @@ def _historico_vista(df: pd.DataFrame, rol: str, sfx: str, arch: str, datos: dic
     ver = st.session_state.get(f"hist_ver{sfx}", "todos")
     dias = lambda c: uh.promedio(filtrado[c])[0].replace(" d", "")   # noqa: E731
     tocado = tb.contenedores(f"hist{sfx}", [
-        dict(id="todos", titulo="Recibidos", valor=len(filtrado), color="teal",
+        dict(id="todos", titulo="Recibidos", valor=len(filtrado), color="teal", activo=ver == "todos", base=True,
              pie=f"en {MESES_ES[periodo[2]].lower()}" if periodo[0] == "mes" else f"en {periodo[1]}"),
         dict(id="sin", titulo="Sin liquidar", valor=int((~liquidado).sum()), pie="embarques", color="rojo", activo=ver == "sin"),
         dict(id="liq", titulo="Liquidados", valor=int(liquidado.sum()), pie="embarques", color="verde", activo=ver == "liq"),

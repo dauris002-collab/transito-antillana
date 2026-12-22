@@ -448,8 +448,12 @@ def _html_renglon(r, estatus: str, con_abonos: bool, abierta: bool = False) -> s
     cuanto = "" if dias is None else "1 día" if dias == 1 else f"{dias} días"
     prio = "" if pd.isna(r.Prioridad) else int(r.Prioridad)
     if prio:
-        prio = f'<span class="tb-prio{"" if color_prioridad(prio) == color_prioridad(1) else " media"}">{prio}</span>'
+        prio = f'<span class="tb-prio{" uno" if prio == 1 else "" if color_prioridad(prio) == color_prioridad(1) else " media"}">{prio}</span>'
     pago = f'<span class="tb-verde">{_fd(r.Pago) if estatus == "Pagado" else "Pagado"}</span>'
+    # En «Todos» la columna es la prioridad, igual que en Pendiente; que ya se pagó se dice junto a los días.
+    en_dias = f'<span class="tb-n {"tb-rojo" if rojo else ""}">{cuanto}</span>'
+    if r.Pagado and estatus == "Todos":
+        en_dias = pago + (f"<small>en {cuanto}</small>" if cuanto else "")
     monto = _montos(r, "")
     abonado = _montos(r, "Abonado")
     pasos = [("Solicitud", _fd(r.Solicitud) if hay(r.Solicitud) else "sin fecha", "ok", "documento")]
@@ -472,8 +476,8 @@ def _html_renglon(r, estatus: str, con_abonos: bool, abierta: bool = False) -> s
     color = "tb-rojo" if rojo else ""
     return tb.html_fila(
         "tb-gR",
-        [f'<b>{prov}</b><small class="tb-cq">{emp}</small>', (emp, "tb-dq"), pago if r.Pagado else prio, (_esc(str(r.Cliente)), "tb-dq"),
-         (_fd(r.Solicitud) if hay(r.Solicitud) else "", "tb-n"), f'<span class="tb-n {color}">{cuanto}</span>',
+        [f'<b>{prov}</b><small class="tb-cq">{emp}</small>', (emp, "tb-dq"), pago if estatus == "Pagado" else prio, (_esc(str(r.Cliente)), "tb-dq"),
+         (_fd(r.Solicitud) if hay(r.Solicitud) else "", "tb-n"), en_dias,
          (f"<b>{numero(usd)}</b>{nota(r.AbonadoUSD)}", "tb-d tb-n"), (f"<b>{numero(dop)}</b>{nota(r.AbonadoDOP)}", "tb-d tb-n")],
         [(f"<b>{prov}</b>", pago if r.Pagado else prio),
          (f'<span class="tb-gris">{emp}</span>', f'<span class="{color}">{cuanto}</span>'),
@@ -517,7 +521,8 @@ def _contenedores(pagados: pd.DataFrame, pend: pd.DataFrame, estatus: str) -> No
     uno = lambda n: "solicitud" if n == 1 else "solicitudes"   # noqa: E731
     # \\$: dentro de un botón, dos «$» en el mismo texto se dibujarían como fórmula.
     tocado = tb.contenedores("taller", [
-        dict(id="Pendiente", titulo="Pendientes", valor=len(pend), pie=uno(len(pend)), color="azul"),
+        dict(id="Pendiente", titulo="Pendientes", valor=len(pend), pie=uno(len(pend)), color="azul",
+             activo=estatus == _ESTATUS_INICIAL, base=True),
         dict(id="promedio", titulo="Promedio de pago", valor=f"{con_ambas['Dias'].mean():.0f}" if len(con_ambas) else "—",
              pie="días", color="indigo", fijo=True),
         dict(id="Pagado", titulo="Pagados", valor=len(pagados), pie=uno(len(pagados)), color="verde", activo=estatus == "Pagado"),
@@ -607,7 +612,7 @@ def panel_taller(puede_escribir: bool):
     n = tb.filas_a_la_vista("taller", (empresa, estatus, mes))
     que = {"Pendiente": "restante" if con_abonos else "pendiente", "Pagado": "pagado", "Todos": ""}[estatus]
     cabeza = tb.encabezado_tabla(
-        "tb-gR", ["Proveedor", ("Empresa", "tb-dq"), {"Pendiente": "Prioridad", "Pagado": "Pagado el", "Todos": "Estado"}[estatus],
+        "tb-gR", ["Proveedor", ("Empresa", "tb-dq"), "Pagado el" if estatus == "Pagado" else "Prioridad",
                   ("Cliente", "tb-dq"), "Solicitud", "Tardó" if estatus == "Pagado" else "Días sin pagar",
                   (f"US$ {que}".strip(), "tb-d"), (f"RD$ {que}".strip(), "tb-d")],
         tb.titulo({"Pendiente": "Pendientes por antigüedad", "Pagado": "Pagados", "Todos": "Todas las solicitudes"}[estatus]))

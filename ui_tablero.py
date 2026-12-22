@@ -162,7 +162,7 @@ CSS = f"""<style>
 [class*="st-key-tbflt_"] [data-testid="stSelectbox"] input {{ font-weight:600; text-overflow:ellipsis; cursor:pointer; }}
 [class*="st-key-tbflt_"] [data-testid="stSelectbox"] button {{ height:1.7rem; min-height:0 !important; padding:0; }}
 [class*="st-key-tbflt_"] [data-testid="InputInstructions"] {{ display:none; }}
-[class*="st-key-tbflt_"] > [data-testid="stElementContainer"]:focus-within {{ box-shadow:inset 0 0 0 2px {AZUL}; border-radius:12px; }}
+[class*="st-key-tbflt_"] > [data-testid="stElementContainer"]:focus-within {{ box-shadow:inset 0 0 0 1.5px {BORDE_PUESTO}; border-radius:12px; }}
 [class*="st-key-tbflt_"] [data-testid="stButton"] button, [class*="st-key-tblnk_"] button {{ border:0 !important; background:transparent !important;
     color:{AZUL} !important; box-shadow:none !important; min-height:2.75rem; padding:0 .65rem; }}
 [class*="st-key-tbflt_"] [data-testid="stButton"] button p, [class*="st-key-tblnk_"] button p {{ font-weight:600; font-size:1rem; white-space:nowrap; }}
@@ -267,7 +267,8 @@ CSS = f"""<style>
 .tb-f small {{ display:block; font-size:.875rem; font-weight:400; color:{GRIS}; line-height:1.3; }}
 .tb-f small.tb-rojo {{ font-weight:600; }}
 .tb-n {{ font-variant-numeric:tabular-nums; }}
-.tb-d {{ text-align:right; justify-self:end; }}
+/* Montos: centrados bajo su encabezado, como las demás columnas */
+.tb-d {{ text-align:center; }}
 .tb-ch {{ width:1rem; height:1rem; background:#8A97A6; -webkit-mask:{mascara("flecha", 1.8)} center/contain no-repeat;
     mask:{mascara("flecha", 1.8)} center/contain no-repeat; transition:transform .18s ease; }}
 .tb-f[open] > summary .tb-ch {{ transform:rotate(180deg); }}
@@ -280,9 +281,10 @@ CSS = f"""<style>
 .tb-verde {{ color:{VERDE} !important; font-weight:600; }} .tb-ab {{ white-space:nowrap; }} .tb-gris {{ color:{GRIS} !important; }}
 .tb-aviso {{ color:{ROJO}; font-weight:600; font-size:.94rem; text-align:center; padding:.5rem 1rem 0; }}
 .tb-vacio {{ padding:2.4rem 1rem; text-align:center; color:{GRIS}; font-size:1rem; }}
-.tb-prio {{ display:inline-flex; align-items:center; justify-content:center; min-width:1.75rem; height:1.75rem; padding:0 .25rem; box-sizing:border-box;
-    border-radius:1rem; border:1.5px solid #EDA9B2; color:{ROJO}; font-weight:600; font-size:.94rem; font-variant-numeric:tabular-nums; }}
-.tb-prio.media {{ border-color:#E5CB86; color:{AMBAR}; }} .tb-prio.baja {{ border-color:#C9D3DE; color:{GRIS}; }}
+.tb-prio {{ display:inline-flex; align-items:center; justify-content:center; min-width:2rem; height:2rem; padding:0 .35rem; box-sizing:border-box;
+    border-radius:1rem; border:1.5px solid #E08A97; background:#FCE8EB; color:{ROJO}; font-weight:700; font-size:1.0625rem; font-variant-numeric:tabular-nums; }}
+.tb-prio.uno {{ background:{ROJO}; border-color:{ROJO}; color:#fff; }}
+.tb-prio.media {{ border-color:#DDB95E; background:#FDF4DC; color:{AMBAR}; }}
 /* Fila abierta: datos y acciones */
 .tb-det {{ padding:.9rem 1.5rem .4rem; }}
 .tb-dl {{ display:flex; flex-wrap:wrap; justify-content:center; gap:.5rem 2.1rem; margin:0; }}
@@ -343,7 +345,7 @@ CSS = f"""<style>
   .tb-gG {{ grid-template-columns:8.4rem 5rem minmax(0,1.3fr) 5.4rem 4.6rem 5.4rem 6.5rem .9rem; }}
   .tb-gH {{ grid-template-columns:5.5rem 8.4rem minmax(0,1.5fr) minmax(0,.8fr) 5.8rem 5rem 6.2rem .9rem; }}
   .tb-gE {{ grid-template-columns:9.8rem 7.9rem minmax(0,1fr) 5.6rem 6rem 6rem .9rem; }}
-  .tb-gR {{ grid-template-columns:minmax(0,1.5fr) 4.6rem 5.8rem 5.2rem 6.2rem 6.6rem .9rem; }}
+  .tb-gR {{ grid-template-columns:minmax(0,1.5fr) 4.4rem 5.8rem 4.8rem 5.8rem 8.6rem .9rem; }}
   .tb-gO {{ grid-template-columns:6.6rem minmax(0,1.3fr) minmax(0,1fr) 7.6rem minmax(0,1.1fr) 5.8rem .9rem; }}
   .tb-gD {{ grid-template-columns:var(--dm); }}
   .tb-gO .tz-mini {{ width:6.8rem; }}
@@ -457,8 +459,10 @@ CSS = f"""<style>
 # CONTENEDORES
 # ---------------------------------------------------------------------------
 def contenedores(clave: str, piezas: list):
-    """Fila de contenedores. piezas: [dict(id, titulo, valor, pie, color, activo=False, doble=False, fijo=False)].
-    Devuelve el `id` del que se acaba de tocar, o None. `fijo` = informativo: no se resalta al tocarlo."""
+    """Fila de contenedores. piezas: [dict(id, titulo, valor, pie, color, activo=False, base=False, doble=False, fijo=False)].
+    Devuelve el `id` del que se acaba de tocar, o None. `fijo` = informativo: no se resalta al tocarlo. El `activo` lleva
+    el mismo borde suave que un filtro puesto; los demás se aclaran apenas, salvo que el activo sea `base` (la vista con
+    la que abre la pantalla, que no está filtrando nada)."""
     tocado, resalte = None, ""
     with st.container(key=f"tbk_{clave}", horizontal=True):
         for p in piezas:
@@ -467,8 +471,9 @@ def contenedores(clave: str, piezas: list):
             if st.button(f"{p['titulo']}\n\n{p['valor']}\n\n{p['pie'] or '&nbsp;'}", key=llave, width="stretch"):
                 tocado = p["id"]
             if p.get("activo"):   # por CSS y no en la clave: si la clave cambiara, el botón perdería el foco del teclado
-                resalte = (f".st-key-tbk_{clave} button{{opacity:.5}} .st-key-tbk_{clave} .st-key-{llave} button{{opacity:1;"
-                           f"box-shadow:0 0 0 3px #fff,0 0 0 6px {MARINO} !important}}")
+                resalte = (("" if p.get("base") else f".st-key-tbk_{clave} button{{opacity:.8}} ")
+                           + f".st-key-tbk_{clave} .st-key-{re.sub(r'[^a-zA-Z0-9_-]', '-', llave)} button{{opacity:1;"
+                           f"box-shadow:0 0 0 2px #fff,0 0 0 4px {BORDE_PUESTO} !important}}")
         st.markdown(f"<style>{resalte}</style>", unsafe_allow_html=True)
     return tocado
 

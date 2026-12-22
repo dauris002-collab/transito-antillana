@@ -195,7 +195,7 @@ def _contenedores_pagos(resumen: dict, filtro_activo: str) -> None:
     uno = lambda n: "expediente" if n == 1 else "expedientes"   # noqa: E731
     tocado = tb.contenedores("pagos", [
         dict(id="abiertos", titulo="Pendientes", valor=resumen["n_abiertos"], pie=uno(resumen["n_abiertos"]), color="azul",
-             activo=False),   # es el Estatus con el que abre la sección: resaltarlo apagaría los otros tres
+             activo=filtro_activo == ESTADO_INICIAL, base=True),
         dict(id="promedio", titulo="Promedio de pago", valor=f"{prom:.0f}" if prom is not None else "—", pie="días",
              color="indigo", fijo=True),
         dict(id="cerrados", titulo="Pagados", valor=resumen["n_pagados"], pie=uno(resumen["n_pagados"]), color="verde",
@@ -204,7 +204,8 @@ def _contenedores_pagos(resumen: dict, filtro_activo: str) -> None:
              pie=dinero(total.get("USD", 0.0), "USD"), color="marino", doble=True, fijo=True),
     ])
     if tocado in ("abiertos", "cerrados"):
-        st.session_state["pago_filtro_estado"] = "todos" if tocado == filtro_activo else tocado
+        # Tocar el activo vuelve a Pendientes; «Todos» solo se elige en el filtro Estatus.
+        st.session_state["pago_filtro_estado"] = ESTADO_INICIAL if tocado == filtro_activo else tocado
         rerun_fragmento()
 
 
@@ -263,7 +264,7 @@ def _html_expediente(r: dict, filtro: str) -> str:
     if prio is None or pd.isna(prio):
         prioridad = ""
     else:
-        clase = "" if color_prioridad(prio) == color_prioridad(1) else " media"
+        clase = " uno" if int(prio) == 1 else "" if color_prioridad(prio) == color_prioridad(1) else " media"
         prioridad = f'<span class="tb-prio{clase}">{int(prio)}</span>'
     fecha_pago = r.get("FechaPagoRealParsed")
     pagado_el = formato_eta(fecha_pago) if fecha_pago else "Pagado"
@@ -297,7 +298,7 @@ def _html_expediente(r: dict, filtro: str) -> str:
         f'<b class="tb-n">{esc(bl)}</b>', (esc(empresa), "tb-dq"), tercera,
         f'<b>{esc(desc) if desc else ""}</b><small class="tb-cq">{esc(empresa)}</small>',
         (llego, "tb-n"), f'<span class="tb-n {color}">{esc(cuanto) if cuanto else ""}</span>',
-        (monto(usd), "tb-d tb-n"), (f"<b>{monto(dop)}</b>", "tb-d tb-n"),
+        (f"<b>{monto(usd)}</b>", "tb-d tb-n"), (f"<b>{monto(dop)}</b>", "tb-d tb-n"),
     ]
     movil = [
         (f'<b class="tb-n">{esc(bl)}</b>', prioridad if not pagado else f'<span class="tb-verde">{esc(pagado_el)}</span>'),

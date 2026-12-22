@@ -1502,7 +1502,8 @@ def _contenedores(prefijo: str, v: pd.DataFrame) -> pd.DataFrame:
     activo = st.session_state.get(f"{prefijo}_cont", "")
     pieza = lambda i, t, n, p, c: dict(id=i, titulo=t, valor=n, pie=p, color=c, activo=i == activo)   # noqa: E731
     tocado = tb.contenedores(prefijo, [
-        dict(id="todas", titulo="Abiertas", valor=k["abiertas"], pie="orden" if k["abiertas"] == 1 else "órdenes", color="marino"),
+        dict(id="todas", titulo="Abiertas", valor=k["abiertas"], pie="orden" if k["abiertas"] == 1 else "órdenes", color="marino",
+             activo=not activo, base=True),
         pieza("SinDespachar", "Sin despachar", k["sin_despachar"], "orden" if k["sin_despachar"] == 1 else "órdenes", "azul"),
         pieza("Backorder", "Backorder o parcial", k["backorder"], "con línea en espera", "ambar"),
         pieza("Camino", "En camino", k["camino"], "despachadas", "teal"),

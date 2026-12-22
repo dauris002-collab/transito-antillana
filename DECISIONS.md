@@ -540,3 +540,12 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **`verificar.sh`:** los cinco pasos en verde, también las pruebas de la base.
 - **Al publicar:** Reboot en Community Cloud.
 - **Sin verificar:** Community Cloud, los Sheets reales y un iPhone de verdad.
+
+74. **v6.4 (22 dic 2026): marcador más suave, prioridad más visible y Pendiente de entrada.** Pedido de Dauris sobre capturas de la v6.3. No cambian los Sheets, las escrituras, los permisos ni las reglas.
+- **Contenedor vigente:** el mismo borde azul suave de un filtro puesto, en todas las pantallas, también en la vista con la que abre cada una («En tránsito», «Pendientes», «Recibidos», «Abiertas»). Los demás se aclaran apenas (80 %) y solo cuando hay un filtro de verdad. En Entrega Provisional no se marca ninguno al abrir, porque Pendiente reúne «Vencidas» y «Por vencer».
+- **Estatus de Pago abre en Pendiente cada vez que se entra a la sección**, en sus tres pestañas; antes recordaba «Todos» o «Pagado» al volver. ↻ Actualizar conserva lo elegido. En Embarques, tocar «Pendientes» estando ya puesto llevaba a «Todos»: ahora se queda en Pendientes. «Todos» se elige en el filtro Estatus.
+- **Repuesto y Taller, en «Todos»:** la columna es Prioridad y no Estado; que una solicitud ya se pagó se dice junto a los días («Pagado, en 23 días»).
+- **Prioridad** (Embarques y Taller): la 1 va llena en rojo; las demás, con fondo suave y número más grande. No cambia el orden ni desde qué número deja de ser roja.
+- **Montos centrados** bajo su encabezado en Embarques, Entrega Provisional y Taller. Costo aceptado: los decimales ya no quedan alineados entre filas.
+- **Al publicar:** Reboot en Community Cloud.
+- **Sin verificar:** Community Cloud, los Sheets reales y un iPhone de verdad.

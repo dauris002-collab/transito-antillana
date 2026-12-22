@@ -38,12 +38,12 @@ from logica import (
     analizar_eta, canonizar_empresa, clave_bl, clave_fila, empresa_de_embarque, esc,
 )
 from ui_componentes import (
-    COLOR_RECIBIDAS_MES, COLOR_TOTAL, VERSION_APP, _df_a_excel,
-    _enriquecer_cacheado, selector_horizontal,
+    VERSION_APP, _df_a_excel, _enriquecer_cacheado, rerun_fragmento, selector_horizontal,
 )
-from ui_encabezado import avisar_tras_recarga, encabezado_html
+from ui_encabezado import avisar_tras_recarga, encabezado_html, limpiar_filtro, selectbox_sincronizado, valor_previo
 import trazabilidad as tz
 import ui_historico as uh
+import ui_tablero as tb
 
 
 # ---------------------------------------------------------------------------
@@ -623,120 +623,130 @@ def _tabla_detalle(df: pd.DataFrame) -> pd.DataFrame:
     return salida.reset_index(drop=True)
 
 
-LIQUIDACION_POR_PAGINA = 25
+HISTORICO_POR_PAGINA = 25
+
+
+def _fechas_paso(fila: dict) -> tuple:
+    """(llegada, declaración, almacén) de un recibido, para la ruta de pasos."""
+    return (parsear_fecha(fila.get(COL_FECHA_LLEGADA_PUERTO, "")) or parsear_fecha(fila.get(COL_ETA, "")),
+            parsear_fecha(fila.get(COL_FECHA_DECLARACION, "")), parsear_fecha(fila.get(COL_FECHA_ALMACEN, "")))
+
+
+def _accion(llave: str, tipo: str, clave: str):
+    """Abre el formulario de la acción (o lo cierra si ya estaba abierto para esa fila)."""
+    st.session_state[llave] = None if st.session_state.get(llave) == (tipo, clave) else (tipo, clave)
+
+
+def _acciones_recibido(fila: dict, clave: str, sfx: str, llave: str, liquidado: bool, datos: dict):
+    """Los botones de una fila abierta (solo administrador) y, debajo, el formulario del que se pulsó."""
+    with st.container(horizontal=True, horizontal_alignment="center", vertical_alignment="center"):
+        for tipo, prefijo, rotulo in (("liq", "hliq", "Quitar liquidación" if liquidado else "Liquidar con cotejo"),
+                                      ("ed", "hed", "Editar fechas"), ("rev", "hrev", "Devolver a puerto")):
+            st.button(rotulo, key=f"{prefijo}_{clave}{sfx}", on_click=_accion, args=(llave, tipo, clave),
+                      type="primary" if tipo == "liq" and not liquidado else "tertiary")
+    accion = st.session_state.get(llave)
+    if not accion or accion[1] != clave:
+        return
+    with st.container(key=f"hfranja_{accion[0]}{sfx}"):
+        if accion[0] == "liq":
+            _liquidar_con_cotejo(fila, sfx, llave, datos)
+        elif accion[0] == "ed":
+            _form_fechas_recibido(fila, sfx, llave)
+        else:
+            _revertir_recepcion(fila, sfx, llave)
+
+
+def _tabla_recibidos(vista: pd.DataFrame, rol: str, sfx: str, encabezado: str, html_de, liquidaciones: pd.Series,
+                     datos: dict, vacio: str):
+    """La tabla del Histórico, por páginas. `html_de(idx, fila, abierta)` arma cada fila. Las acciones van
+    dentro de la fila y solo las ve el administrador."""
+    llave, llave_n = f"hist_accion{sfx}", f"hist_n{sfx}"
+    firma = tuple(vista.index)
+    if st.session_state.get(f"hist_firma{sfx}") != firma:   # cambió un filtro: primera página
+        st.session_state[f"hist_firma{sfx}"] = firma
+        st.session_state[llave_n] = HISTORICO_POR_PAGINA
+    n = st.session_state.get(llave_n, HISTORICO_POR_PAGINA)
+    visibles = vista.head(n)
+    accion, claves = st.session_state.get(llave), set()
+    with st.container(key=f"tbl_hist{sfx}", gap=None):
+        if vista.empty:
+            st.markdown(encabezado + f'<div class="tb-vacio">{esc(vacio)}</div>', unsafe_allow_html=True)
+            return
+        if rol != "admin":
+            st.markdown(encabezado + "".join(html_de(i, f.to_dict(), False) for i, f in visibles.iterrows()), unsafe_allow_html=True)
+        else:
+            st.markdown(encabezado, unsafe_allow_html=True)
+            for i, serie in visibles.iterrows():
+                fila = serie.to_dict()
+                clave = clave_fila("hist", str(fila.get(COL_BL, "")).strip(), fila.get("FilaSheet", ""))
+                claves.add(clave)
+                with tb.fila_con_acciones(f"{clave}{sfx}", html_de(i, fila, bool(accion) and accion[1] == clave), horizontal=False):
+                    if str(fila.get(COL_BL, "")).strip():
+                        _acciones_recibido(fila, clave, sfx, llave, liquidaciones.get(i) is not None, datos)
+                    else:
+                        st.caption("Sin BL: no se puede gestionar desde aquí.")
+            if accion and accion[1] not in claves:   # la fila ya no está a la vista: se olvida la acción
+                st.session_state[llave] = None
+    if len(vista) > n:
+        with st.container(key=f"tblnk_hist{sfx}", horizontal=True):
+            st.button(f"Mostrar más ({len(vista) - n} restantes)", key=f"hist_mas{sfx}",
+                      on_click=lambda: st.session_state.update({llave_n: n + HISTORICO_POR_PAGINA}))
 
 
 @st.fragment
 def _liquidacion_vista(df: pd.DataFrame, rol: str, datos: dict):
-    """Pestaña «Liquidación» del Histórico (v5.62, «bandeja»): todo lo recibido (cualquier año y tipo),
-    lista a la izquierda (mayor espera primero) y ficha del BL elegido a la derecha. El administrador
-    liquida o quita la liquidación con el cotejo a la vista y puede corregir las fechas."""
+    """Lista «Liquidación» del Histórico: todo lo recibido (cualquier año y tipo), lo que lleva más tiempo
+    esperando primero. El administrador liquida o quita la liquidación con el cotejo a la vista y puede
+    corregir las fechas, dentro de cada fila."""
     liquidaciones = pd.Series(tz.fechas_liquidacion(df), index=df.index, dtype=object)
     liquidado = liquidaciones.notna()
     cargos, aviso = tz.leer_cargos(datos, df[COL_BL])
     hoy = hoy_rd()
-
-    def _fechas(fila):
-        return (parsear_fecha(fila.get(COL_FECHA_LLEGADA_PUERTO, "")) or parsear_fecha(fila.get(COL_ETA, "")),
-                parsear_fecha(fila.get(COL_FECHA_DECLARACION, "")), parsear_fecha(fila.get(COL_FECHA_ALMACEN, "")))
-
     filas = df.to_dict("records")
-    estados = pd.Series([uh.estado_bandeja(*_fechas(f), cargos.get(clave_bl(str(f.get(COL_BL, "")).strip())),
-                                           bool(str(f.get("Tipo_Recepcion", "") or "").strip())) for f in filas],
-                        index=df.index, dtype=object)
+    cargo_de = lambda f: cargos.get(clave_bl(str(f.get(COL_BL, "")).strip()))   # noqa: E731
+    estados = pd.Series([uh.estado_bandeja(*_fechas_paso(f), cargo_de(f), bool(str(f.get("Tipo_Recepcion", "") or "").strip()))
+                         for f in filas], index=df.index, dtype=object)
     espera = pd.Series([max((hoy - f["FechaParsed"]).days, 0) for f in filas], index=df.index, dtype=int)
-    completos = int(sum(1 for i, e in estados.items() if not liquidado[i] and e[0] == "ok"))
-    sin_liquidar = int((~liquidado).sum())
-    st.markdown(uh.html_kpis([
-        uh.html_kpi("Sin liquidar", sin_liquidar, uh.ROJO),
-        uh.html_kpi("Pasos completos · por confirmar", completos, uh.VERDE),
-        uh.html_kpi("Con pasos pendientes", sin_liquidar - completos, uh.AMBAR),
-        uh.html_kpi("Espera promedio sin liquidar", uh.promedio(espera[~liquidado])[0], uh.INDIGO),
-        uh.html_kpi("Liquidados", int(liquidado.sum()), uh.AZUL),
-    ]), unsafe_allow_html=True)
+    listo = pd.Series([e[0] == "ok" for e in estados], index=df.index, dtype=bool)
+    grupos = {"sin": ~liquidado, "ok": ~liquidado & listo, "falta": ~liquidado & ~listo, "liq": liquidado}
+    ver = st.session_state.get("hist_liq_ver", "sin")
+
+    with st.container(key="tbflt_liq", horizontal=True):
+        busqueda = st.text_input("Buscar", key="hist_liq_busca", placeholder="BL, descripción, modelo o cliente")
+        st.button("Limpiar", key="limpiar_liq", on_click=lambda: st.session_state.update(hist_liq_busca="", hist_liq_ver="sin"))
+    promedio = uh.promedio(espera[~liquidado])[0].replace(" d", "")
+    pieza = lambda i, t, p, c: dict(id=i, titulo=t, valor=int(grupos[i].sum()), pie=p, color=c, activo=ver == i and i != "sin")   # noqa: E731
+    tocado = tb.contenedores("liq", [
+        pieza("sin", "Sin liquidar", "embarques", "rojo"), pieza("ok", "Listos", "para liquidar", "verde"),
+        pieza("falta", "Con pendientes", "les falta un paso", "ambar"),
+        dict(id="espera", titulo="Espera", valor=promedio, pie="días en promedio", color="indigo", fijo=True),
+        pieza("liq", "Liquidados", "embarques", "azul"),
+    ])
+    if tocado and tocado != "espera":
+        st.session_state["hist_liq_ver"] = "sin" if tocado == ver else tocado
+        rerun_fragmento()
     if aviso:
         st.caption(aviso)
 
-    with st.container(key="hist_bdj_cuerpo"):
-        izquierda, derecha = st.columns([1, 2.6])
-    with izquierda.container(key="hist_bdj_lista"):
-        ver = st.radio("Mostrar", ["Sin liquidar", "Liquidados"], horizontal=True, key="hist_liq_ver")
-        busqueda = st.text_input("Buscar", key="hist_liq_busca", placeholder="BL, descripción, modelo o cliente…")
-        vista = df[liquidado if ver == "Liquidados" else ~liquidado]
-        if busqueda and busqueda.strip():
-            vista = vista[vista["Buscar"].str.contains(_norm(busqueda), regex=False, na=False)]
-        # Sin liquidar: lo que lleva más tiempo, primero. Liquidados: lo último liquidado, primero.
-        orden = (liquidaciones if ver == "Liquidados" else espera).loc[vista.index]
-        vista = vista.loc[orden.sort_values(ascending=False, kind="stable").index]
+    vista = df[grupos[ver]]
+    if busqueda and busqueda.strip():
+        vista = vista[vista["Buscar"].str.contains(_norm(busqueda), regex=False, na=False)]
+    # Sin liquidar: lo que lleva más tiempo, primero. Liquidados: lo último liquidado, primero.
+    orden = (liquidaciones if ver == "liq" else espera).loc[vista.index]
+    vista = vista.loc[orden.sort_values(ascending=False, kind="stable").index]
 
-        firma = (ver, busqueda)
-        if st.session_state.get("hist_liq_firma") != firma:
-            st.session_state["hist_liq_firma"] = firma
-            st.session_state["hist_liq_n"] = LIQUIDACION_POR_PAGINA
-        n = st.session_state.get("hist_liq_n", LIQUIDACION_POR_PAGINA)
-        claves = {i: clave_fila("hist_liq", str(df.at[i, COL_BL]).strip(),
-                                df.at[i, "FilaSheet"] if "FilaSheet" in df.columns else "") for i in vista.index}
-        elegida = st.session_state.get("hist_liq_sel")
-        actual = next((i for i, c in claves.items() if c == elegida), vista.index[0] if len(vista) else None)
+    def html_de(i, fila, abierta):
+        return uh.html_fila_liquidacion(
+            fila, empresa_de_embarque(str(fila.get("Categoria_Origen", "")).strip(), fila.get(COL_EMPRESA_EMBARQUE, "")),
+            espera[i], liquidaciones[i], estados[i], cargo_de(fila), _fechas_paso(fila), abierta)
 
-        if actual is not None:
-            with st.container(height=520, border=False, key="hist_bdj_scroll"):
-                visibles = list(vista.index[:n])
-                if actual not in visibles:
-                    visibles.append(actual)
-                for i in visibles:
-                    bl = str(df.at[i, COL_BL]).strip() or "(sin BL)"
-                    codigo, rotulo = estados[i]
-                    dato = (f"liquidado {liquidaciones[i]:%d/%m}" if ver == "Liquidados" else f"{espera[i]} d")
-                    nota = "" if ver == "Liquidados" else f"  \n{rotulo}"
-                    with st.container(key=f"hbdj_{codigo}_{'sel_' if i == actual else ''}{claves[i]}"):
-                        st.button(f"**{bl}** · {dato}{nota}", key=f"hbdjb_{claves[i]}", width="stretch",
-                                  on_click=lambda c=claves[i]: st.session_state.update(hist_liq_sel=c,
-                                                                                       hist_liq_accion=None))
-                if len(vista) > n:
-                    st.button(f"Mostrar más ({len(vista) - n} restantes)", key="hist_liq_mas", width="stretch",
-                              on_click=lambda: st.session_state.update(hist_liq_n=n + LIQUIDACION_POR_PAGINA))
-
-    with derecha.container(key="hist_bdj_ficha"):
-        if actual is None:
-            st.info("No hay embarques con esta selección.")
-            return
-        fila = df.loc[actual].to_dict()
-        bl = str(fila.get(COL_BL, "")).strip()
-        clave = claves[actual]
-        categoria = str(fila.get("Categoria_Origen", "")).strip()
-        llegada, declaracion, almacen = _fechas(fila)
-        fecha_liq = liquidaciones[actual]
-        ciclo = uh.dias(fila.get("CicloPuertoAlmacen"))
-        st.markdown(uh.html_ficha(
-            bl, empresa_de_embarque(categoria, fila.get(COL_EMPRESA_EMBARQUE, "")),
-            " · ".join(t for t in (str(fila.get(COL_DESC, "") or "").strip(), categoria) if t),
-            uh.pasos_ficha(llegada, declaracion, almacen, cargos.get(clave_bl(bl)), fila.get("Tipo_Recepcion", "")),
-            [("Puerto → almacén", f"{ciclo} d" if ciclo is not None else ""),
-             ("Liquidado el", uh.fecha(fecha_liq)) if fecha_liq else ("Esperando liquidación", f"{espera[actual]} d"),
-             ("Origen", fila.get(COL_PAIS, ""))]), unsafe_allow_html=True)
-        if rol != "admin" or not bl:
-            return
-        llave = "hist_liq_accion"
-        c1, c2 = st.columns(2)
-        c1.button(":material/remove_done: Quitar liquidación" if fecha_liq else ":material/task_alt: Liquidar con cotejo",
-                  key="hist_liq_abrir", type="secondary" if fecha_liq else "primary", width="stretch",
-                  on_click=_accion, args=(llave, "liq", clave))
-        c2.button(":material/edit: Editar fechas", key="hist_liq_fechas", width="stretch",
-                  on_click=_accion, args=(llave, "ed", clave))
-        accion = st.session_state.get(llave)
-        if not accion or accion[1] != clave:
-            return
-        if accion[0] == "liq":
-            with st.container(key="hfranja_liq_bdj"):
-                _liquidar_con_cotejo(fila, "_bdj", llave, datos)
-        else:
-            with st.container(key="hfranja_ed_bdj"):
-                _form_fechas_recibido(fila, "_bdj", llave)
+    _tabla_recibidos(vista, rol, "_liq", tb.encabezado_tabla(
+        "tb-gL", ["BL", "Descripción y empresa", "Categoría", "Esperando", "Ruta", "Qué falta"]), html_de, liquidaciones, datos,
+        "No hay embarques con esta selección.")
 
 
 def mostrar_historico(datos: dict, rol: str):
-    st.markdown(uh.CSS, unsafe_allow_html=True)
+    st.markdown(uh.CSS + tz.CSS, unsafe_allow_html=True)
     st.markdown(encabezado_html("Histórico de Cargas", "transito", hoy_rd().year, ""), unsafe_allow_html=True)
 
     crudo = datos["historico"]
@@ -765,11 +775,13 @@ def mostrar_historico(datos: dict, rol: str):
     vistas = {"almacen": ("Almacén", "", "", ~tipo.isin(["Venta CIF", "Enviado al Cliente"])),
               "cif": ("Venta CIF", "_cif", "_cif", tipo == "Venta CIF"),
               "cliente": ("Enviado al cliente", "_cliente", "_cliente", tipo == "Enviado al Cliente")}
+    sin_liquidar = sum(1 for f in tz.fechas_liquidacion(df) if f is None)
 
     def rotulo(k):
-        return "Liquidación" if k == "liq" else f"{vistas[k][0]} · {int(vistas[k][3].sum())}"
+        return f"Liquidación · {sin_liquidar}" if k == "liq" else f"{vistas[k][0]} · {int(vistas[k][3].sum())}"
 
-    elegido = selector_horizontal("Tipo de recepción", list(vistas) + ["liq"], key="hist_flujo", formato=rotulo)
+    with st.container(key="tbseg_corta_hist"):
+        elegido = selector_horizontal("Tipo de recepción", list(vistas) + ["liq"], key="hist_flujo", formato=rotulo, ancho="content")
     if elegido == "liq":
         _liquidacion_vista(df, rol, datos)
         return
@@ -779,9 +791,6 @@ def mostrar_historico(datos: dict, rol: str):
         st.info(f"No hay embarques archivados como «{nombre}».")
         return
     _historico_vista(df_t, rol, sfx, arch, datos)
-
-
-HISTORICO_POR_PAGINA = 25
 
 
 def _opciones_periodo(df: pd.DataFrame) -> list:
@@ -795,152 +804,130 @@ def _rotulo_periodo(p) -> str:
     return f"{MESES_ES[p[2]]} {p[1]}" if p[0] == "mes" else f"Todo {p[1]}"
 
 
-def _accion(llave: str, tipo: str, clave: str):
-    """Abre la franja de la acción (o la cierra si ya estaba abierta para esa fila)."""
-    st.session_state[llave] = None if st.session_state.get(llave) == (tipo, clave) else (tipo, clave)
+def _meses_de_la_curva(df: pd.DataFrame, anio: int, hoy: date) -> list:
+    """[(año, mes)] de la curva: los doce meses que terminan hoy si es el año en curso (así enero no sale con
+    un solo punto), o el año completo si es uno pasado. Sin meses vacíos antes del primer recibido."""
+    fin = hoy.year * 12 + hoy.month - 1 if anio == hoy.year else anio * 12 + 11
+    primero = min(int(a) * 12 + int(m) - 1 for a, m in zip(df["Anio"], df["Mes"]))
+    return [(k // 12, k % 12 + 1) for k in range(min(max(fin - 11, primero), fin - 1), fin + 1)]
+
+
+def _limpiar_historico(sfx: str, inicial):
+    st.session_state[f"hist_busca{sfx}"] = ""
+    st.session_state[f"hist_periodo{sfx}"] = inicial
+    st.session_state.pop(f"hist_ver{sfx}", None)
+    limpiar_filtro(f"hist_pais{sfx}")
 
 
 @st.fragment   # v5.47: filtrar no recalcula la app entera
 def _historico_vista(df: pd.DataFrame, rol: str, sfx: str, arch: str, datos: dict):
-    """v5.59 (opción 10, ronda 5): 5 indicadores, recibidos por mes y por país, filtro por BL y la
-    lista. El administrador cambia la fecha de recibido (lápiz) o revierte la recepción (flecha)
-    desde cada fila; las dos abren una franja de confirmación debajo de la lista."""
+    """Lo recibido en el periodo: contenedores, la curva por mes (tocar un mes lo elige) y la tabla."""
     hoy = hoy_rd()
     es_almacen = sfx == ""
-
+    clave_periodo, clave_curva = f"hist_periodo{sfx}", f"hist{sfx or '_alm'}"
     periodos = _opciones_periodo(df)
-    actual = ("mes", hoy.year, hoy.month)
-    f1, f2, f3 = st.columns([2, 1, 1], vertical_alignment="bottom")
-    busqueda = f1.text_input("Filtrar por BL", key=f"hist_busca{sfx}", placeholder="Escribe el BL o parte de él…")
-    periodo = f2.selectbox("Periodo", periodos, index=periodos.index(actual) if actual in periodos else 0,
-                           format_func=_rotulo_periodo, key=f"hist_periodo{sfx}")
+    inicial = ("mes", hoy.year, hoy.month) if ("mes", hoy.year, hoy.month) in periodos else periodos[0]
+    if st.session_state.get(clave_periodo) not in periodos:
+        st.session_state[clave_periodo] = inicial
+    periodo = st.session_state[clave_periodo]
+    paises = ["Todos"] + sorted({str(p).strip() for p in df.get(COL_PAIS, []) if str(p).strip()})
+    pais = valor_previo(f"hist_pais{sfx}", paises, "Todos")
+    buscado = _norm(str(st.session_state.get(f"hist_busca{sfx}", "") or ""))
 
-    del_periodo = df[df["Anio"] == periodo[1]]
-    if periodo[0] == "mes":
-        del_periodo = del_periodo[del_periodo["Mes"] == periodo[2]]
-    filtrado = del_periodo
-    if busqueda and busqueda.strip():
-        filtrado = filtrado[filtrado["Buscar"].str.contains(_norm(busqueda), regex=False, na=False)]
+    def _del_periodo(d):
+        d = d[d["Anio"] == periodo[1]]
+        return d[d["Mes"] == periodo[2]] if periodo[0] == "mes" else d
+
+    base = df[df["Buscar"].str.contains(buscado, regex=False, na=False)] if buscado else df
+    conteo_pais = _del_periodo(base)[COL_PAIS].astype(str).str.strip().value_counts().to_dict()
+    n_periodo = len(_del_periodo(base))
+    with st.container(key=f"tbflt_hist{sfx}", horizontal=True):
+        st.text_input("Buscar", key=f"hist_busca{sfx}", placeholder="BL, descripción, modelo o cliente")
+        st.selectbox("Periodo", periodos, format_func=_rotulo_periodo, key=clave_periodo)
+        selectbox_sincronizado("País", paises, f"hist_pais{sfx}",
+                               lambda p: f"{p}, {n_periodo if p == 'Todos' else conteo_pais.get(p, 0)}", pais)
+        st.button("Limpiar", key=f"limpiar_hist{sfx}", on_click=_limpiar_historico, args=(sfx, inicial))
+        st.markdown('<details class="tb-mas"><summary>Filtros</summary></details>', unsafe_allow_html=True)
+    if pais != "Todos":
+        base = base[base[COL_PAIS].astype(str).str.strip() == pais]
+    filtrado = _del_periodo(base)
     liquidaciones = pd.Series(tz.fechas_liquidacion(filtrado), index=filtrado.index, dtype=object)
     liquidado = liquidaciones.notna()
 
+    # -------------------- CONTENEDORES --------------------
     etiqueta = _rotulo_periodo(periodo)
-    with f3:
+    ver = st.session_state.get(f"hist_ver{sfx}", "todos")
+    dias = lambda c: uh.promedio(filtrado[c])[0].replace(" d", "")   # noqa: E731
+    tocado = tb.contenedores(f"hist{sfx}", [
+        dict(id="todos", titulo="Recibidos", valor=len(filtrado), color="teal",
+             pie=f"en {MESES_ES[periodo[2]].lower()}" if periodo[0] == "mes" else f"en {periodo[1]}"),
+        dict(id="sin", titulo="Sin liquidar", valor=int((~liquidado).sum()), pie="embarques", color="rojo", activo=ver == "sin"),
+        dict(id="liq", titulo="Liquidados", valor=int(liquidado.sum()), pie="embarques", color="verde", activo=ver == "liq"),
+        dict(id="alm", titulo="Puerto a almacén", valor=dias("CicloPuertoAlmacen") if es_almacen else "—",
+             pie="días en promedio", color="indigo", fijo=True),
+        dict(id="dec", titulo="Llegada a declaración", valor=dias("CicloLlegadaDeclaracion"), pie="días en promedio",
+             color="pizarra", fijo=True),
+    ])
+    if tocado in ("todos", "sin", "liq"):
+        st.session_state[f"hist_ver{sfx}"] = "todos" if tocado == ver else tocado
+        rerun_fragmento()
+
+    # -------------------- RECIBIDOS POR MES --------------------
+    meses = _meses_de_la_curva(df, periodo[1], hoy)
+    por_mes = base.groupby(["Anio", "Mes"]).size().to_dict()
+    conteo = [int(por_mes.get(m, 0)) for m in meses]
+    elegido = meses.index(periodo[1:]) if periodo[0] == "mes" and periodo[1:] in meses else None
+    if sum(conteo):
+        n = len(filtrado)
+        por_pais = filtrado[COL_PAIS].astype(str).str.strip().replace("", NO_ESPECIFICADO).value_counts()
+        detalle = (f"{etiqueta}: {n} embarque{'' if n == 1 else 's'}"
+                   + "".join(f", {c} de {p}" for p, c in list(por_pais.items())[:3])
+                   + f". Promedio: {sum(conteo) / len(conteo):.1f} al mes")
+        puntos = [{"n": c, "eje": MESES_ES_CORTO[m], "sub": a if i == 0 or m == 1 else ""}
+                  for i, ((a, m), c) in enumerate(zip(meses, conteo))]
+
+        def _tocar_mes():
+            i = st.session_state.get(f"tbtoque_{clave_curva}")
+            nuevo = ("mes", *meses[i]) if i is not None else ("anio", periodo[1], 0)
+            if nuevo in periodos:   # un mes sin recibidos no es un periodo: tocarlo no cambia nada
+                st.session_state[clave_periodo] = nuevo
+
+        st.session_state[f"tbtoque_{clave_curva}"] = elegido   # la curva sigue al filtro Periodo
+        tb.curva(clave_curva, tb.titulo("Recibidos por mes", detalle),
+                 tb.html_curva(clave_curva, puntos, [(0, len(meses), tb.AZUL, tb.TURQUESA)], elegido,
+                               promedio=sum(conteo) / len(conteo)),
+                 list(range(len(meses))),
+                 lambda i: f"{MESES_ES[meses[i][1]]} {meses[i][0]}: {conteo[i]} recibidos", _tocar_mes)
+
+    # -------------------- TABLA --------------------
+    vista = filtrado[~liquidado] if ver == "sin" else filtrado[liquidado] if ver == "liq" else filtrado
+    vista = vista.iloc[::-1]   # lo más reciente primero
+    cargos, aviso = tz.leer_cargos(datos, vista[COL_BL]) if len(vista) else ({}, "")
+    if aviso:
+        st.caption(aviso)
+    columna_dias = "CicloPuertoAlmacen" if es_almacen else "CicloLlegadaDeclaracion"
+
+    def html_de(i, fila, abierta):
+        return uh.html_fila_recibido(
+            fila, empresa_de_embarque(str(fila.get("Categoria_Origen", "")).strip(), fila.get(COL_EMPRESA_EMBARQUE, "")),
+            fila.get("FechaParsed"), liquidaciones.get(i), fila.get(columna_dias),
+            cargos.get(clave_bl(str(fila.get(COL_BL, "")).strip())), _fechas_paso(fila), abierta)
+
+    _tabla_recibidos(vista, rol, sfx, tb.encabezado_tabla(
+        "tb-gH", ["Empresa", "BL", "Descripción", "Origen", "Recibido",
+                  "Puerto a almacén" if es_almacen else "Llegada a declaración", "Estado"]), html_de, liquidaciones, datos,
+        "Ningún embarque coincide con lo que buscas." if buscado or pais != "Todos" else "No hay embarques con esta selección.")
+    with st.container(key=f"tblnk_pie{sfx}", horizontal=True):
         st.download_button(
-            "Descargar Excel", data=lambda: _df_a_excel(_tabla_detalle(filtrado), etiqueta[:31]), on_click="ignore",
+            "Descargar Excel", data=lambda: _df_a_excel(_tabla_detalle(vista.iloc[::-1]), etiqueta[:31]), on_click="ignore",
             file_name=f"recibidos{arch}_{periodo[1]}{f'_{periodo[2]:02d}' if periodo[0] == 'mes' else ''}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"dl_mes{sfx}",
-            width="stretch",
         )
-
-    # Indicadores del periodo (promedios, DECISIONS #64). La tendencia es del año, por mes de recibido (#67).
-    rotulo_periodo = etiqueta.lower() if periodo[0] == "mes" else str(periodo[1])
-    df_anio = df[df["Anio"] == periodo[1]]
-    liquidado_anio = pd.Series(tz.fechas_liquidacion(df_anio), index=df_anio.index, dtype=object).notna()
-    series = uh.series_por_mes(df_anio, liquidado_anio)
-    tendencia = f"Tendencia {periodo[1]} por mes de recibido"
-    st.markdown(uh.html_kpis([
-        uh.html_kpi(f"Recibidos en {rotulo_periodo}", len(filtrado), COLOR_TOTAL, series["recibidos"], tendencia),
-        uh.html_kpi("Sin liquidar", int((~liquidado).sum()), uh.ROJO, series["sin"], tendencia),
-        uh.html_kpi("Liquidados", int(liquidado.sum()), uh.AZUL, series["liquidados"], tendencia),
-        uh.html_kpi("Puerto → almacén · promedio",
-                    uh.promedio(filtrado["CicloPuertoAlmacen"])[0] if es_almacen else "—", uh.INDIGO,
-                    series["puerto_almacen"] if es_almacen else (), tendencia),
-        uh.html_kpi("Llegada → declaración · promedio", uh.promedio(filtrado["CicloLlegadaDeclaracion"])[0],
-                    COLOR_RECIBIDAS_MES, series["llegada_declaracion"], tendencia),
-    ]), unsafe_allow_html=True)
-
-    st.markdown(uh.html_graficos(
-        uh.html_meses(df_anio.groupby("Mes").size().to_dict(), periodo[1], periodo[2]),
-        uh.html_paises(filtrado[COL_PAIS] if COL_PAIS in filtrado.columns else [])), unsafe_allow_html=True)
-
-    with st.container(key=f"hist_cuenta{sfx}"):
-        st.caption(f"Mostrando {len(filtrado)} de {len(del_periodo)} embarque(s) · {etiqueta}")
-    if filtrado.empty:
-        st.info(f"Ningún BL coincide con «{busqueda.strip()}»." if busqueda and busqueda.strip()
-                else "No hay embarques en este periodo.")
-    else:
-        _lista_historico(filtrado.iloc[::-1], liquidaciones, rol, sfx, es_almacen, datos)
-
     _resumen_anual(df, sfx, arch)
 
 
 def _fecha_o_none(v):
     return v if isinstance(v, date) and not pd.isna(v) else None
-
-
-def _lista_historico(vista: pd.DataFrame, liquidaciones: pd.Series, rol: str, sfx: str, es_almacen: bool,
-                     datos: dict):
-    """Lista con lo más reciente primero, por páginas. Las acciones solo las ve el administrador."""
-    admin = rol == "admin"
-    llave, llave_n = f"hist_accion{sfx}", f"hist_n{sfx}"
-    firma = tuple(vista.index)
-    if st.session_state.get(f"hist_firma{sfx}") != firma:
-        st.session_state[f"hist_firma{sfx}"] = firma
-        st.session_state[llave_n] = HISTORICO_POR_PAGINA
-    n = st.session_state.get(llave_n, HISTORICO_POR_PAGINA)
-    columna_dias = "CicloPuertoAlmacen" if es_almacen else "CicloLlegadaDeclaracion"
-    accion = st.session_state.get(llave)
-    seleccion = None
-
-    with st.container(key=f"hlista{sfx}"):
-        st.markdown(uh.html_encabezado("Puerto → almacén" if es_almacen else "Llegada → declaración", admin),
-                    unsafe_allow_html=True)
-        for idx, fila in vista.head(n).iterrows():
-            fila = fila.to_dict()
-            bl = str(fila.get(COL_BL, "")).strip()
-            clave = clave_fila("hist", bl, fila.get("FilaSheet", ""))
-            activa = bool(accion) and accion[1] == clave
-            if activa:
-                seleccion = (accion[0], fila)
-            empresa = empresa_de_embarque(str(fila.get("Categoria_Origen", "")).strip(),
-                                          fila.get(COL_EMPRESA_EMBARQUE, ""))
-            html_fila = uh.html_fila(fila, empresa, fila.get("FechaParsed"), liquidaciones.get(idx),
-                                     fila.get(columna_dias))
-            if not admin:
-                st.markdown(html_fila, unsafe_allow_html=True)
-                continue
-            with st.container(key=f"hrow{'sel' if activa else ''}_{clave}{sfx}"):
-                c_fila, c_acc = st.columns([12, 1], vertical_alignment="center")
-                c_fila.markdown(html_fila, unsafe_allow_html=True)
-                with c_acc.container(key=f"hacc_{clave}{sfx}"):
-                    b0, b1, b2 = st.columns(3)
-                    liq_on = activa and accion[0] == "liq"
-                    ed_on = activa and accion[0] == "ed"
-                    rev_on = activa and accion[0] == "rev"
-                    pendiente = liquidaciones.get(idx) is None
-                    with b0.container(key=f"hbliq{'_on' if liq_on else ''}_{'pend' if pendiente else 'ok'}_{clave}{sfx}"):
-                        st.button(":material/task_alt: Liquidar" if pendiente else ":material/remove_done: Quitar",
-                                  key=f"hliq_{clave}{sfx}", on_click=_accion,
-                                  help=(f"Liquidación de {bl}: ver cotejo" if liquidaciones.get(idx) is not None
-                                        else f"Liquidar {bl} con cotejo"),
-                                  args=(llave, "liq", clave))
-                    with b1.container(key=f"hbed{'_on' if ed_on else ''}_{clave}{sfx}"):
-                        st.button(":material/edit:", key=f"hed_{clave}{sfx}", help=f"Cambiar fecha de recibido de {bl}",
-                                  on_click=_accion, args=(llave, "ed", clave))
-                    with b2.container(key=f"hbrev{'_on' if rev_on else ''}_{clave}{sfx}"):
-                        st.button(":material/undo:", key=f"hrev_{clave}{sfx}", help=f"Revertir recepción de {bl}",
-                                  on_click=_accion, args=(llave, "rev", clave))
-
-    if len(vista) > n:
-        st.button(f"Mostrar más ({len(vista) - n} restantes)", key=f"hist_mas{sfx}", width="stretch",
-                  on_click=lambda: st.session_state.update({llave_n: n + HISTORICO_POR_PAGINA}))
-
-    if not admin or not accion:
-        return
-    if seleccion is None:   # la fila ya no está a la vista (filtro o página): se cierra la franja
-        st.session_state[llave] = None
-        return
-    tipo, fila = seleccion
-    if tipo == "rev":
-        with st.container(key=f"hfranja_rev{sfx}"):
-            _revertir_recepcion(fila, sfx, llave)
-    elif tipo == "liq":
-        with st.container(key=f"hfranja_liq{sfx}"):
-            _liquidar_con_cotejo(fila, sfx, llave, datos)
-    else:
-        with st.container(key=f"hfranja_ed{sfx}"):
-            _form_fechas_recibido(fila, sfx, llave)
 
 
 def _liquidar_con_cotejo(fila: dict, sfx: str, llave: str, datos: dict):
@@ -1013,8 +1000,8 @@ def _revertir_recepcion(fila: dict, sfx: str, llave: str):
     c1.button("Cancelar", key=f"btn_rev_cancelar{sfx}", width="stretch",
               on_click=lambda: st.session_state.update({llave: None}))
     if c2.button("Revertir recepción", key=f"btn_revertir{sfx}", type="primary", width="stretch"):
-        ok, mensaje = quitar_de_recibido(bl, categoria_manual=categoria,
-                                         fila_sugerida=fila.get("FilaSheet"))
+        ok, mensaje = quitar_de_recibido(bl, categoria_manual=categoria, fila_sugerida=fila.get("FilaSheet"),
+                                         sello_esperado=str(fila.get(COL_ACTUALIZACION, "") or "").strip())
         if ok:
             registrar_log("Reversa de recibido", bl, categoria)
             st.session_state[llave] = None
@@ -1080,7 +1067,7 @@ def _resumen_anual(df: pd.DataFrame, sfx: str, arch: str):
     """Resumen por mes y categoría y las descargas completas, cerrado al pie (el gráfico del año
     va arriba desde v5.59)."""
     hoy = hoy_rd()
-    with st.container(key=f"hist_resumen{sfx}"), st.expander("Resumen anual y descargas"):
+    with st.container(key=f"tbmas_hist{sfx}"), st.expander("Resumen anual y descargas"):
         anios = sorted(df["Anio"].unique(), reverse=True)
         idx_anio = anios.index(hoy.year) if hoy.year in anios else 0
         anio_sel = int(st.selectbox("Año", anios, index=idx_anio, key=f"hist_anio{sfx}"))
@@ -1453,7 +1440,9 @@ def archivar_bitacora():
                 ya = {_fila(f) for f in (_con_reintento(lambda: destino.get_all_values()) or [])[1:]}
                 faltan = [list(_fila(f)) for f in lista if _fila(f) not in ya]
                 if faltan:
-                    _con_reintento(lambda: destino.append_rows(faltan, value_input_option="RAW"))
+                    # intentos=1 aquí y al borrar: repetir a ciegas tras un 5xx ya aplicado duplicaría la copia
+                    # o borraría registros del año en curso. Volver a pulsar el botón sí es seguro.
+                    _con_reintento(lambda: destino.append_rows(faltan, value_input_option="RAW"), intentos=1)
                 copiadas = {_fila(f) for f in (_con_reintento(lambda: destino.get_all_values()) or [])[1:]}
                 if any(_fila(f) not in copiadas for f in lista):
                     return False, (f"No se pudo comprobar la copia en '{titulo}'. No se borró nada de 'Log'; "
@@ -1463,7 +1452,7 @@ def archivar_bitacora():
             if [_fila(f) for f in vigente[1:k + 1]] != [_fila(f) for f in bloque]:
                 return False, ("La bitácora cambió mientras se archivaba. La copia quedó hecha y no se borró nada "
                                "de 'Log'; actualiza y repite la acción (no duplica).")
-            _con_reintento(lambda: ws.delete_rows(2, k + 1))
+            _con_reintento(lambda: ws.delete_rows(2, k + 1), intentos=1)
     except gspread.exceptions.APIError as e:
         if _codigo_api(e) == 403:
             return False, ("Google rechazó la operación (403): la pestaña 'Log' está protegida y la cuenta de "

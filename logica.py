@@ -127,13 +127,6 @@ def lugar_de(via) -> str:
     return "aeropuerto" if es_aereo(via) else "puerto"
 
 
-def etiqueta_etapa(etapa: str, via="") -> str:
-    """Nombre corto de la etapa, con "aeropuerto" cuando el embarque es aéreo."""
-    if etapa == ETAPAS_PUERTO[0] and es_aereo(via):
-        return "Llegada al aeropuerto"
-    return ETIQUETA_CORTA_ETAPA.get(etapa, etapa)
-
-
 ETIQUETA_CORTA_ETAPA = {
     "Llegada a puerto": "Llegada a puerto",
     "Recepción y declaración": "Declaración",   # solo el texto visible; la clave no cambia
@@ -158,9 +151,6 @@ TEXTO_ALERTA_ETAPA = {
 UMBRAL_PROXIMO = 3          # días para considerar un embarque "Próximo a llegar"
 
 
-SEMANAS_HORIZONTE = 8
-
-
 EST_TRANSITO = "En tránsito"
 
 
@@ -176,23 +166,10 @@ EST_RETRASADO = "Retrasado"
 EST_SIN_FECHA = "Sin fecha válida"
 
 
-STATUS_COLOR = {
-    EST_TRANSITO: "#2E86DE",
-    EST_PROXIMO: "#5C6BC0",
-    EST_PUERTO: "#F0B90B",
-    EST_RETRASADO: "#D7263D",
-    "Recibido": "#2E7D32",
-    EST_SIN_FECHA: "#6B7280",
-}
-
-
 STATUS_ORDER = [EST_RETRASADO, EST_PUERTO, EST_PROXIMO, EST_TRANSITO, EST_SIN_FECHA]
 
 
 PRIORIDAD_ESTADO = {EST_RETRASADO: 0, EST_PUERTO: 1, EST_PROXIMO: 2, EST_TRANSITO: 3, EST_SIN_FECHA: 4}
-
-
-PALETA_PAISES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948"]
 
 
 def clave_fila(*partes) -> str:
@@ -244,21 +221,6 @@ def _lleno(v) -> bool:
     except (TypeError, ValueError):
         pass
     return str(v).strip() != ""
-
-
-def _cumple_filtro_puerto(fila, filtro: str) -> bool:
-    """Mismo criterio que arma el detalle de html_atraso_puerto, evaluado fila
-    por fila. Se usa para REORDENAR el diagrama de _panel_en_proceso según el
-    filtro activo, en vez de tener dos listas —la de arriba y la del diagrama—
-    que no se hablan entre sí."""
-    if filtro == "todos":
-        return True
-    if filtro == "sin_declarar":
-        dias = fila.get("DiasEnPuerto")
-        if not es_numero(dias):
-            return False
-        return not _lleno(fila.get("F_Declaracion"))
-    return True
 
 
 def resumen_atraso_puerto(df) -> dict:

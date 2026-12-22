@@ -204,6 +204,13 @@ def quitar_validacion_fechas(ws=None) -> None:
     _con_reintento(lambda: ws.spreadsheet.batch_update({"requests": peticiones}))
 
 
+@st.cache_resource
+def _validacion_revisada() -> dict:
+    """v5.63: la limpieza de quitar_validacion_fechas se hace una vez por arranque del servidor. Antes, una por
+    sesión: cada vez que un administrador entraba, esta vista esperaba dos llamadas a Google."""
+    return {"hecho": False}
+
+
 def crear_pestana() -> tuple:
     """Crea la pestaña con sus encabezados justo ANTES de 'Pagos' (o al final si Pagos no
     existe). No pisa nada: si ya existe, no hace nada. Devuelve (ok, mensaje). Solo admin."""
@@ -324,6 +331,12 @@ def enriquecer_ep(df: pd.DataFrame, hoy):
     for c in ("Dias", "DOP"):
         out[c] = pd.to_numeric(out[c], errors="coerce")
     return out, avisos
+
+
+@st.cache_data(max_entries=4, show_spinner=False)
+def _enriquecer_leido(llave: str, _df, hoy):
+    """enriquecer_ep una vez por lectura (`llave` la identifica) y no en cada clic de Estatus de Pago."""
+    return enriquecer_ep(_df, hoy)
 
 
 def ordenar_pendientes(df: pd.DataFrame) -> pd.DataFrame:
@@ -511,8 +524,8 @@ def panel_entrega_provisional(es_admin: bool, token: str = ""):
             st.info(f"La pestaña '{NOMBRE_EP}' todavía no existe en el Sheet. Un administrador la crea "
                     "al abrir esta vista.")
         return
-    if es_admin and not st.session_state.get("ep_validacion_quitada"):
-        st.session_state["ep_validacion_quitada"] = True   # una vez por sesión, sin reintentos
+    if es_admin and not _validacion_revisada()["hecho"]:
+        _validacion_revisada()["hecho"] = True   # sin reintentos
         try:
             quitar_validacion_fechas()
         except Exception:  # noqa: BLE001 - cosmético
@@ -520,7 +533,7 @@ def panel_entrega_provisional(es_admin: bool, token: str = ""):
     if datos["aviso"]:
         st.warning(datos["aviso"])
 
-    df, avisos = enriquecer_ep(datos["df"], hoy_rd())
+    df, avisos = _enriquecer_leido(datos["hora"].isoformat(), datos["df"], hoy_rd())
     if df.empty:
         st.info(f"La pestaña '{NOMBRE_EP}' todavía no tiene filas con datos. Se cargan directo en el Sheet: "
                 f"{', '.join(COLUMNAS_EP)}.")

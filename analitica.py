@@ -1,89 +1,43 @@
 """
-analitica.py — Analítica de importaciones para Antillana Comercial.
+analitica.py — Analítica de importaciones para Antillana Comercial (v6.0).
 
-Panel de gráficas de negocio (no operativo), con acabado tipo BI: filtros
-interactivos (segmented_control para Año, multiselects para País/Categoría,
-clic-para-filtrar en las gráficas de País y Categoría), barra visible de
-filtros activos con limpieza total de un toque, tarjetas KPI con tendencia,
-cada gráfica en
-su propia tarjeta con título y la pregunta de negocio que responde. No es una
-fuente de datos aparte: se arma sobre lo mismo que ya trae cargar_todo()
+Panel de negocio, no operativo: cómo se comportan las importaciones (cuánto llega y se recibe cada mes, de
+dónde viene, qué se trae y cuánto tarda cada tramo). Se arma sobre lo mismo que ya trae cargar_todo()
 (activos + histórico). Sin escrituras: todo aquí es de solo lectura.
 
-Pagos (aduanas, costos) se dejó AFUERA a propósito: todavía hay muy poca data
-registrada en esa pestaña como para que un promedio signifique algo. (Sep
-2026: se mantiene el criterio — se vuelve a evaluar cuando haya más data.)
+Pagos (aduanas, costos) queda AFUERA a propósito (DECISIONS #12).
 
-Tiempos con MEDIANA en vez de promedio (mismo criterio que Herramientas: un
-embarque trancado tres meses no debe mover el número de toda una categoría o
-vía), y el ciclo completo llegada→almacén en vez de solo el tramo
-llegada→declaración para las comparaciones de fondo (categoría más lenta,
-Aéreo vs Marítimo). Las gráficas de "retrasos" basadas en el umbral de días
-de sla_etapas() se quitaron: Logística no lo usa como criterio real, así que
-mostrar un % de incumplimiento contra ese número sería más ruido que señal.
+Los días son PROMEDIO con la mediana y la cantidad de embarques al lado, solo con fecha de almacén real
+(_ciclo_real): los archivados sin Fecha_Almacen usan Fecha_Recibido como respaldo para el mes, pero quedan
+fuera de los promedios. Ver AlmacenAprox en _ciclo_historico().
 
-Fecha_Almacen (para dias_total y Mes) tiene respaldo en Fecha_Recibido cuando
-falta: julio y agosto (29 de 47 filas del histórico real) se archivaron antes
-de que esa columna se empezara a llenar, así que sin el respaldo el ciclo
-completo y la comparación de vía solo reflejaban septiembre. Ver AlmacenAprox
-en _ciclo_historico().
+Tres filtros (Año, País y Categoría) mandan sobre todo el panel. Tocar una barra de país o de categoría fija el
+mismo filtro de arriba; las barras de esa dimensión se dibujan sin él, para que se pueda elegir otra.
 
-Clic-para-filtrar (on_select de st.plotly_chart, Streamlit 1.35+): clicar una
-barra de país o una porción de categoría agrega ese valor al filtro efectivo
-de TODO el panel — EXCEPTO de las dos gráficas clicables mismas, que se
-dibujan solo con los filtros de menú para que siempre se vean todas las
-opciones y se pueda seguir agregando valores con clic (si se auto-filtraran,
-clicar "China" dejaría solo a China visible y no habría cómo sumar otro país
-desde la gráfica). La selección se lee del estado de sesión ANTES de dibujar
-nada, así que la barra de "filtros activos" la muestra igual que los filtros
-de menú, y valores que ya no existen en la data (un país que se borró del
-Sheet, p.ej.) se descartan en vez de filtrar en silencio. Para quitar la
-selección: clic de nuevo sobre el mismo punto, o "Limpiar todos los filtros".
-
-Rediseño formal (v5.13, nov 2026): el panel se ordena por COMPORTAMIENTO de las
-importaciones -- volumen mes a mes (línea de llegadas con lo que viene en camino,
-barras por vía y de recepción en almacén), origen y mezcla (barras; la dona de
-categoría pasó a barras) y tiempos del ciclo (línea mensual por vía y barras). Un
-solo color por medida; Marítimo azul y Aéreo naranja en todas las gráficas; KPI en
-tarjetas blancas sin íconos ni degradados.
-
-Rediseño visual (sep 2026): títulos y subtítulos FUERA de la figura Plotly
-(tipografía HTML nítida, estilo tarjeta de Power BI/Tableau), un solo color de
-acento por gráfica de una sola medida en vez de arcoíris por barra, esquinas
-redondeadas en barras, rejillas apenas visibles solo en el eje de valores,
-tooltip oscuro unificado, y KPIs con la tendencia en pastilla.
+Dibujo: HTML y SVG propios (ui_tablero), sin Plotly. Por mar azul y por aire naranja en todas las gráficas.
 """
 
 from __future__ import annotations
 
 import re
 from datetime import date
+from html import escape
 
 import pandas as pd
-import plotly.graph_objects as go
 import streamlit as st
 
 from sheets_io import (
     CACHE_TTL, COL_BL, COL_DESC, COL_ETA, COL_FECHA_ALMACEN, COL_FECHA_DECLARACION,
     COL_FECHA_LLEGADA_PUERTO, COL_FECHA_SALIDA, COL_PAIS, COL_VIA,
-    COL_LLEGO, MESES_ES_CORTO, NO_ESPECIFICADO, VIA_AEREA, VIA_MARITIMA,
+    COL_LLEGO, MESES_ES, MESES_ES_CORTO, NO_ESPECIFICADO, VIA_AEREA, VIA_MARITIMA,
     es_llego_si, hoy_rd, parsear_fecha, unificar_paises,
 )
 from logica import ETAPAS_PUERTO, es_aereo
-from ui_componentes import _enriquecer_cacheado, esc
+from ui_componentes import _enriquecer_cacheado, selector_horizontal
+from ui_encabezado import encabezado_html
+import ui_tablero as tb
 
 
-# Estilo formal (v5.13): un solo color por medida, gris para lo secundario y
-# color de serie solo cuando DISTINGUE algo (Marítimo vs Aéreo). Marítimo y
-# Aéreo conservan su color en todas las gráficas (el color sigue a la entidad).
-# El par azul/naranja pasa la validación de daltonismo (ΔE 24.7 protan).
-COLOR_MARITIMO = "#2A78D6"
-COLOR_AEREO = "#EB6834"
-_ACCENT = "#2A78D6"           # medida única (conteos y días)
-_ACCENT_CLARO = "#9EC5F4"     # misma medida con un solo dato (no es promedio)
-_GRIS_REF = "#898781"         # líneas de referencia (promedio)
-# Se conservan los nombres anteriores para no tocar el resto del módulo.
-_ACCENT_AZUL = _ACCENT_AMBAR = _ACCENT_VERDE = _ACCENT
 # "Aéreos" sigue siendo una pestaña real del Sheet (y se puede filtrar por
 # ella), pero NO es un tipo de producto -- es un modo de transporte, igual que
 # Vía. Por eso se excluye de los gráficos que responden "qué se importa" y de
@@ -92,166 +46,10 @@ _ACCENT_AZUL = _ACCENT_AMBAR = _ACCENT_VERDE = _ACCENT
 # tiene su propio gráfico (Aéreo vs Marítimo, y las tarjetas de "ahora mismo").
 CATEGORIA_NO_PRODUCTO = "Aéreos"
 
-_FUENTE = "system-ui, -apple-system, Segoe UI, sans-serif"
-
-_TXT_FUERTE = "#0B0B0B"
-_TXT = "#52514E"
-_TXT_SUAVE = "#898781"
-_REJILLA = "#E1E0D9"
-_BASE_EJE = "#C3C2B7"
-
-_LAYOUT_BASE = dict(
-    margin=dict(t=8, b=6, l=8, r=14), bargap=0.35,
-    paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-    font=dict(color=_TXT, size=12, family=_FUENTE),
-    showlegend=False, dragmode=False,
-    hoverlabel=dict(bgcolor=_TXT_FUERTE, bordercolor=_TXT_FUERTE,
-                    font=dict(color="#F9FAFB", size=12.5, family=_FUENTE)),
-)
-
-
-def _eje_valores(**extra) -> dict:
-    """Eje de la medida: rejilla apenas visible, sin línea de eje, desde cero.
-    Los overrides llegan como kwargs y se funden sobre los defaults."""
-    eje = dict(showgrid=True, gridcolor=_REJILLA, gridwidth=1, zeroline=False, title="",
-               tickfont=dict(size=11, color=_TXT_SUAVE), rangemode="tozero")
-    eje.update(extra)
-    return eje
-
-
-def _eje_categorias(**extra) -> dict:
-    """Eje de las etiquetas: sin rejilla, texto un poco más fuerte.
-    Los overrides llegan como kwargs y se funden sobre los defaults."""
-    eje = dict(showgrid=False, zeroline=False, title="", showline=True, linecolor=_BASE_EJE,
-               tickfont=dict(size=11.5, color=_TXT))
-    eje.update(extra)
-    return eje
-
-
-def _encabezado_grafica(icono: str, titulo: str, detalle: str = ""):
-    """Título de tarjeta estilo BI: fuera de la figura Plotly, con la pregunta
-    de negocio que responde como subtítulo. La tipografía HTML es más nítida
-    que la del canvas de Plotly y deja el área del gráfico solo para datos."""
-    # Formal: sin ícono (el parámetro se conserva para no tocar las llamadas).
-    sub = (f'<div style="font-size:0.76rem; color:{_TXT}; margin-top:2px;">{esc(detalle)}</div>'
-           if detalle else "")
-    st.markdown(
-        f'<div style="margin:2px 0 8px;">'
-        f'<span style="font-size:0.92rem; font-weight:650; color:{_TXT_FUERTE};">{esc(titulo)}</span>'
-        f"{sub}</div>",
-        unsafe_allow_html=True,
-    )
-
-
-def _titulo_seccion(texto: str):
-    """Separador de bloque en versalitas grises, como los encabezados de grupo
-    de un dashboard BI."""
-    st.markdown(
-        f'<div style="font-size:0.72rem; font-weight:700; letter-spacing:0.08em; '
-        f'text-transform:uppercase; color:{_TXT}; margin:22px 0 6px; padding-bottom:6px; '
-        f'border-bottom:1px solid {_REJILLA};">{esc(texto)}</div>',
-        unsafe_allow_html=True,
-    )
-
-
-def _margen_izquierdo(etiquetas, base: int = 14) -> int:
-    """Margen izquierdo según el largo de la etiqueta más larga. Con l=8 fijo,
-    Plotly a veces recorta las etiquetas del eje Y (barras horizontales,
-    heatmap); calculado a mano se ve igual en el navegador y en la exportación."""
-    tope = max((len(str(e)) for e in etiquetas), default=0)
-    return min(190, base + tope * 7)
-
-
-def _config_interactiva() -> dict:
-    """A diferencia de las mini-gráficas de tránsito (donde staticPlot evita
-    redibujar decenas de figuras por pantalla), aquí solo hay un puñado de
-    gráficas grandes: sí vale la pena el hover y el zoom reales."""
-    return {"displayModeBar": False, "responsive": True, "scrollZoom": False}
-
 
 def _mes_de(valor) -> date | None:
     f = parsear_fecha(valor)
     return date(f.year, f.month, 1) if f else None
-
-
-_NAVY = "#0C447C"
-
-
-def _sparkline(valores: list, ancho: int = 120, alto: int = 26) -> str:
-    """Mini-línea SVG (sin ejes) para dar la tendencia de un KPI de un vistazo.
-    El último punto se marca. Vacía si hay menos de 3 valores."""
-    vals = [float(v) for v in valores if v is not None and v == v]
-    if len(vals) < 3:
-        return ""
-    lo, hi = min(vals), max(vals)
-    rango = (hi - lo) or 1.0
-    paso = ancho / (len(vals) - 1)
-    pts = [(i * paso, alto - 3 - (v - lo) / rango * (alto - 6)) for i, v in enumerate(vals)]
-    linea = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
-    x, y = pts[-1]
-    return (f'<svg viewBox="0 0 {ancho} {alto}" width="100%" height="{alto}" preserveAspectRatio="none" '
-            f'style="display:block; margin-top:8px; overflow:visible;" aria-hidden="true">'
-            f'<polyline points="{linea}" fill="none" stroke="{_ACCENT}" stroke-width="1.5" '
-            f'vector-effect="non-scaling-stroke" stroke-linejoin="round"/>'
-            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.5" fill="{_ACCENT}"/></svg>')
-
-
-def _barra_participacion(pct) -> str:
-    """Barra fina de participación (0–100 %), para País y Categoría principal."""
-    if pct is None:
-        return ""
-    return (f'<div style="height:4px; background:#EEF0F3; border-radius:2px; margin-top:10px; overflow:hidden;">'
-            f'<div style="width:{max(2.0, min(100.0, pct)):.1f}%; height:100%; background:{_ACCENT};"></div></div>')
-
-
-def _celda_kpi(etiqueta: str, valor_html: str, nota: str = "", extra: str = "") -> str:
-    nota_html = (f'<div style="font-size:0.72rem; color:{_TXT}; margin-top:5px; line-height:1.35;">'
-                 f'{nota}</div>') if nota else ""
-    return (f'<div class="kpi-celda">'
-            f'<div style="font-size:0.64rem; font-weight:700; letter-spacing:0.08em; text-transform:uppercase; '
-            f'color:{_TXT};">{esc(etiqueta)}</div>'
-            f'<div style="margin-top:8px; color:{_NAVY}; font-family:{_FUENTE}; line-height:1.1;">{valor_html}</div>'
-            f'{nota_html}{extra}</div>')
-
-
-def _cifra(valor, unidad: str = "", grande: bool = True) -> str:
-    """Cifra en grande con la unidad aparte, más chica: '15 días' se lee como dato,
-    '15 d' como abreviatura."""
-    if valor in (None, "", "—"):
-        return f'<span style="font-size:1.6rem; font-weight:700; color:{_TXT_SUAVE};">—</span>'
-    tam = "1.9rem" if grande else "1.15rem"
-    u = (f'<span style="font-size:0.78rem; font-weight:600; color:{_TXT}; margin-left:4px;">{esc(unidad)}</span>'
-         if unidad else "")
-    return f'<span style="font-size:{tam}; font-weight:700; letter-spacing:-0.02em;">{esc(str(valor))}</span>{u}'
-
-
-def _bloque_kpis(celdas: list, corte: str, alcance: str) -> str:
-    """Panel ejecutivo de indicadores: una sola pieza con encabezado azul marino,
-    fecha de corte y alcance (filtros), y celdas separadas por filetes. Se acomoda
-    solo: 6 columnas en escritorio, 2 en celular."""
-    return (
-        '<style>'
-        '.kpi-bloque{border:1px solid #D9DCE1; border-radius:10px; overflow:hidden; background:#fff;'
-        ' box-shadow:0 1px 2px rgba(16,24,40,0.04);}'
-        f'.kpi-cab{{background:{_NAVY}; color:#fff; display:flex; justify-content:space-between; align-items:center;'
-        ' flex-wrap:wrap; gap:4px 16px; padding:9px 18px;}'
-        '.kpi-rejilla{display:grid; grid-template-columns:repeat(6,minmax(0,1fr));}'
-        '.kpi-celda{padding:16px 18px 15px; border-left:1px solid #E6E8EC; min-width:0;}'
-        '.kpi-celda:first-child{border-left:none;}'
-        '@media (max-width:1100px){.kpi-rejilla{grid-template-columns:repeat(3,minmax(0,1fr));}'
-        ' .kpi-celda:nth-child(3n+1){border-left:none;} .kpi-celda:nth-child(n+4){border-top:1px solid #E6E8EC;}}'
-        '@media (max-width:640px){.kpi-rejilla{grid-template-columns:repeat(2,minmax(0,1fr));}'
-        ' .kpi-celda{border-left:1px solid #E6E8EC !important; border-top:1px solid #E6E8EC;}'
-        ' .kpi-celda:nth-child(odd){border-left:none !important;} .kpi-celda:nth-child(-n+2){border-top:none;}}'
-        '</style>'
-        '<div class="kpi-bloque">'
-        '<div class="kpi-cab">'
-        '<span style="font-size:0.7rem; font-weight:700; letter-spacing:0.12em; text-transform:uppercase;">'
-        'Indicadores clave de importación</span>'
-        f'<span style="font-size:0.72rem; color:rgba(255,255,255,0.82);">{esc(corte)} · {esc(alcance)}</span>'
-        '</div>'
-        f'<div class="kpi-rejilla">{"".join(celdas)}</div></div>'
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -385,70 +183,6 @@ def _conteo_por(universo: pd.DataFrame, columna: str) -> pd.Series:
     return universo[columna].replace("", NO_ESPECIFICADO).value_counts()
 
 
-def _mediana_n(serie: pd.Series) -> tuple:
-    """Mediana + cantidad de datos detrás. Se usa en vez de .mean() en toda
-    esta pestaña por el mismo motivo que Herramientas: un solo embarque
-    atípico (trancado meses) no debe mover el número que ve la presidencia."""
-    limpio = pd.to_numeric(serie, errors="coerce").dropna()
-    if limpio.empty:
-        return None, 0
-    return float(limpio.median()), int(len(limpio))
-
-
-def _ultimos_dos_meses(df: pd.DataFrame) -> tuple:
-    """Los 2 meses más recientes con datos en df, o (None, None) si hay menos
-    de 2. Sirve para las flechas de tendencia de los KPI: 'este mes' se
-    compara siempre contra el mes inmediato anterior CON datos, sin importar
-    el filtro de Año activo en pantalla -- el filtro de Año decide qué años
-    entran al total que se muestra, la flecha siempre mira el pulso más
-    reciente disponible dentro de eso."""
-    if df.empty or "Mes" not in df.columns:
-        return None, None
-    meses = sorted(df["Mes"].dropna().unique())
-    if len(meses) < 2:
-        return None, None
-    return meses[-1], meses[-2]
-
-
-def _flecha(delta, decimales: int = 0, sufijo: str = "") -> str:
-    """Texto de tendencia consistente para las tarjetas KPI. Sin flecha
-    (string vacío) si no hay 2 meses para comparar -- nunca se inventa una
-    tendencia con un solo dato."""
-    if delta is None:
-        return ""
-    if abs(delta) < (10 ** (-decimales)) / 2:
-        return "→ sin cambio vs mes ant."
-    signo = "▲" if delta > 0 else "▼"
-    return f"{signo} {abs(delta):.{decimales}f}{sufijo} vs mes ant."
-
-
-def _tendencias_kpi(mensual_f: pd.DataFrame, dias_f: pd.DataFrame) -> dict:
-    """Delta mes-actual-con-datos vs mes-anterior-con-datos para los KPI que
-    sí tienen una dirección clara de mejor/peor. País principal, Categoría
-    principal y Categoría más lenta se quedan sin flecha a propósito: son
-    etiquetas, o pueden cambiar de cuál es la protagonista de un mes a otro
-    (la categoría más lenta de agosto no tiene por qué ser la misma de
-    septiembre) -- una flecha ahí compararía cosas distintas disfrazada de
-    tendencia, que es peor que no mostrar nada."""
-    resultado = {"conteo": None, "dias_puerto": None, "dias_aeropuerto": None}
-
-    ult, pen = _ultimos_dos_meses(mensual_f)
-    if ult is not None:
-        resultado["conteo"] = (int((mensual_f["Mes"] == ult).sum())
-                               - int((mensual_f["Mes"] == pen).sum()))
-
-    ult, pen = _ultimos_dos_meses(dias_f)
-    if ult is not None:
-        base_ult, base_pen = dias_f[dias_f["Mes"] == ult], dias_f[dias_f["Mes"] == pen]
-        for clave, via in (("dias_puerto", VIA_MARITIMA), ("dias_aeropuerto", VIA_AEREA)):
-            med_ult, _ = _mediana_n(base_ult.loc[base_ult["Via"] == via, "dias_total"])
-            med_pen, _ = _mediana_n(base_pen.loc[base_pen["Via"] == via, "dias_total"])
-            if med_ult is not None and med_pen is not None:
-                resultado[clave] = med_ult - med_pen
-
-    return resultado
-
-
 @st.cache_data(ttl=CACHE_TTL, show_spinner=False)
 def _mensual_historico(historico: pd.DataFrame) -> pd.DataFrame:
     columnas = ["Mes", "Anio", "Categoria", "Pais"]
@@ -531,10 +265,6 @@ def _rango_meses(desde: date, hasta: date) -> list:
     return meses
 
 
-def _etiqueta_mes(m: date) -> str:
-    return f"{MESES_ES_CORTO[m.month]} {m.year % 100:02d}"
-
-
 def _aplicar_filtros(df: pd.DataFrame, anios_sel: list, paises_sel: list, cats_sel: list) -> pd.DataFrame:
     """Vacío en cualquier filtro significa 'todos'."""
     if df.empty:
@@ -564,100 +294,6 @@ def _en_puerto_ahora(activos_enriq: pd.DataFrame, paises_sel: list, cats_sel: li
         return 0, 0
     aereo = df[COL_VIA].apply(es_aereo) if COL_VIA in df.columns else pd.Series([False] * len(df), index=df.index)
     return int((~aereo).sum()), int(aereo.sum())
-
-
-def _puntos_clicados(evento, campo_preferido: str = "y") -> list:
-    """Extrae las etiquetas de los puntos clicados en una gráfica con
-    on_select='rerun'. Barras horizontales guardan la categoría en 'y'; donas
-    la guardan en 'label'. Se revisan varias claves porque el nombre exacto
-    depende del tipo de traza, y prefiero tolerar variaciones a que un cambio
-    menor de Plotly rompa el clic en silencio. Acepta tanto el evento que
-    devuelve st.plotly_chart como el valor guardado en st.session_state (son
-    el mismo objeto), con duck-typing en vez de isinstance: el tipo concreto
-    lo define Streamlit y no quiero que un cambio de clase apague el filtro."""
-    if evento is None or not hasattr(evento, "get"):
-        return []
-    puntos = (evento.get("selection", {}) or {}).get("points", [])
-    if not isinstance(puntos, list):
-        return []
-    valores = []
-    for p in puntos:
-        if not hasattr(p, "get"):
-            continue
-        v = p.get(campo_preferido) or p.get("label") or p.get("y") or p.get("x")
-        if v:
-            valores.append(str(v))
-    return valores
-
-
-def _clics_vigentes(clave_estado: str, campo: str, opciones: list) -> list:
-    """Selección por clic guardada en session_state, depurada contra la data
-    actual: un valor que ya no existe (país borrado del Sheet, categoría
-    renombrada) NO debe seguir filtrando en silencio -- esa era una de las
-    formas en que el panel 'se quedaba pegado' en un filtro invisible. Si no
-    queda nada válido, la clave se borra del estado para que la gráfica tampoco
-    siga mostrando un resaltado fantasma."""
-    crudos = _puntos_clicados(st.session_state.get(clave_estado), campo)
-    if not crudos:
-        return []
-    validos = [v for v in crudos if v in opciones]
-    if not validos:
-        st.session_state.pop(clave_estado, None)
-    return validos
-
-
-# ---------------------------------------------------------------------------
-# GRÁFICAS
-# ---------------------------------------------------------------------------
-# Figuras: cache_resource y no cache_data (v5.35). cache_data re-crea y re-valida cada go.Figure al leerla
-# (~35 % de la corrida de Analítica); panel_analitica no las modifica después, así que no hace falta copia.
-@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
-def _figura_paises(universo: pd.DataFrame) -> go.Figure | None:
-    if universo.empty:
-        return None
-    serie = _conteo_por(universo, "Pais").head(10).sort_values()
-    if serie.empty:
-        return None
-    unidad = "embarque(s)"
-    fig = go.Figure(data=[go.Bar(
-        x=serie.values, y=serie.index, orientation="h",
-        marker=dict(color=_ACCENT_AZUL, cornerradius=4, line=dict(width=0)),
-        text=[f"{v:,.0f}" for v in serie.values], textposition="outside", cliponaxis=False,
-        textfont=dict(size=12, color=_TXT, family=_FUENTE),
-        hovertemplate=f"<b>%{{y}}</b><br>%{{x:,.0f}} {unidad}<extra></extra>",
-    )])
-    layout = {**_LAYOUT_BASE, "margin": {**_LAYOUT_BASE["margin"],
-              "l": _margen_izquierdo(serie.index)}}
-    fig.update_layout(**layout, height=max(250, 42 * len(serie)),
-                      xaxis=_eje_valores(),
-                      yaxis=_eje_categorias())
-    # Espacio a la derecha para que la etiqueta del valor no se corte
-    fig.update_xaxes(range=[0, serie.max() * 1.15])
-    return fig
-
-
-@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
-def _figura_categorias(universo: pd.DataFrame) -> go.Figure | None:
-    """Embarques por categoría, en barras horizontales (antes una dona: comparar
-    longitudes es más preciso que comparar ángulos). Clic en una barra = filtro."""
-    if universo.empty:
-        return None
-    base = universo[universo["Categoria"] != CATEGORIA_NO_PRODUCTO]
-    serie = _conteo_por(base, "Categoria").sort_values()
-    if serie.empty:
-        return None
-    total = int(serie.sum())
-    fig = go.Figure(data=[go.Bar(
-        x=serie.values, y=serie.index, orientation="h",
-        marker=dict(color=_ACCENT, cornerradius=4, line=dict(width=0)),
-        text=[f"{v:,.0f} · {v / total:.0%}" for v in serie.values], textposition="outside", cliponaxis=False,
-        textfont=dict(size=12, color=_TXT, family=_FUENTE),
-        hovertemplate="<b>%{y}</b><br>%{x:,.0f} embarque(s)<extra></extra>",
-    )])
-    layout = {**_LAYOUT_BASE, "margin": {**_LAYOUT_BASE["margin"], "l": _margen_izquierdo(serie.index)}}
-    fig.update_layout(**layout, height=max(250, 42 * len(serie)), xaxis=_eje_valores(), yaxis=_eje_categorias())
-    fig.update_xaxes(range=[0, serie.max() * 1.3])
-    return fig
 
 
 _TOKEN_CON_DIGITO = re.compile(r"\d")
@@ -704,179 +340,6 @@ def _familia_producto(desc: str) -> str:
     return _ALIAS_FAMILIA.get(resultado, resultado)
 
 
-@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
-def _figura_top_productos(universo: pd.DataFrame, n: int = 10) -> go.Figure | None:
-    if universo.empty:
-        return None
-    serie = universo["Descripcion"].astype(str).str.strip()
-    serie = serie[serie != ""].str.upper().map(_familia_producto)
-    serie = serie.value_counts().head(n).sort_values()
-    if serie.empty:
-        return None
-    fig = go.Figure(data=[go.Bar(
-        x=serie.values, y=serie.index, orientation="h",
-        marker=dict(color=_ACCENT_VERDE, cornerradius=4, line=dict(width=0)),
-        text=serie.values, textposition="outside", cliponaxis=False,
-        textfont=dict(size=12, color=_TXT, family=_FUENTE),
-        hovertemplate="<b>%{y}</b><br>%{x} embarque(s)<extra></extra>",
-    )])
-    layout = {**_LAYOUT_BASE, "margin": {**_LAYOUT_BASE["margin"],
-              "l": _margen_izquierdo(serie.index)}}
-    fig.update_layout(**layout, height=max(300, 42 * len(serie)),
-                      xaxis=_eje_valores(),
-                      yaxis=_eje_categorias())
-    fig.update_xaxes(range=[0, serie.max() * 1.15])
-    return fig
-
-
-@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
-def _figura_tendencia_mensual(mensual: pd.DataFrame, meses: int = 18) -> go.Figure | None:
-    """Embarques recibidos en almacén por mes, en barras (meses sin recepciones
-    cuentan como 0). Línea gris = promedio de los meses cerrados."""
-    if mensual.empty:
-        return None
-    conteo = mensual["Mes"].value_counts().sort_index()
-    if conteo.empty:
-        return None
-    meses_v = _rango_meses(conteo.index[0], conteo.index[-1])[-meses:]
-    conteo = conteo.reindex(meses_v, fill_value=0)
-    actual = date(hoy_rd().year, hoy_rd().month, 1)
-    fig = go.Figure(data=[go.Bar(
-        x=[_etiqueta_mes(m) for m in meses_v], y=conteo.values,
-        marker=dict(color=[_ACCENT if m < actual else _ACCENT_CLARO for m in meses_v], cornerradius=3,
-                    line=dict(width=0)),
-        hovertemplate="%{x}: %{y} recibido(s)<extra></extra>",
-    )])
-    fig.update_layout(**_LAYOUT_BASE, height=310,
-                      xaxis=_eje_categorias(tickfont=dict(size=11, color=_TXT_SUAVE)),
-                      yaxis=_eje_valores(range=[0, conteo.max() * 1.25 + 1]))
-    prom = _promedio_mensual(mensual)
-    if prom is not None:
-        fig.add_hline(y=prom, line=dict(color=_GRIS_REF, width=1, dash="dash"),
-                      annotation_text=f"Promedio {prom:.1f}", annotation_position="top right",
-                      annotation_bgcolor="rgba(255,255,255,0.9)",
-                      annotation_font=dict(size=11, color=_TXT, family=_FUENTE))
-    return fig
-
-
-@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
-def _figura_tiempo_puerto_categoria(dias_real: pd.DataFrame) -> go.Figure | None:
-    """Promedio llegada → almacén por categoría (solo fecha de almacén real).
-    La mediana y el n van en el tooltip."""
-    if dias_real.empty or "dias_total" not in dias_real.columns:
-        return None
-    base = dias_real[dias_real["Categoria"] != CATEGORIA_NO_PRODUCTO]
-    agg = base.groupby("Categoria")["dias_total"].agg(promedio="mean", mediana="median", n="count") \
-        .dropna(subset=["promedio"]).sort_values("promedio")
-    if agg.empty:
-        return None
-    fig = go.Figure(data=[go.Bar(
-        x=agg["promedio"].values, y=agg.index, orientation="h",
-        marker=dict(color=[_ACCENT if n >= 2 else _ACCENT_CLARO for n in agg["n"]], cornerradius=4, line=dict(width=0)),
-        text=[f"{v:.0f} d · n={n}" for v, n in zip(agg["promedio"], agg["n"])],
-        textposition="outside", cliponaxis=False,
-        textfont=dict(size=12, color=_TXT, family=_FUENTE),
-        customdata=list(zip(agg["mediana"], agg["n"])),
-        hovertemplate="<b>%{y}</b><br>promedio %{x:.1f} d · mediana %{customdata[0]:.0f} d · n=%{customdata[1]}<extra></extra>",
-    )])
-    layout = {**_LAYOUT_BASE, "margin": {**_LAYOUT_BASE["margin"],
-              "l": _margen_izquierdo(agg.index)}}
-    fig.update_layout(**layout, height=max(250, 42 * len(agg)),
-                      xaxis=_eje_valores(),
-                      yaxis=_eje_categorias())
-    fig.update_xaxes(range=[0, agg["promedio"].max() * 1.3])
-    return fig
-
-
-@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
-def _figura_ciclo_etapas(dias_df: pd.DataFrame, dias_real: pd.DataFrame) -> go.Figure | None:
-    """Promedio de días en cada tramo. Tránsito y puerto salen de todo el
-    histórico; el trámite final (declaración → almacén) solo de los embarques
-    con fecha de almacén real."""
-    if dias_df.empty:
-        return None
-    etapas, valores, notas, colores, medianas = [], [], [], [], []
-    for nombre, serie, color in (
-        ("Tránsito<br>(salida → llegada)", dias_df["dias_transito"], _ACCENT_AZUL),
-        ("En puerto<br>(llegada → declaración)", dias_df["dias"], _ACCENT_AMBAR),
-        ("Trámite final<br>(declaración → almacén)",
-         dias_real["dias_tramite"] if not dias_real.empty else pd.Series(dtype=float), _ACCENT_VERDE),
-    ):
-        prom, med, n = _promedio_n(serie)
-        if prom is not None:
-            etapas.append(nombre); valores.append(prom); notas.append(n)
-            colores.append(color); medianas.append(med)
-    if len(etapas) < 2:
-        return None
-    fig = go.Figure(data=[go.Bar(
-        x=etapas, y=valores,
-        marker=dict(color=colores, cornerradius=4, line=dict(width=0)),
-        text=[f"{v:.0f} d · n={n}" for v, n in zip(valores, notas)], textposition="outside", cliponaxis=False,
-        textfont=dict(size=12.5, color=_TXT_FUERTE, family=_FUENTE),
-        customdata=medianas,
-        hovertemplate="%{x}<br>promedio %{y:.1f} d · mediana %{customdata:.0f} d<extra></extra>",
-    )])
-    fig.update_layout(**_LAYOUT_BASE, height=300,
-                      xaxis=_eje_categorias(),
-                      yaxis=_eje_valores())
-    fig.update_yaxes(range=[0, max(valores) * 1.25])
-    return fig
-
-
-_ESCALA_AZULES = [[0.0, "#F4F8FD"], [0.25, "#CDE2FB"], [0.6, "#6DA7EC"], [1.0, "#1C5CAB"]]
-
-
-@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
-def _figura_heatmap_pais_categoria(universo: pd.DataFrame, top_paises: int = 8, top_cats: int = 8) -> go.Figure | None:
-    base = universo[universo["Categoria"] != CATEGORIA_NO_PRODUCTO]
-    if base.empty:
-        return None
-    paises_top = base["Pais"].replace("", NO_ESPECIFICADO).value_counts().head(top_paises).index.tolist()
-    cats_top = base["Categoria"].replace("", NO_ESPECIFICADO).value_counts().head(top_cats).index.tolist()
-    tabla = base[base["Pais"].replace("", NO_ESPECIFICADO).isin(paises_top)
-                & base["Categoria"].replace("", NO_ESPECIFICADO).isin(cats_top)]
-    if tabla.empty:
-        return None
-    cruce = pd.crosstab(tabla["Categoria"].replace("", NO_ESPECIFICADO),
-                        tabla["Pais"].replace("", NO_ESPECIFICADO))
-    cruce = cruce.reindex(index=cats_top, columns=paises_top, fill_value=0)
-    fig = go.Figure(data=go.Heatmap(
-        z=cruce.values, x=cruce.columns, y=cruce.index, colorscale=_ESCALA_AZULES,
-        showscale=False, xgap=3, ygap=3,
-        hovertemplate="<b>%{y}</b> desde <b>%{x}</b>: %{z} embarque(s)<extra></extra>",
-    ))
-    # Anotaciones por celda (en vez de texttemplate) para elegir el color del
-    # número según qué tan oscura quedó la celda: blanco sobre azul fuerte,
-    # tinta sobre azul claro. Con textfont único siempre había un extremo
-    # ilegible.
-    tope = max(1, int(cruce.values.max()))
-    for i, cat in enumerate(cruce.index):
-        for j, pais in enumerate(cruce.columns):
-            v = int(cruce.iloc[i, j])
-            if v == 0:
-                continue
-            fig.add_annotation(
-                x=pais, y=cat, text=str(v), showarrow=False,
-                font=dict(size=12, family=_FUENTE,
-                          color="#FFFFFF" if v / tope > 0.55 else _TXT_FUERTE),
-            )
-    layout = {**_LAYOUT_BASE, "font": dict(color=_TXT, size=11.5, family=_FUENTE),
-              "margin": {**_LAYOUT_BASE["margin"], "l": _margen_izquierdo(cats_top)}}
-    fig.update_layout(**layout,
-                      height=max(300, 44 * len(cats_top) + 60),
-                      xaxis=dict(showgrid=False, title="", side="bottom", tickangle=-45,
-                                 tickfont=dict(size=11, color=_TXT_SUAVE)),
-                      yaxis=dict(showgrid=False, title="", autorange="reversed",
-                                 tickfont=dict(size=11.5, color=_TXT)))
-    return fig
-
-
-_HOVER_LINEA = dict(hovermode="x unified", hoverlabel=dict(bgcolor="#FFFFFF", bordercolor=_REJILLA,
-                                                          font=dict(color=_TXT_FUERTE, size=12, family=_FUENTE)))
-_LEYENDA = dict(orientation="h", x=0, xanchor="left", y=1.02, yanchor="bottom",
-                font=dict(size=11.5, family=_FUENTE, color=_TXT))
-
-
 def _ventana_meses(llegadas: pd.DataFrame, atras: int = 18, adelante: int = 3) -> list:
     """Meses a mostrar: hasta `atras` meses cerrados con datos + el actual + los
     próximos con llegadas programadas (máx. `adelante`)."""
@@ -887,131 +350,6 @@ def _ventana_meses(llegadas: pd.DataFrame, atras: int = 18, adelante: int = 3) -
     tope = _rango_meses(actual, date(actual.year + 1, actual.month, 1))[adelante]
     ultimo = min(max(max(llegadas["Mes"]), actual), tope)
     return _rango_meses(primero, ultimo)
-
-
-@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
-def _figura_llegadas_mes(llegadas: pd.DataFrame) -> go.Figure | None:
-    """Línea principal del panel: embarques que llegan a puerto/aeropuerto cada
-    mes. Confirmadas en línea continua; lo que viene en camino (por ETA) sigue
-    la misma línea, punteada. La línea gris es el promedio de los meses cerrados."""
-    meses = _ventana_meses(llegadas)
-    if len(meses) < 2:
-        return None
-    actual = date(hoy_rd().year, hoy_rd().month, 1)
-    conf = llegadas[llegadas["Estado"] == LLEGADA_CONFIRMADA]["Mes"].value_counts().reindex(meses, fill_value=0)
-    prog = llegadas[llegadas["Estado"] == LLEGADA_PROGRAMADA]["Mes"].value_counts().reindex(meses, fill_value=0)
-    x = [_etiqueta_mes(m) for m in meses]
-    pasados = [m <= actual for m in meses]
-    fig = go.Figure()
-    fig.add_trace(go.Scatter(
-        x=[e for e, p in zip(x, pasados) if p], y=[int(v) for v, p in zip(conf.values, pasados) if p],
-        name="Llegadas confirmadas", mode="lines+markers",
-        line=dict(color=_ACCENT, width=2), marker=dict(size=8, color="#FFFFFF", line=dict(color=_ACCENT, width=2)),
-        hovertemplate="%{y} confirmada(s)<extra></extra>"))
-    total_prog = conf.add(prog)
-    desde = [i for i, m in enumerate(meses) if m >= actual]
-    if desde and prog.sum() > 0:
-        fig.add_trace(go.Scatter(
-            x=[x[i] for i in desde], y=[int(total_prog.iloc[i]) for i in desde],
-            name="Incluyendo lo que viene en camino (ETA)", mode="lines+markers",
-            line=dict(color=_ACCENT, width=2, dash="dot"),
-            marker=dict(size=8, color="#FFFFFF", line=dict(color=_ACCENT, width=2), symbol="circle-open"),
-            customdata=[int(prog.iloc[i]) for i in desde],
-            hovertemplate="%{y} en total · %{customdata} por llegar<extra></extra>"))
-    cerrados = [int(conf[m]) for m in meses if m < actual]
-    if len(cerrados) >= 2:
-        prom = sum(cerrados) / len(cerrados)
-        fig.add_hline(y=prom, line=dict(color=_GRIS_REF, width=1, dash="dash"),
-                      annotation_text=f"Promedio meses cerrados: {prom:.1f}", annotation_position="top right",
-                      annotation_bgcolor="rgba(255,255,255,0.9)",
-                      annotation_font=dict(size=11, color=_TXT, family=_FUENTE))
-    tope = max(int(total_prog.max()), int(conf.max()), 1)
-    fig.update_layout(**{**_LAYOUT_BASE, **_HOVER_LINEA, "showlegend": True}, height=330, legend=_LEYENDA,
-                      xaxis=_eje_categorias(tickfont=dict(size=11, color=_TXT_SUAVE)),
-                      yaxis=_eje_valores(range=[0, tope * 1.2 + 1], title=dict(
-                          text="Embarques", font=dict(size=11, color=_TXT_SUAVE))))
-    return fig
-
-
-@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
-def _figura_llegadas_via_mes(llegadas: pd.DataFrame) -> go.Figure | None:
-    """Barras apiladas: llegadas confirmadas por mes, Marítimo y Aéreo."""
-    actual = date(hoy_rd().year, hoy_rd().month, 1)
-    conf = llegadas[(llegadas["Estado"] == LLEGADA_CONFIRMADA)] if not llegadas.empty else llegadas
-    meses = [m for m in _ventana_meses(llegadas) if m <= actual]
-    if conf.empty or len(meses) < 2:
-        return None
-    x = [_etiqueta_mes(m) for m in meses]
-    fig = go.Figure()
-    for via, color in ((VIA_MARITIMA, COLOR_MARITIMO), (VIA_AEREA, COLOR_AEREO)):
-        serie = conf[conf["Via"] == via]["Mes"].value_counts().reindex(meses, fill_value=0)
-        if serie.sum() == 0:
-            continue
-        fig.add_trace(go.Bar(x=x, y=serie.values, name=via,
-                             marker=dict(color=color, line=dict(color="#FFFFFF", width=1.5), cornerradius=3),
-                             hovertemplate=f"{via}: %{{y}}<extra></extra>"))
-    if not fig.data:
-        return None
-    fig.update_layout(**{**_LAYOUT_BASE, **_HOVER_LINEA, "showlegend": True}, barmode="stack", height=310,
-                      legend={**_LEYENDA, "traceorder": "normal"}, xaxis=_eje_categorias(tickfont=dict(size=11, color=_TXT_SUAVE)),
-                      yaxis=_eje_valores())
-    return fig
-
-
-@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
-def _figura_tiempo_mensual(dias_real: pd.DataFrame, meses: int = 18) -> go.Figure | None:
-    """Promedio mensual de días puerto → almacén, una línea por vía (mes de
-    almacén, solo fecha de almacén real). Mediana y n en el tooltip."""
-    if dias_real.empty or "Mes" not in dias_real.columns:
-        return None
-    base = dias_real.dropna(subset=["Mes", "dias_total"])
-    meses_disp = sorted(base["Mes"].unique())[-meses:] if not base.empty else []
-    if len(meses_disp) < 2:
-        return None
-    meses_disp = _rango_meses(meses_disp[0], meses_disp[-1])
-    x = [_etiqueta_mes(m) for m in meses_disp]
-    fig = go.Figure()
-    for via, color in ((VIA_MARITIMA, COLOR_MARITIMO), (VIA_AEREA, COLOR_AEREO)):
-        g = base[base["Via"] == via]
-        if g.empty:
-            continue
-        agg = g.groupby("Mes")["dias_total"].agg(["mean", "median", "count"]).reindex(meses_disp)
-        fig.add_trace(go.Scatter(
-            x=x, y=agg["mean"].values, name=via, mode="lines+markers", connectgaps=True,
-            line=dict(color=color, width=2), marker=dict(size=8, color="#FFFFFF", line=dict(color=color, width=2)),
-            customdata=list(zip(agg["median"].fillna(0), agg["count"].fillna(0).astype(int))),
-            hovertemplate=f"{via}: %{{y:.0f}} d (mediana %{{customdata[0]:.0f}} · n=%{{customdata[1]}})<extra></extra>"))
-    if not fig.data:
-        return None
-    fig.update_layout(**{**_LAYOUT_BASE, **_HOVER_LINEA, "showlegend": True}, height=310, legend=_LEYENDA,
-                      xaxis=_eje_categorias(tickfont=dict(size=11, color=_TXT_SUAVE)),
-                      yaxis=_eje_valores(title=dict(text="Días (promedio)", font=dict(size=11, color=_TXT_SUAVE))))
-    return fig
-
-
-@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
-def _figura_via_barras(dias_real: pd.DataFrame) -> go.Figure | None:
-    """Respaldo de la línea mensual cuando hay menos de 2 meses: promedio de
-    días puerto → almacén por vía, en barras."""
-    if dias_real.empty:
-        return None
-    filas = []
-    for via, color in ((VIA_MARITIMA, COLOR_MARITIMO), (VIA_AEREA, COLOR_AEREO)):
-        prom, med, n = _promedio_n(dias_real.loc[dias_real["Via"] == via, "dias_total"])
-        if prom is not None:
-            filas.append((via, prom, med, n, color))
-    if not filas:
-        return None
-    fig = go.Figure(data=[go.Bar(
-        x=[f[0] for f in filas], y=[f[1] for f in filas],
-        marker=dict(color=[f[4] for f in filas], cornerradius=4, line=dict(width=0)),
-        text=[f"{f[1]:.0f} d · n={f[3]}" for f in filas], textposition="outside", cliponaxis=False,
-        textfont=dict(size=12, color=_TXT_FUERTE, family=_FUENTE),
-        customdata=[f[2] for f in filas],
-        hovertemplate="%{x}: promedio %{y:.1f} d · mediana %{customdata:.0f} d<extra></extra>")])
-    fig.update_layout(**_LAYOUT_BASE, height=300, xaxis=_eje_categorias(), yaxis=_eje_valores())
-    fig.update_yaxes(range=[0, max(f[1] for f in filas) * 1.25])
-    return fig
 
 
 def _promedio_mensual(mensual: pd.DataFrame):
@@ -1025,34 +363,6 @@ def _promedio_mensual(mensual: pd.DataFrame):
     completos = conteo[[m < en_curso for m in conteo.index]]
     base = completos if len(completos) else conteo
     return float(base.mean()) if len(base) else None
-
-
-@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
-def _figura_tiempo_por_pais(dias_real: pd.DataFrame, minimo: int = 2, top: int = 8) -> go.Figure | None:
-    """Promedio llegada → almacén por país de origen (solo fecha de almacén
-    real). Un país con menos de `minimo` embarques no se muestra: un solo
-    embarque no es un promedio."""
-    if dias_real.empty or "dias_total" not in dias_real.columns:
-        return None
-    base = dias_real.copy()
-    base["Pais"] = base["Pais"].replace("", NO_ESPECIFICADO)
-    agg = base.groupby("Pais")["dias_total"].agg(promedio="mean", mediana="median", n="count")
-    agg = agg[agg["n"] >= minimo].sort_values("n", ascending=False).head(top).sort_values("promedio")
-    if agg.empty:
-        return None
-    fig = go.Figure(data=[go.Bar(
-        x=agg["promedio"].values, y=agg.index, orientation="h",
-        marker=dict(color=_ACCENT_AMBAR, cornerradius=4, line=dict(width=0)),
-        text=[f"{v:.0f} d · n={n}" for v, n in zip(agg["promedio"], agg["n"])],
-        textposition="outside", cliponaxis=False,
-        textfont=dict(size=12, color=_TXT, family=_FUENTE),
-        customdata=list(zip(agg["mediana"], agg["n"])),
-        hovertemplate="<b>%{y}</b><br>promedio %{x:.1f} d · mediana %{customdata[0]:.0f} d · n=%{customdata[1]}<extra></extra>",
-    )])
-    layout = {**_LAYOUT_BASE, "margin": {**_LAYOUT_BASE["margin"], "l": _margen_izquierdo(agg.index)}}
-    fig.update_layout(**layout, height=max(250, 42 * len(agg)), xaxis=_eje_valores(), yaxis=_eje_categorias())
-    fig.update_xaxes(range=[0, agg["promedio"].max() * 1.3])
-    return fig
 
 
 def _espera_actual(activos_enriq: pd.DataFrame, paises_sel: list, cats_sel: list) -> tuple:
@@ -1072,63 +382,165 @@ def _espera_actual(activos_enriq: pd.DataFrame, paises_sel: list, cats_sel: list
     return float(dias.mean()), float(dias.max()), int(len(dias))
 
 
-def _tarjeta_ahora(en_puerto: int, en_aeropuerto: int, espera: tuple = (None, None, 0)) -> str:
-    """Barra compacta con lo que llegó y sigue sin declarar, ahora mismo.
-    Reusa las clases CSS de tránsito (.paises/.pfila/...) para que las dos
-    cifras se lean juntas de un vistazo."""
-    if en_puerto == 0 and en_aeropuerto == 0:
-        return ""
-    tope = max(en_puerto, en_aeropuerto, 1)
-    piezas = ['<div class="paises"><div class="atttl">Ahora mismo: llegado y sin declarar</div>']
-    for etiqueta, valor, color in (("En puerto", en_puerto, COLOR_MARITIMO),
-                                   ("En aeropuerto", en_aeropuerto, COLOR_AEREO)):
-        ancho = max(4.0, (valor / tope) * 100.0)
-        piezas.append(
-            f'<div class="pfila"><div class="pnom">{esc(etiqueta)}</div>'
-            f'<div class="pbarra"><span style="width:{ancho:.1f}%;background:{color};border-radius:6px;"></span></div>'
-            f'<div class="pval">{valor}</div></div>'
-        )
-    prom, maximo, n = espera
-    if prom is not None:
-        piezas.append(f'<div style="font-size:0.78rem;color:{_TXT_SUAVE};margin-top:6px;">'
-                      f'Llevan en promedio <b style="color:{_TXT_FUERTE};">{prom:.0f} d</b> esperando '
-                      f'· la más antigua, {maximo:.0f} d (n={n})</div>')
-    piezas.append("</div>")
-    return "".join(piezas)
+# ---------------------------------------------------------------------------
+# GRÁFICAS
+# ---------------------------------------------------------------------------
+COLOR_MAR, COLOR_AIRE = tb.AZUL, tb.NARANJA   # el color sigue a la vía en todas las gráficas
+MESES_ATRAS = 12                               # meses cerrados que muestra la curva
+
+
+def _ejes(meses: list) -> list:
+    """Rótulos del eje: el mes, y el año debajo del primero y de cada enero."""
+    return [(MESES_ES_CORTO[m.month], m.year if i == 0 or m.month == 1 else "") for i, m in enumerate(meses)]
+
+
+def _leyenda(series: list) -> list:
+    """Solo las vías que se dibujaron."""
+    presentes = {s["color"] for s in series}
+    return [(t, c, False) for t, c in (("Por mar", COLOR_MAR), ("Por aire", COLOR_AIRE)) if c in presentes]
+
+
+def _figura_llegadas_via_mes(llegadas: pd.DataFrame):
+    """(meses, {(vía, estado): [embarques por mes]}) de lo que muestra la curva, o None con menos de dos meses."""
+    meses = _ventana_meses(llegadas, atras=MESES_ATRAS)
+    if len(meses) < 2:
+        return None
+    conteo = llegadas.groupby(["Via", "Estado", "Mes"]).size().to_dict()
+    return meses, {(via, estado): [int(conteo.get((via, estado, m), 0)) for m in meses]
+                   for via in (VIA_MARITIMA, VIA_AEREA) for estado in (LLEGADA_CONFIRMADA, LLEGADA_PROGRAMADA)}
+
+
+def _figura_llegadas_mes(llegadas: pd.DataFrame, elegido=None):
+    """(html, detalle, rótulos) de la curva «Llegadas»: lo confirmado en línea continua y, punteado, lo
+    mismo sumando lo que viene en camino según su ETA. None con menos de dos meses."""
+    base = _figura_llegadas_via_mes(llegadas)
+    if base is None:
+        return None
+    meses, n = base
+    actual = date(hoy_rd().year, hoy_rd().month, 1)
+    hoy_i = meses.index(actual) if actual in meses else len(meses) - 1
+    series, hay_camino = [], False
+    for via, color in ((VIA_MARITIMA, COLOR_MAR), (VIA_AEREA, COLOR_AIRE)):
+        conf, prog = n[(via, LLEGADA_CONFIRMADA)], n[(via, LLEGADA_PROGRAMADA)]
+        if not any(conf) and not any(prog):
+            continue
+        series.append(dict(valores=[v if i <= hoy_i else None for i, v in enumerate(conf)], color=color, relleno=via == VIA_MARITIMA))
+        if any(prog):
+            hay_camino = True
+            desde = max(hoy_i - 1, 0)   # sale del último mes cerrado, para que se vea de dónde parte
+            series.append(dict(valores=[conf[i] + prog[i] if i >= desde else None for i in range(len(meses))], color=color,
+                               punteada=True, puntos_desde=hoy_i))
+    leyenda = _leyenda(series)
+    if hay_camino:
+        leyenda.append(("Con lo que viene en camino", tb.GRIS, True))
+
+    def rotulo(i):
+        partes = [f"{n[(VIA_MARITIMA, LLEGADA_CONFIRMADA)][i]} por mar", f"{n[(VIA_AEREA, LLEGADA_CONFIRMADA)][i]} por aire"]
+        camino = n[(VIA_MARITIMA, LLEGADA_PROGRAMADA)][i] + n[(VIA_AEREA, LLEGADA_PROGRAMADA)][i]
+        if i > hoy_i:
+            return f"{_nombre_mes(meses[i])}: {camino} en camino"
+        return f"{_nombre_mes(meses[i])}: {', '.join(partes)}" + (f" y {camino} en camino" if camino else "")
+
+    confirmadas = int((llegadas["Estado"] == LLEGADA_CONFIRMADA).sum())
+    camino = len(llegadas) - confirmadas
+    detalle = rotulo(elegido) if elegido is not None and elegido < len(meses) else (
+        f"{confirmadas} llegadas confirmadas" + (f" y {camino} en camino" if camino else "") + ". Toca un mes para ver el detalle")
+    return tb.html_lineas(_ejes(meses), series, elegido, leyenda), detalle, [rotulo(i) for i in range(len(meses))]
+
+
+def _figura_recibidos_mes(mensual: pd.DataFrame, elegido=None):
+    """Lo mismo para «Recibidos»: embarques que entraron a almacén cada mes, con el promedio de los cerrados."""
+    if mensual.empty:
+        return None
+    conteo = mensual["Mes"].value_counts()
+    meses = _rango_meses(min(conteo.index), max(max(conteo.index), date(hoy_rd().year, hoy_rd().month, 1)))[-MESES_ATRAS - 1:]
+    if len(meses) < 2:
+        return None
+    n = [int(conteo.get(m, 0)) for m in meses]
+    promedio = _promedio_mensual(mensual)
+    rotulo = lambda i: f"{_nombre_mes(meses[i])}: {n[i]} recibido{'' if n[i] == 1 else 's'}"   # noqa: E731
+    detalle = rotulo(elegido) if elegido is not None and elegido < len(meses) else (
+        f"Entrada a almacén. Promedio de los meses cerrados: {promedio:.1f}" if promedio is not None else "Entrada a almacén")
+    puntos = [{"n": v, "eje": a, "sub": b} for v, (a, b) in zip(n, _ejes(meses))]
+    return (tb.html_curva("an", puntos, [(0, len(meses), tb.AZUL, tb.TURQUESA)], elegido, promedio=promedio), detalle,
+            [rotulo(i) for i in range(len(meses))])
+
+
+def _figura_tiempo_mensual(dias_real: pd.DataFrame, elegido=None):
+    """Lo mismo para «Días en puerto»: promedio de la llegada al almacén por mes de entrada, una línea por vía
+    (solo fecha de almacén real)."""
+    if dias_real.empty or "Mes" not in dias_real.columns:
+        return None
+    base = dias_real.dropna(subset=["Mes", "dias_total"])
+    con_dato = sorted(base["Mes"].unique())
+    if len(con_dato) < 2:
+        return None
+    meses = _rango_meses(con_dato[0], con_dato[-1])[-MESES_ATRAS - 1:]
+    agg = base.groupby(["Via", "Mes"])["dias_total"].agg(["mean", "median", "count"]).to_dict("index")
+    series = []
+    for via, color in ((VIA_MARITIMA, COLOR_MAR), (VIA_AEREA, COLOR_AIRE)):
+        valores = [float(agg[(via, m)]["mean"]) if (via, m) in agg else None for m in meses]
+        if any(v is not None for v in valores):
+            series.append(dict(valores=valores, color=color, relleno=via == VIA_MARITIMA))
+
+    def rotulo(i):
+        partes = [f"{agg[(via, meses[i])]['mean']:.0f} días por {nombre} (mediana {agg[(via, meses[i])]['median']:.0f}, "
+                  f"{int(agg[(via, meses[i])]['count'])} emb.)"
+                  for via, nombre in ((VIA_MARITIMA, "mar"), (VIA_AEREA, "aire")) if (via, meses[i]) in agg]
+        return f"{_nombre_mes(meses[i])}: " + (" y ".join(partes) or "sin entradas a almacén")
+
+    detalle = rotulo(elegido) if elegido is not None and elegido < len(meses) else (
+        "Promedio de la llegada al almacén, por mes de entrada. Toca un mes para ver el detalle")
+    return (tb.html_lineas(_ejes(meses), series, elegido, _leyenda(series)), detalle,
+            [rotulo(i) for i in range(len(meses))])
+
+
+def _nombre_mes(m: date) -> str:
+    return f"{MESES_ES[m.month]} {m.year}"
+
+
+def _dias_por(dias_real: pd.DataFrame, columna: str, minimo: int) -> list:
+    """[(nombre, promedio, texto, cantidad)] de días llegada → almacén, de más a menos. Con menos de `minimo`
+    embarques no se muestra: un solo embarque no es un promedio."""
+    if dias_real.empty or "dias_total" not in dias_real.columns:
+        return []
+    base = dias_real.assign(**{columna: dias_real[columna].replace("", NO_ESPECIFICADO)})
+    agg = base.groupby(columna)["dias_total"].agg(["mean", "count"])
+    agg = agg[agg["count"] >= minimo].sort_values("mean", ascending=False).head(10)
+    return [(k, float(r["mean"]), f"{r['mean']:.0f}", f"días, {int(r['count'])} emb.") for k, r in agg.iterrows()]
+
+
+def _embarques_por(universo: pd.DataFrame, columna: str) -> list:
+    """[(nombre, n, texto, porcentaje)] de más a menos; el porcentaje es sobre todos, no solo los que se ven."""
+    if universo.empty:
+        return []
+    serie = _conteo_por(universo, columna)
+    total = int(serie.sum())
+    return [(k, int(v), str(int(v)), f"{v / total:.0%}") for k, v in serie.head(10).items()]
 
 
 # ---------------------------------------------------------------------------
 # PANEL
 # ---------------------------------------------------------------------------
-def _chips_filtros(anios_sel: list, paises_menu: list, cats_menu: list,
-                   paises_click: list, cats_click: list) -> str:
-    """HTML de la barra 'filtros activos': cada filtro que está recortando el
-    panel, visible de un vistazo. Sin esto, una selección por clic (o un año
-    elegido hace tres semanas) quedaba activa sin que se notara -- la causa
-    principal de que el panel 'se quedara pegado' para quien lo miraba."""
-    chips = []
-    for etiqueta, valores in (("Año", anios_sel), ("País", paises_menu), ("Categoría", cats_menu),
-                              ("Clic en país", paises_click), ("Clic en categoría", cats_click)):
-        for v in valores:
-            chips.append(
-                f'<span style="display:inline-block; background:#EFF6FF; color:#1D4ED8; '
-                f'border:1px solid #BFDBFE; font-size:0.72rem; font-weight:600; '
-                f'padding:3px 11px; border-radius:999px; margin:2px 4px 2px 0;">'
-                f'{esc(etiqueta)}: {esc(str(v))}</span>'
-            )
-    if not chips:
-        return ""
-    return ('<div style="margin:2px 0 4px;">'
-            f'<span style="font-size:0.72rem; font-weight:800; letter-spacing:0.07em; '
-            f'text-transform:uppercase; color:{_TXT_SUAVE}; margin-right:6px;">Filtros activos</span>'
-            + "".join(chips) + "</div>")
+TODOS, TODAS = "Todos", "Todas"
+FILTROS = {"an_f_anio": TODOS, "an_f_pais": TODOS, "an_f_cat": TODAS}
+CURVAS = {"llegadas": "Llegadas", "recibidos": "Recibidos", "dias": "Días en puerto"}
+
+
+def _limpiar_filtros():
+    for clave, valor in FILTROS.items():
+        st.session_state[clave] = valor
+
+
+def _fijar_desde_barra(clave_filtro: str, clave_barra: str):
+    """Tocar una barra elige ese valor en el filtro de arriba; tocar la elegida lo quita."""
+    st.session_state[clave_filtro] = st.session_state.get(f"tbtoque_{clave_barra}") or FILTROS[clave_filtro]
 
 
 @st.fragment
 def panel_analitica(datos: dict):
-    st.subheader("Analítica de importaciones")
-    st.caption("Comportamiento de las importaciones del Grupo a partir de los embarques en tránsito y del "
-               "histórico. Los filtros y el clic sobre las barras de País o Categoría actualizan todo el panel.")
+    hoy = hoy_rd()
+    st.markdown(encabezado_html("Analítica de Importaciones", "transito", hoy.year, ""), unsafe_allow_html=True)
 
     activos_crudo, historico = datos.get("activos"), datos.get("historico")
     activos = _enriquecer_cacheado(activos_crudo)
@@ -1141,46 +553,23 @@ def panel_analitica(datos: dict):
         st.info("Todavía no hay suficientes embarques (activos o recibidos) para armar analítica.")
         return
 
-    anios_disp = sorted({int(a) for a in universo["Anio"].dropna()}, reverse=True)
-    paises_disp = sorted({p for p in universo["Pais"].replace("", NO_ESPECIFICADO).unique() if p})
-    cats_disp = sorted({c for c in universo["Categoria"].replace("", NO_ESPECIFICADO).unique() if c})
-
-    # La selección por clic se lee del estado de sesión ANTES de dibujar las
-    # gráficas clicables: así la barra de filtros activos la muestra igual que
-    # cualquier filtro de menú, y los valores que ya no existen en la data se
-    # descartan aquí en vez de filtrar en silencio.
-    paises_click = _clics_vigentes("an_paises", "y", paises_disp)
-    cats_click = _clics_vigentes("an_categorias", "y", cats_disp)
-
-    f1, f2, f3 = st.columns([1, 1.4, 1.6])
-    with f1:
-        anios_sel = st.segmented_control("Año", anios_disp, selection_mode="multi",
-                                         default=[], key="an_f_anio") or []
-    with f2:
-        paises_sel_menu = st.multiselect("País de origen", paises_disp, default=[], key="an_f_pais",
-                                         help="Vacío = todos los países")
-    with f3:
-        cats_sel_menu = st.multiselect("Categoría", cats_disp, default=[], key="an_f_cat",
-                                       help="Vacío = todas. Incluye Aéreos, aunque los gráficos de "
-                                            "'qué se importa' no la usen como categoría de producto.")
-    paises_sel = sorted(set(paises_sel_menu) | set(paises_click))
-    cats_sel = sorted(set(cats_sel_menu) | set(cats_click))
-
-    hay_filtros = bool(anios_sel or paises_sel or cats_sel)
-    if hay_filtros:
-        col_chips, col_limpiar = st.columns([4.6, 1.4])
-        with col_chips:
-            st.markdown(_chips_filtros(anios_sel, paises_sel_menu, cats_sel_menu,
-                                       paises_click, cats_click), unsafe_allow_html=True)
-        with col_limpiar:
-            if st.button("✕ Limpiar todos los filtros", key="an_limpiar_todo", width="stretch"):
-                for k in ("an_f_anio", "an_f_pais", "an_f_cat", "an_paises", "an_categorias"):
-                    st.session_state.pop(k, None)
-                st.rerun()
-
-    # Las gráficas clicables (país y categoría) se dibujan solo con los filtros
-    # de menú para que siempre muestren todas las opciones (ver docstring).
-    universo_menu = _aplicar_filtros(universo, anios_sel, paises_sel_menu, cats_sel_menu)
+    # ---------------- FILTROS ----------------
+    opciones = {
+        "an_f_anio": [TODOS] + sorted({int(a) for a in universo["Anio"].dropna()}, reverse=True),
+        "an_f_pais": [TODOS] + sorted({p for p in universo["Pais"].replace("", NO_ESPECIFICADO).unique() if p}),
+        "an_f_cat": [TODAS] + sorted({c for c in universo["Categoria"].replace("", NO_ESPECIFICADO).unique() if c}),
+    }
+    for clave, lista in opciones.items():   # un valor que ya no existe en la data no debe seguir filtrando en silencio
+        if st.session_state.get(clave) not in lista:
+            st.session_state[clave] = lista[0]
+    with st.container(key="tbflt_an", horizontal=True):
+        st.selectbox("Año", opciones["an_f_anio"], key="an_f_anio")
+        st.selectbox("País de origen", opciones["an_f_pais"], key="an_f_pais")
+        st.selectbox("Categoría", opciones["an_f_cat"], key="an_f_cat")
+        st.button("Limpiar", key="an_limpiar_todo", on_click=_limpiar_filtros)
+        st.markdown('<details class="tb-mas"><summary>Filtros</summary></details>', unsafe_allow_html=True)
+    anio, pais, cat = (None if st.session_state[c] == v else st.session_state[c] for c, v in FILTROS.items())
+    anios_sel, paises_sel, cats_sel = ([v] if v is not None else [] for v in (anio, pais, cat))
 
     universo_f = _aplicar_filtros(universo, anios_sel, paises_sel, cats_sel)
     dias_f = _aplicar_filtros(dias_df, anios_sel, paises_sel, cats_sel)
@@ -1188,216 +577,123 @@ def panel_analitica(datos: dict):
     llegadas_f = _aplicar_filtros(llegadas, anios_sel, paises_sel, cats_sel)
     dias_real = _ciclo_real(dias_f)
     en_puerto, en_aeropuerto = _en_puerto_ahora(activos, paises_sel, cats_sel)
-    espera = _espera_actual(activos, paises_sel, cats_sel)
-    tendencias = _tendencias_kpi(mensual_f, dias_f)
+    espera, mas_antigua, _ = _espera_actual(activos, paises_sel, cats_sel)
 
-    # ---------------- KPIs ----------------
-    ciclo_prom, ciclo_med, ciclo_n = _promedio_n(dias_real["dias_total"]) if not dias_real.empty else (None, None, 0)
-    por_via = {}
-    for via in (VIA_AEREA, VIA_MARITIMA):
-        g = dias_real.loc[dias_real["Via"] == via, "dias_total"] if not dias_real.empty else pd.Series(dtype=float)
-        por_via[via] = _promedio_n(g)
-    n_aprox = (int((dias_f["dias_total"].notna() & (dias_f["AlmacenAprox"] == True)).sum())  # noqa: E712
-               if not dias_f.empty and "AlmacenAprox" in dias_f.columns else 0)
-
-    def _principal(columna: str, base: pd.DataFrame):
-        serie = _conteo_por(base, columna) if not base.empty else pd.Series(dtype=float)
-        if serie.empty:
-            return "—", "", None
-        parte = serie.iloc[0] / serie.sum() * 100
-        return str(serie.index[0]), f"{parte:.0f}% de los embarques · {int(serie.sum()):,} en total", parte
-
-    pais_nombre, pais_pct, pais_num = _principal("Pais", universo_f)
-    cat_nombre, cat_pct, cat_num = _principal("Categoria", universo_f[universo_f["Categoria"] != CATEGORIA_NO_PRODUCTO]
-                                     if not universo_f.empty else universo_f)
-
+    # ---------------- CONTENEDORES ----------------
+    vacia = pd.Series(dtype=float)
+    ciclo_prom, ciclo_med, ciclo_n = _promedio_n(dias_real["dias_total"] if not dias_real.empty else vacia)
+    por_mar, por_aire = (_promedio_n(dias_real.loc[dias_real["Via"] == v, "dias_total"] if not dias_real.empty else vacia)
+                         for v in (VIA_MARITIMA, VIA_AEREA))
     prom_mes = _promedio_mensual(mensual_f)
-    meses_n = (len([m for m in mensual_f["Mes"].unique() if m < date(hoy_rd().year, hoy_rd().month, 1)])
-               or len(mensual_f["Mes"].unique())) if prom_mes is not None else 0
+    mes_actual = date(hoy.year, hoy.month, 1)
+    cerrados = len([m for m in mensual_f["Mes"].unique() if m < mes_actual]) if not mensual_f.empty else 0
+    entero = lambda v: f"{v:.0f}" if v is not None else "—"   # noqa: E731
+    emb = lambda n: f"{n} embarque{'' if n == 1 else 's'}"     # noqa: E731
+    sin_declarar = en_puerto + en_aeropuerto
+    tb.contenedores("an", [
+        dict(id="rec", titulo="Recibidos", valor=len(mensual_f), pie="embarque" if len(mensual_f) == 1 else "embarques", color="teal", fijo=True),
+        dict(id="mes", titulo="Promedio mensual", valor=f"{prom_mes:.1f}" if prom_mes is not None else "—",
+             pie=f"{cerrados} mes{'' if cerrados == 1 else 'es'} cerrado{'' if cerrados == 1 else 's'}" if cerrados else "mes en curso",
+             color="azul", fijo=True),
+        dict(id="alm", titulo="Puerto a almacén", valor=entero(ciclo_prom),
+             pie=f"días, mediana {ciclo_med:.0f}" if ciclo_n else "sin datos", color="indigo", fijo=True),
+        dict(id="mar", titulo="Por mar", valor=entero(por_mar[0]), pie=f"días, {emb(por_mar[2])}" if por_mar[2] else "sin embarques", color="marino", fijo=True),
+        dict(id="aire", titulo="Por aire", valor=entero(por_aire[0]), pie=f"días, {emb(por_aire[2])}" if por_aire[2] else "sin embarques", color="naranja", fijo=True),
+        dict(id="dec", titulo="Sin declarar", valor=sin_declarar,
+             pie=f"esperan {espera:.0f} días" if espera is not None else "al día", color="ambar", fijo=True),
+    ])
 
-    def _d(v):
-        return f"{v:.0f} d" if v is not None else "—"
-
-    # Series para las mini-líneas: últimos 12 meses (meses sin datos = 0 en volumen).
-    mes_actual = date(hoy_rd().year, hoy_rd().month, 1)
-    serie_rec, serie_dias = [], []
-    if not mensual_f.empty:
-        conteo = mensual_f["Mes"].value_counts()
-        meses12 = _rango_meses(min(conteo.index), mes_actual)[-12:]
-        serie_rec = [int(conteo.get(m, 0)) for m in meses12 if m < mes_actual]
-    if not dias_real.empty:
-        por_mes = dias_real.dropna(subset=["Mes"]).groupby("Mes")["dias_total"].mean().sort_index()
-        serie_dias = list(por_mes.values[-12:])
-
-    def _nota_delta(texto):
-        return f'<span style="color:{_TXT_FUERTE}; font-weight:600;">{esc(texto)}</span>' if texto else ""
-
-    via_m, via_a = por_via[VIA_MARITIMA], por_via[VIA_AEREA]
-    valor_via = (f'<div style="display:flex; gap:18px; align-items:baseline; flex-wrap:wrap;">'
-                 f'<div>{_cifra(f"{via_m[0]:.0f}" if via_m[0] is not None else None, "días")}'
-                 f'<div style="font-size:0.68rem; color:{COLOR_MARITIMO}; font-weight:700; margin-top:2px;">'
-                 f'MARÍTIMO</div></div>'
-                 f'<div>{_cifra(f"{via_a[0]:.0f}" if via_a[0] is not None else None, "días")}'
-                 f'<div style="font-size:0.68rem; color:{COLOR_AEREO}; font-weight:700; margin-top:2px;">'
-                 f'AÉREO</div></div></div>')
-    celdas = [
-        _celda_kpi("Embarques recibidos", _cifra(f"{len(mensual_f):,}"),
-                   _nota_delta(_flecha(tendencias["conteo"])) or "en almacén", _sparkline(serie_rec)),
-        _celda_kpi("Promedio mensual", _cifra(f"{prom_mes:.1f}" if prom_mes is not None else None, "embarques"),
-                   f"{meses_n} meses cerrados" if prom_mes is not None else ""),
-        _celda_kpi("Ciclo puerto → almacén", _cifra(f"{ciclo_prom:.0f}" if ciclo_prom is not None else None, "días"),
-                   f"Mediana {_d(ciclo_med)} · {ciclo_n} embarques" if ciclo_n else "", _sparkline(serie_dias)),
-        _celda_kpi("Ciclo por vía", valor_via, f"{via_m[2]} marítimos · {via_a[2]} aéreos"),
-        _celda_kpi("Origen principal", _cifra(pais_nombre, grande=False), esc(pais_pct), _barra_participacion(pais_num)),
-        _celda_kpi("Categoría principal", _cifra(cat_nombre, grande=False), esc(cat_pct), _barra_participacion(cat_num)),
-    ]
-    alcance = ("Años: " + ", ".join(str(a) for a in sorted(anios_sel)) if anios_sel else "Todos los años")
-    if paises_sel or cats_sel:
-        alcance += " · con filtros"
-    hoy = hoy_rd()
-    st.markdown(_bloque_kpis(celdas, f"Corte al {hoy.day} {MESES_ES_CORTO[hoy.month]} {hoy.year}", alcance),
-                unsafe_allow_html=True)
-    nota_aprox = (f" {n_aprox} embarque(s) archivados sin fecha de almacén real quedan fuera de estos promedios."
-                  if n_aprox else "")
-    st.caption("Puerto → almacén: días promedio desde la llegada confirmada hasta la entrada a almacén, solo con "
-               "fecha de almacén real." + nota_aprox + " La tendencia de «Embarques recibidos» compara el mes "
-               "más reciente con el anterior.")
-
-    # ---------------- VOLUMEN ----------------
-    _titulo_seccion("Volumen de importaciones")
-    with st.container(border=True):
-        _encabezado_grafica("", "Llegadas a puerto y aeropuerto por mes",
-                            "Embarques que llegaron cada mes · la línea punteada suma lo que viene en camino "
-                            "según su ETA")
-        fig = _figura_llegadas_mes(llegadas_f)
-        if fig:
-            st.plotly_chart(fig, width="stretch", config=_config_interactiva(), key="an_llegadas")
-            st.caption("Los embarques que ya pasaron su ETA sin confirmar la llegada se cuentan en el mes en curso.")
-        else:
-            st.caption("Todavía no hay al menos dos meses con llegadas para ver una tendencia.")
-
-    a1, a2 = st.columns(2)
-    with a1:
-        with st.container(border=True):
-            _encabezado_grafica("", "Llegadas por vía", "Confirmadas por mes · Marítimo y Aéreo")
-            fig = _figura_llegadas_via_mes(llegadas_f)
-            if fig:
-                st.plotly_chart(fig, width="stretch", config=_config_interactiva(), key="an_llegadas_via")
-            else:
-                st.caption("Todavía no hay al menos dos meses con llegadas confirmadas.")
-    with a2:
-        with st.container(border=True):
-            _encabezado_grafica("", "Embarques recibidos en almacén por mes",
-                                "Cierre del ciclo · la línea gris es el promedio de los meses cerrados")
-            fig = _figura_tendencia_mensual(mensual_f)
-            if fig:
-                st.plotly_chart(fig, width="stretch", config=_config_interactiva(), key="an_tendencia")
-            else:
-                st.caption("Todavía no hay suficiente histórico mes a mes con estos filtros.")
+    # ---------------- MES A MES ----------------
+    with st.container(key="tbseg_corta_an"):
+        curva = selector_horizontal("Gráfica", list(CURVAS), key="an_curva", formato=CURVAS.get, ancho="content")
+    clave = f"an_{curva}"
+    elegido = st.session_state.get(f"tbtoque_{clave}")
+    figura, titulo = {
+        "llegadas": (lambda: _figura_llegadas_mes(llegadas_f, elegido), "Llegadas a puerto y aeropuerto por mes"),
+        "recibidos": (lambda: _figura_recibidos_mes(mensual_f, elegido), "Recibidos por mes"),
+        "dias": (lambda: _figura_tiempo_mensual(dias_real, elegido), "Días de puerto a almacén, por mes"),
+    }[curva]
+    dibujo = figura()
+    if dibujo is None:
+        st.info("Todavía no hay al menos dos meses con datos para ver una tendencia con estos filtros.")
+    else:
+        html, detalle, rotulos = dibujo
+        if elegido is not None and elegido >= len(rotulos):   # con el filtro nuevo hay menos meses
+            st.session_state[f"tbtoque_{clave}"] = None
+        tb.curva(clave, tb.titulo(titulo, detalle), html, list(range(len(rotulos))), rotulos.__getitem__)
 
     # ---------------- ORIGEN Y MEZCLA ----------------
-    _titulo_seccion("Origen y mezcla de la carga")
-    c1, c2 = st.columns(2)
-    with c1:
-        with st.container(border=True):
-            _encabezado_grafica("", "Embarques por país de origen",
-                                "Los 10 orígenes principales · clic en una barra para filtrar el panel")
-            fig_paises = _figura_paises(universo_menu)
-            if fig_paises:
-                st.plotly_chart(fig_paises, width="stretch", config=_config_interactiva(),
-                                on_select="rerun", selection_mode="points", key="an_paises")
+    por_dias = st.session_state.get("an_medida") == "dias"
+    st.markdown(tb.titulo("De dónde viene y qué traemos",
+                          "Promedio de días de la llegada al almacén" if por_dias
+                          else "Recibidos y en camino. Toca un país o una categoría para filtrar todo"), unsafe_allow_html=True)
+    with st.container(key="tbseg_corta_an2"):
+        selector_horizontal("Medida", ["embarques", "dias"], key="an_medida", ancho="content",
+                            formato={"embarques": "Embarques", "dias": "Días de puerto a almacén"}.get)
+    # Cada grupo de barras se dibuja SIN su propio filtro, para que se pueda tocar otra.
+    sin_pais, sin_cat = (anios_sel, [], cats_sel), (anios_sel, paises_sel, [])
+    if por_dias:
+        filas_pais = _dias_por(_ciclo_real(_aplicar_filtros(dias_df, *sin_pais)), "Pais", 2)
+        base_cat = _ciclo_real(_aplicar_filtros(dias_df, *sin_cat))
+        filas_cat = _dias_por(base_cat[base_cat["Categoria"] != CATEGORIA_NO_PRODUCTO] if not base_cat.empty else base_cat, "Categoria", 1)
+    else:
+        filas_pais = _embarques_por(_aplicar_filtros(universo, *sin_pais), "Pais")
+        base_cat = _aplicar_filtros(universo, *sin_cat)
+        filas_cat = _embarques_por(base_cat[base_cat["Categoria"] != CATEGORIA_NO_PRODUCTO] if not base_cat.empty else base_cat, "Categoria")
+    c1, c2 = st.columns(2, gap="large")
+    for columna, clave_b, rotulo, filas, valor, filtro in ((c1, "an_pais", "País de origen", filas_pais, pais, "an_f_pais"),
+                                                          (c2, "an_cat", "Categoría", filas_cat, cat, "an_f_cat")):
+        with columna:
+            if filas:
+                tb.barras(clave_b, rotulo, filas, valor if valor in [f[0] for f in filas] else None,
+                          _fijar_desde_barra, (filtro, clave_b))
             else:
-                st.caption("Sin datos de país todavía.")
-    with c2:
-        with st.container(border=True):
-            _encabezado_grafica("", "Embarques por categoría",
-                                "Cantidad y participación · clic en una barra para filtrar el panel")
-            fig_cats = _figura_categorias(universo_menu)
-            if fig_cats:
-                st.plotly_chart(fig_cats, width="stretch", config=_config_interactiva(),
-                                on_select="rerun", selection_mode="points", key="an_categorias")
-            else:
-                st.caption("Sin datos de categoría todavía.")
-    st.caption("«Aéreos» no figura como categoría: es un modo de transporte, no un tipo de producto; "
-               "se analiza en las gráficas por vía.")
+                st.caption(f"{rotulo}: sin datos con estos filtros.")
 
     # ---------------- TIEMPOS ----------------
-    _titulo_seccion("Tiempos del ciclo")
-    t1, t2 = st.columns(2)
-    with t1:
-        with st.container(border=True):
-            fig = _figura_tiempo_mensual(dias_real)
-            if fig:
-                _encabezado_grafica("", "Días de puerto a almacén, por mes",
-                                    "Promedio mensual por vía · mes de entrada a almacén")
-                st.plotly_chart(fig, width="stretch", config=_config_interactiva(), key="an_via_tendencia")
-            else:
-                _encabezado_grafica("", "Días de puerto a almacén, por vía",
-                                    "Promedio · hacen falta dos meses con datos para ver la evolución")
-                fig = _figura_via_barras(dias_real)
-                if fig:
-                    st.plotly_chart(fig, width="stretch", config=_config_interactiva(), key="an_via_barras")
-                else:
-                    st.caption("Todavía no hay embarques con fecha de almacén real para medir esto.")
-    with t2:
-        with st.container(border=True):
-            _encabezado_grafica("", "Días por etapa del ciclo",
-                                "Promedio de cada tramo · tránsito, puerto y trámite final")
-            fig = _figura_ciclo_etapas(dias_f, dias_real)
-            if fig:
-                st.plotly_chart(fig, width="stretch", config=_config_interactiva(), key="an_ciclo")
-            else:
-                st.caption("Todavía no hay suficientes embarques con fechas completas para partir el ciclo.")
+    pasos, dias_tramo = [], []
+    transito, declarar = _promedio_n(dias_f["dias_transito"] if not dias_f.empty else vacia)[0], \
+        _promedio_n(dias_real["dias"] if not dias_real.empty else vacia)[0]
+    tramite = _promedio_n(dias_real["dias_tramite"] if not dias_real.empty else vacia)[0]
+    if transito is not None:
+        pasos.append(("Salida", "documento"))
+        dias_tramo.append(entero(transito))
+    pasos.append(("Llegada", "barco"))
+    if declarar is not None and tramite is not None:
+        pasos += [("Declaración", "aduana"), ("Almacén", "almacen")]
+        dias_tramo += [entero(declarar), entero(tramite)]
+    if dias_tramo:
+        st.markdown(tb.titulo("Cuánto tarda cada tramo",
+                              f"{ciclo_prom:.0f} días de la llegada al almacén, promedio de {emb(ciclo_n)}" if ciclo_n else "")
+                    + tb.html_tramos(pasos, dias_tramo), unsafe_allow_html=True)
 
-    v1, v2 = st.columns(2)
-    with v1:
-        with st.container(border=True):
-            _encabezado_grafica("", "Puerto → almacén por categoría",
-                                "Promedio de días · barra clara = un solo embarque, todavía no es un promedio")
-            fig = _figura_tiempo_puerto_categoria(dias_real)
-            if fig:
-                st.plotly_chart(fig, width="stretch", config=_config_interactiva(), key="an_tiempo_visible")
-            else:
-                st.caption("Todavía no hay embarques con fecha de almacén real para medir esto.")
-    with v2:
-        with st.container(border=True):
-            _encabezado_grafica("", "Puerto → almacén por país de origen",
-                                "Promedio de días · países con 2 o más embarques con fecha de almacén real")
-            fig = _figura_tiempo_por_pais(dias_real)
-            if fig:
-                st.plotly_chart(fig, width="stretch", config=_config_interactiva(), key="an_tiempo_pais")
-            else:
-                st.caption("Todavía no hay países con 2 o más embarques con fecha de almacén real.")
-
-    with st.container(border=True):
-        html_ahora = _tarjeta_ahora(en_puerto, en_aeropuerto, espera)
-        if html_ahora:
-            st.markdown(html_ahora, unsafe_allow_html=True)
-            st.caption("Llegada confirmada, todavía sin declarar ante Aduanas. Foto del presente: "
-                       "no cambia con el filtro de Año.")
+    # ---------------- DETALLE ----------------
+    with st.container(key="tbmas_an"), st.expander("Ver país por categoría y productos"):
+        base = universo_f[universo_f["Categoria"] != CATEGORIA_NO_PRODUCTO] if not universo_f.empty else universo_f
+        if base.empty:
+            st.caption("Sin suficiente cruce de país y categoría con estos filtros.")
         else:
-            st.caption("Nada llegado a puerto o aeropuerto esperando declarar en este momento.")
+            p_, c_ = base["Pais"].replace("", NO_ESPECIFICADO), base["Categoria"].replace("", NO_ESPECIFICADO)
+            paises, cats = list(p_.value_counts().head(8).index), list(c_.value_counts().head(8).index)
+            cruce = pd.crosstab(c_, p_).reindex(index=cats, columns=paises, fill_value=0)
+            st.markdown(tb.titulo("Qué categoría viene de qué país")
+                        + tb.html_cruce(cats, paises, [[int(v) for v in f] for f in cruce.values]), unsafe_allow_html=True)
+        productos = universo_f["Descripcion"].astype(str).str.strip() if not universo_f.empty else pd.Series(dtype=str)
+        productos = productos[productos != ""].str.upper().map(_familia_producto).value_counts().head(10)
+        if len(productos):
+            tope = int(productos.max())
+            st.markdown(tb.titulo("Los 10 productos más importados") + '<div style="max-width:46rem;margin:.6rem auto 0">' + "".join(
+                f'<div class="tb-ba"><span>{escape(str(k).capitalize())}</span><span class="r"><i style="width:{max(2.5, v / tope * 100):.1f}%">'
+                f"</i></span><span><b>{int(v)}</b></span></div>" for k, v in productos.items()) + "</div>", unsafe_allow_html=True)
 
-    # ---------------- DETALLE (colapsado) ----------------
-    st.write("")
-    with st.expander("Más detalle: país × categoría y productos", expanded=False):
-        with st.container(border=True):
-            _encabezado_grafica("", "Qué categoría viene de qué país",
-                                "Cruce de origen y tipo de carga · dónde se concentra la operación")
-            fig = _figura_heatmap_pais_categoria(universo_f)
-            if fig:
-                st.plotly_chart(fig, width="stretch", config=_config_interactiva(), key="an_heatmap")
-            else:
-                st.caption("Sin suficiente cruce de país y categoría todavía.")
-
-        st.write("")
-        with st.container(border=True):
-            _encabezado_grafica("", "Los 10 productos más importados",
-                                "Familias de producto por cantidad de embarques")
-            fig = _figura_top_productos(universo_f)
-            if fig:
-                st.plotly_chart(fig, width="stretch", config=_config_interactiva(), key="an_productos")
-            else:
-                st.caption("Sin descripciones suficientes para el top de productos.")
-
-    st.caption(f"Última actualización de los datos: {datos['hora'].strftime('%H:%M:%S')}")
+    n_aprox = (int((dias_f["dias_total"].notna() & (dias_f["AlmacenAprox"] == True)).sum())  # noqa: E712
+               if not dias_f.empty and "AlmacenAprox" in dias_f.columns else 0)
+    notas = ["Puerto a almacén: de la llegada confirmada a la entrada a almacén, solo con fecha de almacén real"
+             + (f" ({emb(n_aprox)} sin ella quedan fuera)." if n_aprox else "."),
+             "Lo que ya pasó su ETA sin confirmar se cuenta en el mes en curso.",
+             "Aéreos no sale como categoría: es un modo de transporte."]
+    if sin_declarar:
+        notas.append(f"Sin declarar: {en_puerto} en puerto y {en_aeropuerto} en aeropuerto; el más antiguo lleva {mas_antigua:.0f} días."
+                     if mas_antigua is not None else f"Sin declarar: {en_puerto} en puerto y {en_aeropuerto} en aeropuerto.")
+    with st.container(key="tbpie_an"):
+        st.caption(" ".join(notas))

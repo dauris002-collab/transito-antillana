@@ -10,18 +10,22 @@ vistas_admin.py ni causar dependencias circulares.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import threading
 import time
 import unicodedata
-from functools import lru_cache
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache, wraps
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import gspread
 import gspread.exceptions
 import pandas as pd
+import requests.exceptions
 import streamlit as st
+from google.auth.exceptions import TransportError
 from google.oauth2.service_account import Credentials
 from gspread.utils import rowcol_to_a1
 
@@ -387,6 +391,18 @@ CACHE_TTL = 45              # segundos de caché de lectura
 REINTENTOS_API = 5
 
 
+# v5.63: máximo de segundos para (conectar, responder) en cada llamada a Google. Sin tope, una conexión
+# que Google dejaba abierta sin contestar bloqueaba la lectura para todos hasta reiniciar la app.
+ESPERA_GOOGLE = (10, 30)
+
+
+# Fallos de red (no son un APIError: Google ni siquiera contestó).
+ERRORES_RED = (requests.exceptions.ConnectionError, requests.exceptions.Timeout, TransportError)
+
+
+CODIGOS_AMBIGUOS = (500, 502, 503)   # Google pudo haber aplicado la operación aunque conteste error
+
+
 MESES_ES = {
     1: "Enero", 2: "Febrero", 3: "Marzo", 4: "Abril", 5: "Mayo", 6: "Junio",
     7: "Julio", 8: "Agosto", 9: "Septiembre", 10: "Octubre", 11: "Noviembre", 12: "Diciembre",
@@ -517,11 +533,16 @@ _ORDINALES = re.compile(r"^(\d+)(ro|er|ero|do|to|mo|vo|no|st|nd|rd|th)$")
 _RELLENO = {"de", "del", "dia", "el", "la", "los", "las", "ano", "a", "al", "of", "the"}
 
 
+# Hora pegada a la fecha: '25/8/2026 0:00:00' es como Sheets muestra una celda de fecha y hora. Sin quitarla,
+# la fecha entera salía ilegible (solo se toleraba ' 00:00:00' exacto).
+_HORA_AL_FINAL = re.compile(r"(?:[\s,]+|(?<=\d)t)\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?\s*([ap]\.?\s?m\.?)?$")
+
+
 def _tokenizar_fecha(texto: str) -> list:
     """Parte cualquier forma de escribir una fecha en tres piezas. Tolera
     separadores mezclados, palabras de relleno y ordinales:
     '02-05-2026', '6 de julio 2026', 'julio 28 del 2026', '1ro de mayo/2026'."""
-    base = _norm(texto).split(" 00:00:00")[0]
+    base = _HORA_AL_FINAL.sub("", _norm(texto))
     tokens = []
     for pieza in _SEPARADORES.split(base):
         pieza = pieza.strip("º°ª'\"()[]")
@@ -676,6 +697,7 @@ def get_spreadsheet():
         st.secrets["gcp_service_account"], scopes=scopes
     )
     client = gspread.authorize(creds)
+    client.set_timeout(ESPERA_GOOGLE)
     return client.open_by_key(st.secrets["SHEET_ID"])
 
 
@@ -694,7 +716,11 @@ def _codigo_api(e) -> int:
 def _con_reintento(fn, intentos: int = REINTENTOS_API):
     """Reintenta ante 429 (cuota) y 5xx (fallo temporal de Google) con espera
     creciente. Con cuatro personas trabajando a la vez la cuota se toca, y antes
-    eso era un error rojo en pantalla en medio de una carga."""
+    eso era un error rojo en pantalla en medio de una carga. Un corte de red se
+    reintenta una sola vez (v5.63).
+
+    SOLO para operaciones que se pueden repetir sin efecto: lecturas y escrituras de
+    celdas fijas. Agregar filas y borrarlas NO lo son: _agregar_filas y _borrar_fila_bl."""
     ultimo = None
     for intento in range(intentos):
         try:
@@ -706,6 +732,10 @@ def _con_reintento(fn, intentos: int = REINTENTOS_API):
                 ultimo = e
                 continue
             raise
+        except ERRORES_RED:
+            if intento or intento == intentos - 1:
+                raise
+            time.sleep(2)
     if ultimo:
         raise ultimo
 
@@ -717,8 +747,15 @@ def _indice_hojas() -> dict:
     return {_norm(h.title): h for h in _con_reintento(lambda: get_spreadsheet().worksheets())}
 
 
+_hilo = threading.local()   # estado de la escritura en curso en este hilo (ver _escritura y _sin_repetir)
+
+
 def get_worksheet(nombre: str):
-    return _indice_hojas().get(_norm(nombre))
+    ws = _indice_hojas().get(_norm(nombre))
+    tocadas = getattr(_hilo, "tocadas", None)
+    if ws is not None and tocadas is not None:
+        tocadas.add(ws.title)
+    return ws
 
 
 def _refrescar_estructura():
@@ -732,6 +769,31 @@ def _headers(titulo_hoja: str) -> list:
     if ws is None:
         return []
     return _con_reintento(lambda: ws.row_values(1))
+
+
+def _foto(ws) -> list:
+    """La pestaña completa en UNA lectura. Dentro de una escritura (_escritura) se recuerda, para que los
+    encabezados, la búsqueda del BL y la fila salgan de la misma foto: antes eran tres llamadas a Google
+    seguidas (~1 s por guardado), y entre una y otra la fila podía moverse."""
+    valores = _con_reintento(lambda: ws.get_all_values()) or []
+    if getattr(_hilo, "fotos", None) is not None:
+        _hilo.fotos[ws.title] = valores
+        _hilo.cabeceras[ws.title] = _sin_cola_vacia(valores[0] if valores else [])
+    return valores
+
+
+def _sin_cola_vacia(fila) -> list:
+    """La fila sin las celdas vacías del final (lo que devuelve row_values)."""
+    fila = list(fila)
+    while fila and fila[-1] == "":
+        fila.pop()
+    return fila
+
+
+def _encabezados(ws) -> list:
+    """Encabezados de la pestaña: los de la foto de esta escritura si la hay; si no, _headers."""
+    cabeceras = getattr(_hilo, "cabeceras", None) or {}
+    return cabeceras[ws.title] if ws.title in cabeceras else _headers(ws.title)
 
 
 def _columna_indice(headers: list, nombre: str):
@@ -782,7 +844,7 @@ def _asegurar_columnas(ws, nombres: list) -> list:
     CLIENTE / STOCK, Fecha_Salida) nunca se pasan a esta función 'por si
     acaso': solo cuando traen un valor real. Así Carga Suelta no termina con una
     columna Modelo_Serie vacía que nadie pidió."""
-    headers = _headers(ws.title)
+    headers = _encabezados(ws)
     existentes = {_norm_encabezado(h) for h in headers}
     faltan = []
     for n in nombres:
@@ -807,6 +869,8 @@ def _asegurar_columnas(ws, nombres: list) -> list:
     # demás pestañas la próxima vez que alguien las pidiera dentro del TTL,
     # aunque no se hubieran tocado.
     _headers.clear(ws.title)
+    if ws.title in (getattr(_hilo, "cabeceras", None) or {}):
+        _hilo.cabeceras[ws.title] = headers + faltan
     return headers + faltan
 
 
@@ -821,14 +885,14 @@ def _localizar_fila(ws, bl: str, fila_sugerida=None):
     usa esa; si hay varias y ninguna es la sugerida, NO se escribe nada."""
     if ws is None:
         return None, "No se encontró la pestaña en el Google Sheet."
-    headers = _headers(ws.title)
-    columna = _columna_indice(headers, COL_BL)
-    if columna is None:
-        return None, f"La pestaña '{ws.title}' no tiene columna {COL_BL}."
     try:
-        valores = _con_reintento(lambda: ws.col_values(columna))
+        foto = _foto(ws)
     except gspread.exceptions.APIError as e:
         return None, f"Google Sheets no respondió al buscar el BL ({e})."
+    columna = _columna_indice(foto[0] if foto else [], COL_BL)
+    if columna is None:
+        return None, f"La pestaña '{ws.title}' no tiene columna {COL_BL}."
+    valores = [f[columna - 1] if len(f) >= columna else "" for f in foto]
 
     objetivo = _norm(bl)
     coincidencias = [i + 1 for i, v in enumerate(valores) if i >= 1 and _norm(v) == objetivo]
@@ -849,8 +913,13 @@ def _localizar_fila(ws, bl: str, fila_sugerida=None):
 
 
 def _leer_fila(ws, fila: int, headers: list) -> dict:
-    """Contenido completo de una fila como {encabezado: valor}."""
-    valores = _con_reintento(lambda: ws.row_values(fila)) or []
+    """Contenido completo de una fila como {encabezado: valor}. Sale de la foto con la que se acaba de
+    ubicar la fila (una sola vez); si no la hay, se lee en vivo."""
+    foto = (getattr(_hilo, "fotos", None) or {}).pop(ws.title, None)
+    if foto and 1 <= fila <= len(foto):
+        valores = list(foto[fila - 1])
+    else:
+        valores = _con_reintento(lambda: ws.row_values(fila)) or []
     valores += [""] * (len(headers) - len(valores))
     return {h: valores[i] for i, h in enumerate(headers)}
 
@@ -889,25 +958,85 @@ def _conflicto_sello(fila_norm: dict, sello_esperado, que: str = "embarque") -> 
             "pantalla. Actualiza los datos y revisa antes de guardar.")
 
 
-def _verificar_fila_bl(ws, fila: int, bl_esperado: str) -> bool:
-    """Relee la celda BL de `fila` (una llamada) justo antes de borrarla:
-    confirma que la fila sigue siendo la del BL que la pantalla mostró."""
-    headers = _headers(ws.title)
-    columna = _columna_indice(headers, COL_BL)
+def _columna_bl(ws) -> list:
+    """Lectura viva de la columna BL (normalizada); la posición 0 es la fila 1."""
+    columna = _columna_indice(_encabezados(ws), COL_BL)
     if columna is None:
+        return []
+    return [_norm(v or "") for v in (_con_reintento(lambda: ws.col_values(columna)) or [])]
+
+
+def _borrar_fila_bl(ws, fila: int, bl: str) -> bool:
+    """Borra `fila` solo si sigue siendo la de ese BL. Devuelve False, sin borrar nada, si ya no lo es;
+    lanza el error de Google si no se pudo borrar.
+
+    v5.63: borrar no se puede reintentar a ciegas. Si Google aplicaba el borrado pero contestaba 5xx, el
+    reintento borraba la fila que había subido a ese número, es decir OTRO embarque, y además informaba
+    que todo salió bien. Ahora, ante una respuesta ambigua, se cuenta cuántas filas quedan con ese BL."""
+    objetivo = _norm(bl)
+    antes = _columna_bl(ws)
+    if not (1 <= fila <= len(antes)) or antes[fila - 1] != objetivo:
         return False
-    valor = _con_reintento(lambda: ws.cell(fila, columna).value)
-    return _norm(valor or "") == _norm(bl_esperado)
+    for intento in range(REINTENTOS_API):
+        try:
+            ws.delete_rows(fila)
+            return True
+        except gspread.exceptions.APIError as e:
+            codigo = _codigo_api(e)
+            if codigo != 429 and codigo not in CODIGOS_AMBIGUOS:
+                raise
+            error, ambiguo = e, codigo != 429
+        except ERRORES_RED as e:
+            error, ambiguo = e, True
+        time.sleep(2 * (2 ** intento))
+        if ambiguo:
+            ahora = _columna_bl(ws)
+            if ahora.count(objetivo) < antes.count(objetivo):
+                return True                       # sí se había borrado
+            if fila > len(ahora) or ahora[fila - 1] != objetivo:
+                raise error                       # el Sheet cambió: no se toca más
+    raise error
+
+
+def _agregar_filas(ws, headers: list, filas: list):
+    """Agrega filas al final y devuelve la respuesta de Google (o una equivalente, con el rango).
+
+    v5.63: igual que borrar, agregar no se puede reintentar a ciegas: un 5xx con la fila ya escrita dejaba
+    el embarque dos veces. Ante una respuesta ambigua se busca si las filas ya están (mismo BL y mismo
+    sello de actualización)."""
+    claves = [c for c in (_columna_indice(headers, COL_BL), _columna_indice(headers, COL_ACTUALIZACION)) if c]
+
+    def _huella(f):
+        return tuple(_norm(f[c - 1]) if len(f) >= c else "" for c in claves)
+
+    for intento in range(REINTENTOS_API):
+        try:
+            if len(filas) == 1:
+                return ws.append_row(filas[0], value_input_option="RAW")
+            return ws.append_rows(filas, value_input_option="RAW")
+        except gspread.exceptions.APIError as e:
+            codigo = _codigo_api(e)
+            if codigo != 429 and codigo not in CODIGOS_AMBIGUOS:
+                raise
+            error, ambiguo = e, codigo != 429
+        except ERRORES_RED as e:
+            error, ambiguo = e, True
+        time.sleep(2 * (2 ** intento))
+        if ambiguo and claves:
+            en_sheet = [_huella(f) for f in (_con_reintento(lambda: ws.get_all_values()) or [])]
+            if all(_huella(f) in en_sheet for f in filas):
+                n = en_sheet.index(_huella(filas[0])) + 1
+                return {"updates": {"updatedRange": f"'{ws.title}'!A{n}", "updatedRows": len(filas)}}
+    raise error
 
 
 def _bls_existentes(ws) -> set:
     """Lectura viva de la columna BL de la pestaña (normalizados)."""
-    headers = _headers(ws.title)
-    columna = _columna_indice(headers, COL_BL)
+    foto = _foto(ws)
+    columna = _columna_indice(foto[0] if foto else [], COL_BL)
     if columna is None:
         return set()
-    valores = _con_reintento(lambda: ws.col_values(columna)) or []
-    return {_norm(v) for v in valores[1:] if str(v).strip()}
+    return {_norm(f[columna - 1]) for f in foto[1:] if len(f) >= columna and str(f[columna - 1]).strip()}
 
 
 def _df_desde_valores(valores: list, columnas_canonicas: list) -> pd.DataFrame:
@@ -1095,12 +1224,59 @@ def formato_dinero(monto: float) -> str:
     return f"US$ {monto:,.0f}"
 
 
+# --- Lectura parcial tras guardar (v5.63) -----------------------------------
+# Guardar un dato obligaba a releer las 11 pestañas del libro (Recibido y Pagos crecen cada mes): era la
+# mayor parte de la espera después de cada clic. Ahora cada escritura anota qué pestañas tocó y la lectura
+# siguiente pide a Google solo esas; las demás salen de la última lectura completa si es reciente. La
+# lectura de fondo, ↻ Actualizar y el arranque siguen leyendo el libro entero.
+MAX_EDAD_LECTURA = 90        # s: con una lectura completa más vieja que esto, se lee todo
+
+
+@st.cache_resource
+def _crudo() -> dict:
+    """Estado compartido del servidor: "hojas" {título: (inicio de la lectura, valores)}, "sucias"
+    {título: hora en que se escribió}, "todo": hora en que alguien pidió releer todo, "completa": inicio de
+    la última lectura del libro entero."""
+    return {"hojas": {}, "sucias": {}, "todo": 0.0, "completa": 0.0}
+
+
+def _por_leer(titulos: list) -> list:
+    """Pestañas que hay que pedir a Google: todas, solo las escritas después de leerlas, o ninguna."""
+    c = _crudo()
+    if (c["todo"] >= c["completa"] or time.time() - c["completa"] > MAX_EDAD_LECTURA
+            or any(t not in c["hojas"] for t in titulos)):
+        return list(titulos)
+    return [t for t in titulos if c["sucias"].get(t, 0.0) >= c["hojas"][t][0]]
+
+
+def _leer_pestanas(ss, titulos: list) -> list:
+    """Valores de cada pestaña, en el orden de `titulos`. Si alguien guarda mientras se está leyendo, lo
+    guardado se vuelve a pedir: antes esa lectura a medias se quedaba en la caché y quien guardó no veía su
+    cambio hasta 45 s después."""
+    c = _crudo()
+    pedir = _por_leer(titulos) or list(titulos)       # nada escrito = es la renovación normal: todo
+    for _ in range(3):
+        inicio = time.time()
+        rangos = ["'" + t.replace("'", "''") + f"'!A1:AZ{MAX_FILAS_LECTURA}" for t in pedir]
+        bloques = _con_reintento(lambda: ss.values_batch_get(rangos)).get("valueRanges", [])
+        for t, bloque in zip(pedir, bloques):
+            if t not in c["hojas"] or c["hojas"][t][0] <= inicio:
+                c["hojas"][t] = (inicio, bloque.get("values", []))
+        if len(pedir) == len(titulos):
+            c["completa"] = max(c["completa"], inicio)
+        pedir = _por_leer(titulos)
+        if not pedir:
+            break
+    return [c["hojas"][t][1] if t in c["hojas"] else [] for t in titulos]
+
+
 # refresh_mode="background" (v5.43): pasado CACHE_TTL se entrega la copia vencida al instante y se relee en
 # segundo plano; solo después de 2×CACHE_TTL sin releer alguien espera a Google. calentador.py la mantiene
 # siempre dentro de esa ventana, así que entrar tras un rato sin uso ya no espera la lectura completa.
 @st.cache_data(ttl=CACHE_TTL, show_spinner=False, refresh_mode="background")
 def _cargar_todo_remoto() -> dict:
-    """UNA sola llamada a la API trae las 5 pestañas de categoría + el histórico.
+    """UNA sola llamada a la API trae las 9 pestañas de categoría, el histórico y Pagos (o solo las
+    que se acaban de escribir: ver _leer_pestanas).
 
     A propósito NO atrapa errores de lectura: st.cache_data solo guarda retornos
     exitosos, así que si Google falla la excepción sube y nada queda cacheado —
@@ -1131,9 +1307,8 @@ def _cargar_todo_remoto() -> dict:
         if not objetivos:
             raise RuntimeError("El Google Sheet no tiene ninguna de las pestañas esperadas.")
 
-        rangos = [f"'{titulo}'!A1:AZ{MAX_FILAS_LECTURA}" for _, titulo in objetivos]
         try:
-            respuesta = _con_reintento(lambda: ss.values_batch_get(rangos))
+            matrices = _leer_pestanas(ss, [titulo for _, titulo in objetivos])
             break
         except gspread.exceptions.APIError as e:
             # 400 = Google no reconoce el título de alguna pestaña: alguien la borró o la renombró
@@ -1145,13 +1320,14 @@ def _cargar_todo_remoto() -> dict:
                 indice = _indice_hojas()
                 continue
             raise RuntimeError(f"Google Sheets no respondió (posible límite de cuota): {e}") from e
+        except ERRORES_RED as e:
+            raise RuntimeError("Google Sheets no contestó a tiempo. La app lo vuelve a intentar sola; si sigue "
+                               "igual, pulsa ↻ Actualizar.") from e
 
-    bloques = respuesta.get("valueRanges", [])
     frames, historico, avisos = [], pd.DataFrame(columns=COLUMNAS_RECIBIDO), []
     pagos = pd.DataFrame(columns=COLUMNAS_PAGOS)
 
-    for (etiqueta, _titulo), bloque in zip(objetivos, bloques):
-        valores = bloque.get("values", [])
+    for (etiqueta, _titulo), valores in zip(objetivos, matrices):
         if len(valores) >= MAX_FILAS_LECTURA:
             avisos.append(
                 f"La pestaña '{etiqueta}' llegó al tope de {MAX_FILAS_LECTURA:,} filas que la app lee. "
@@ -1241,6 +1417,7 @@ def cargar_todo() -> dict:
     veces hasta que muestre todo'. Ahora el error se muestra una sola vez y el
     siguiente rerun reintenta contra Google al instante.
     """
+    _hilo.guardo = _hilo.repetida = False     # empieza una corrida: no arrastra nada de la anterior
     try:
         return {**_cargar_todo_remoto(), "token": token_lectura()}
     except Exception as e:  # noqa: BLE001 - la UI muestra este mensaje; nunca un traceback
@@ -1262,7 +1439,16 @@ def token_lectura() -> str:
 
 
 def invalidar_caches():
+    """Que la próxima lectura vaya a Google. Justo después de guardar (_escritura) basta con las pestañas
+    escritas y no hace falta releer Taller, Entrega Provisional ni Órdenes, que no cambiaron. Llamada sin
+    haber guardado (↻ Actualizar) relee todo."""
+    if getattr(_hilo, "guardo", False):
+        _hilo.guardo = False
+        _cargar_todo_remoto.clear()
+        _headers.clear()
+        return
     _generacion_lectura()["n"] += 1
+    _crudo()["todo"] = time.time()
     _cargar_todo_remoto.clear()
     _headers.clear()
     _cargar_taller_remoto.clear()
@@ -1316,6 +1502,7 @@ def get_spreadsheet_taller():
         st.secrets["gcp_service_account"], scopes=scopes
     )
     client = gspread.authorize(creds)
+    client.set_timeout(ESPERA_GOOGLE)
     return client.open_by_key(str(st.secrets["TALLER_SHEET_ID"]).strip())
 
 
@@ -1455,13 +1642,109 @@ def _con_manejo_apierror(func):
                 return False, ("Google Sheets rechazó la operación por permisos. Verifica que el Sheet "
                                "siga compartido como Editor con la cuenta de servicio de la app.")
             return False, f"Google Sheets rechazó la operación ({e}). Espera unos segundos e intenta de nuevo."
+        except ERRORES_RED:
+            return False, ("Se cortó la conexión con Google y no se sabe si el cambio quedó guardado. Pulsa "
+                           "↻ Actualizar y compruébalo antes de repetir la acción.")
         except Exception as e:  # noqa: BLE001 - último cortafuegos antes de la UI
             return False, f"Error inesperado: {e}"
     envoltura.__name__ = func.__name__
     return envoltura
 
 
+@st.cache_resource
+def _candado_escritura():
+    """Una escritura a la vez en el Sheet principal. RLock: unas escrituras llaman a otras."""
+    return threading.RLock()
+
+
+def _escritura(func):
+    """Para toda función que escribe en el Sheet principal (v5.63).
+
+    1. Candado: Streamlit atiende a cada persona (y a cada clic nuevo) en su propio hilo. Las escrituras
+       ubican la fila por número, así que si otra borra una fila entre «buscar» y «escribir», el número ya es
+       de otro embarque. Dos a la vez podían borrar o editar la fila equivocada.
+    2. Foto única de cada pestaña mientras dura la operación (ver _foto).
+    3. Anota las pestañas tocadas para releer solo esas (ver _leer_pestanas)."""
+    @wraps(func)
+    def envoltura(*args, **kwargs):
+        if getattr(_hilo, "tocadas", None) is not None:       # llamada desde otra escritura
+            return func(*args, **kwargs)
+        with _candado_escritura():
+            _hilo.fotos, _hilo.cabeceras, _hilo.tocadas = {}, {}, set()
+            try:
+                return func(*args, **kwargs)
+            finally:
+                ahora = time.time()
+                for titulo in _hilo.tocadas:
+                    _crudo()["sucias"][titulo] = ahora
+                _hilo.fotos = _hilo.cabeceras = _hilo.tocadas = None
+                _hilo.guardo = True
+    return envoltura
+
+
+MARGEN_REPETIDA = 3.0        # s
+
+
+@st.cache_resource
+def _ultima_por_sesion() -> dict:
+    return {}
+
+
+def _contexto_sesion():
+    try:
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+        return get_script_run_ctx(suppress_warning=True)
+    except Exception:  # noqa: BLE001 - sin contexto (pruebas, hilos) todo funciona como antes
+        return None
+
+
+def _firma_llamada(nombre: str, args, kwargs) -> str:
+    def _texto(v):
+        return v.to_csv() if isinstance(v, pd.DataFrame) else repr(v)
+    crudo = "|".join([nombre, *map(_texto, args), *(f"{k}={_texto(v)}" for k, v in sorted(kwargs.items()))])
+    return hashlib.md5(crudo.encode("utf-8", "ignore")).hexdigest()
+
+
+def _sin_repetir(func):
+    """Un doble clic no repite la escritura (v5.63).
+
+    Si se pulsa otra vez mientras se guarda, Streamlit arranca una segunda corrida EN PARALELO con la
+    primera. La segunda volvía a archivar un embarque ya archivado y dejaba en pantalla «El BL ya no está…»
+    como si hubiera fallado, con la tarjeta todavía visible. Ahora la segunda espera a la primera y, si es la
+    misma llamada de la misma sesión y la primera salió bien, devuelve ese mismo resultado."""
+    @wraps(func)
+    def envoltura(*args, **kwargs):
+        contexto = _contexto_sesion()
+        if contexto is None or getattr(_hilo, "tocadas", None) is not None:
+            return func(*args, **kwargs)
+        llamada, firma, todas = time.time(), _firma_llamada(func.__name__, args, kwargs), _ultima_por_sesion()
+        for vieja in [k for k, v in list(todas.items()) if llamada - v["uso"] > 86400]:
+            todas.pop(vieja, None)
+        mia = todas.setdefault(contexto.session_id, {"candado": threading.RLock(), "firma": "", "fin": 0.0,
+                                                     "resultado": None, "uso": llamada})
+        with mia["candado"]:
+            mia["uso"] = llamada
+            if mia["firma"] == firma and llamada < mia["fin"] + MARGEN_REPETIDA:
+                _hilo.repetida = _hilo.guardo = True       # ya está en la bitácora y ya se escribió
+                return mia["resultado"]
+            _hilo.repetida, mia["firma"] = False, ""
+            resultado = func(*args, **kwargs)
+            if isinstance(resultado, tuple) and resultado and resultado[0]:
+                mia.update(firma=firma, fin=time.time(), resultado=resultado)
+            return resultado
+    return envoltura
+
+
 def usuario_actual() -> str:
+    """Nombre de quien tiene la sesión. Se lee sin pasar por st.session_state[...] a propósito (v5.63):
+    ese acceso es un punto donde Streamlit corta la corrida si llegó otro clic, y cortaba justo entre
+    guardar y anotar en la bitácora: el cambio quedaba hecho, sin rastro y con la pantalla vieja."""
+    contexto = _contexto_sesion()
+    if contexto is not None:
+        try:
+            return str(contexto.session_state.filtered_state.get("usuario", "desconocido"))
+        except Exception:  # noqa: BLE001
+            pass
     return st.session_state.get("usuario", "desconocido")
 
 
@@ -1484,10 +1767,41 @@ def _anotar_bitacora(error: str = ""):
     estado["error"], estado["fallos"] = error, estado["fallos"] + 1
 
 
+@st.cache_resource
+def _cola_bitacora():
+    """Un solo hilo: las líneas quedan en el orden en que ocurrieron."""
+    return ThreadPoolExecutor(max_workers=1, thread_name_prefix="bitacora")
+
+
+def _servidor_real() -> bool:
+    try:
+        from streamlit.runtime import Runtime
+        return Runtime.exists() and type(Runtime.instance()) is Runtime   # las pruebas ponen uno simulado
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def registrar_log(accion: str, bl: str = "", categoria: str = "", detalle: str = ""):
     """Bitácora de quién hizo qué. Nunca debe romper la operación principal:
     si el log falla, la acción ya se ejecutó y eso es lo que importa. El fallo sí
-    queda anotado (estado_bitacora) para que el administrador lo vea."""
+    queda anotado (estado_bitacora) para que el administrador lo vea.
+
+    v5.63: la hora y el usuario se toman aquí, pero la escritura a Google (~0,3-1 s) va en un hilo aparte:
+    quien guardó no la espera. En las pruebas (sin servidor) se escribe en el momento."""
+    if getattr(_hilo, "repetida", False):       # doble clic: la primera corrida ya lo anotó
+        _hilo.repetida = False
+        return
+    fila = [ahora_rd().strftime("%Y-%m-%d %H:%M:%S"), usuario_actual(), accion, str(bl), categoria, detalle]
+    if _servidor_real():
+        try:
+            _cola_bitacora().submit(_escribir_log, fila)
+            return
+        except RuntimeError:                    # el servidor se está apagando: se escribe aquí mismo
+            pass
+    _escribir_log(fila)
+
+
+def _escribir_log(fila: list):
     try:
         ws = get_worksheet(LOG_SHEET)
         if ws is None:
@@ -1496,11 +1810,7 @@ def registrar_log(accion: str, bl: str = "", categoria: str = "", detalle: str =
             ws.update(range_name="A1", values=[COLUMNAS_LOG], value_input_option="RAW")
             _refrescar_estructura()
             ws = get_worksheet(LOG_SHEET)
-        ws.append_row(
-            [ahora_rd().strftime("%Y-%m-%d %H:%M:%S"), usuario_actual(), accion,
-             str(bl), categoria, detalle],
-            value_input_option="RAW",
-        )
+        ws.append_row(fila, value_input_option="RAW")
         _leer_log.clear()
         _anotar_bitacora()
     except Exception as e:  # noqa: BLE001 - la acción principal ya se hizo; el fallo se anota
@@ -1665,6 +1975,13 @@ def _resumen_taller(vals: dict) -> str:
 _MONEDAS_TALLER = (("US$", COL_T_USD, COL_T_ABONO_USD), ("RD$", COL_T_DOP, COL_T_ABONO_DOP))
 
 
+def _fecha_taller(v):
+    """La fecha como la entiende la vista (taller._fecha_celda). Con parsear_fecha a secas, un renglón cuya
+    solicitud se veía bien en pantalla («miércoles 14 de octubre de 2026») se rechazaba al pagarlo."""
+    from taller import _fecha_celda   # import tardío: taller importa este módulo
+    return _fecha_celda(v)
+
+
 def _numero_celda(v):
     """Monto de una celda: 0.0 si está vacía; None si tiene algo que no es un número."""
     if hasattr(v, "item"):
@@ -1677,6 +1994,7 @@ def _numero_celda(v):
 
 
 @_con_manejo_apierror
+@_sin_repetir
 def taller_agregar(datos: dict):
     def construir(_):
         error, v = _validar_taller(datos, hoy_rd())
@@ -1685,6 +2003,7 @@ def taller_agregar(datos: dict):
 
 
 @_con_manejo_apierror
+@_sin_repetir
 def taller_editar(fila: int, snapshot: tuple, datos: dict):
     def construir(vivo):
         error, v = _validar_taller(datos, hoy_rd())
@@ -1700,10 +2019,11 @@ def taller_editar(fila: int, snapshot: tuple, datos: dict):
 
 
 @_con_manejo_apierror
+@_sin_repetir
 def taller_marcar_pago(fila: int, snapshot: tuple, fecha):
     """fecha = fecha de pago (queda Pagado) o None (vuelve a Pendiente)."""
     def construir(vivo):
-        sol = parsear_fecha(vivo.get(COL_T_SOLICITUD))
+        sol = _fecha_taller(vivo.get(COL_T_SOLICITUD))
         hoy = hoy_rd()
         if fecha is not None:
             if sol is None:
@@ -1722,6 +2042,7 @@ def taller_marcar_pago(fila: int, snapshot: tuple, fecha):
 
 
 @_con_manejo_apierror
+@_sin_repetir
 def taller_abonar(fila: int, snapshot: tuple, usd, dop, fecha):
     """Suma un pago parcial a lo ya abonado. No admite más que el restante. Si con él
     no queda nada por pagar, escribe la fecha de pago (la de este abono). Cada abono
@@ -1729,7 +2050,7 @@ def taller_abonar(fila: int, snapshot: tuple, usd, dop, fecha):
     def construir(vivo):
         if _canon_celda(vivo.get(COL_T_CORTE)):
             return "Ese renglón ya tiene un dato en la fecha de pago: no admite abonos.", None, ""
-        sol = parsear_fecha(vivo.get(COL_T_SOLICITUD))
+        sol = _fecha_taller(vivo.get(COL_T_SOLICITUD))
         if sol is None:
             return "El renglón no tiene fecha de solicitud válida.", None, ""
         if not isinstance(fecha, date):
@@ -1773,6 +2094,7 @@ def taller_abonar(fila: int, snapshot: tuple, usd, dop, fecha):
 
 
 @_con_manejo_apierror
+@_sin_repetir
 def taller_quitar_abonos(fila: int, snapshot: tuple):
     """Para corregir un abono mal registrado: deja el acumulado vacío (queda en la bitácora)."""
     def construir(vivo):
@@ -1784,6 +2106,7 @@ def taller_quitar_abonos(fila: int, snapshot: tuple):
 
 
 @_con_manejo_apierror
+@_sin_repetir
 def taller_limpiar(fila: int, snapshot: tuple):
     """'Eliminar' = vaciar los 8 campos del renglón y sus abonos (no se desplazan filas
     ni se tocan las fórmulas de DÍAS y RESTANTE). Lo anterior queda en la bitácora."""
@@ -1804,6 +2127,8 @@ def _leer_log(maximo: int = 300) -> pd.DataFrame:
 
 
 @_con_manejo_apierror
+@_sin_repetir
+@_escritura
 def append_row(datos: dict, categoria: str):
     ws = get_worksheet(categoria)
     if ws is None:
@@ -1820,11 +2145,13 @@ def append_row(datos: dict, categoria: str):
     # categoría que no usa OC o Modelo_Serie no termina con esa columna vacía.
     columnas_a_asegurar = [c for c, v in datos.items() if str(v).strip()]
     headers = _asegurar_columnas(ws, columnas_a_asegurar)
-    _con_reintento(lambda: ws.append_row(_fila_desde_dict(headers, datos), value_input_option="RAW"))
+    _agregar_filas(ws, headers, [_fila_desde_dict(headers, datos)])
     return True, ""
 
 
 @_con_manejo_apierror
+@_sin_repetir
+@_escritura
 def append_rows_bulk(df: pd.DataFrame, categoria: str):
     ws = get_worksheet(categoria)
     if ws is None:
@@ -1856,11 +2183,13 @@ def append_rows_bulk(df: pd.DataFrame, categoria: str):
         datos[COL_ACTUALIZACION] = sello
         datos[COL_ACTUALIZADO_POR] = autor
         filas.append(_fila_desde_dict(headers, datos))
-    _con_reintento(lambda: ws.append_rows(filas, value_input_option="RAW"))
+    _agregar_filas(ws, headers, filas)
     return True, ""
 
 
 @_con_manejo_apierror
+@_sin_repetir
+@_escritura
 def actualizar_embarque(bl_original: str, categoria: str, datos: dict,
                         fila_sugerida=None, sello_esperado: str = "", forzar: bool = False):
     """Edición de un embarque ya cargado. Lee la fila actual para no pisar
@@ -1916,6 +2245,8 @@ def actualizar_embarque(bl_original: str, categoria: str, datos: dict,
 
 
 @_con_manejo_apierror
+@_sin_repetir
+@_escritura
 def marcar_llegada(bl: str, categoria: str, valor: str, fila_sugerida=None, sello_esperado=None):
     """Escribe la respuesta a '¿ya llegó?'.
 
@@ -2035,6 +2366,8 @@ def _validar_orden_flujo(llegada, declaracion, almacen=None):
 
 
 @_con_manejo_apierror
+@_sin_repetir
+@_escritura
 def fijar_fecha_declaracion(bl: str, categoria: str, fecha=None, fila_sugerida=None,
                             sobrescribir: bool = False, sello_esperado=None):
     """Registra la recepción y declaración. Exige que la llegada esté confirmada:
@@ -2086,6 +2419,8 @@ def fijar_fecha_declaracion(bl: str, categoria: str, fecha=None, fila_sugerida=N
 
 
 @_con_manejo_apierror
+@_sin_repetir
+@_escritura
 def avanzar_estado_puerto(bl: str, categoria: str, nueva_etapa: str, fila_sugerida=None,
                           fecha=None, sobrescribir: bool = False, sello_esperado=None):
     """Mueve el embarque a la etapa indicada. Elegir una etapa ANTERIOR deshace
@@ -2106,7 +2441,7 @@ def avanzar_estado_puerto(bl: str, categoria: str, nueva_etapa: str, fila_sugeri
     if error:
         return False, error
     if sello_esperado is not None:
-        headers = _headers(ws.title)
+        headers = _encabezados(ws)
         actual_norm = {_norm_encabezado(k): v for k, v in _leer_fila(ws, fila_num, headers).items()}
         conflicto = _conflicto_sello(actual_norm, sello_esperado)
         if conflicto:
@@ -2131,22 +2466,31 @@ def avanzar_estado_puerto(bl: str, categoria: str, nueva_etapa: str, fila_sugeri
 
 
 @_con_manejo_apierror
-def eliminar_embarque(bl: str, categoria: str, fila_sugerida=None):
+@_sin_repetir
+@_escritura
+def eliminar_embarque(bl: str, categoria: str, fila_sugerida=None, sello_esperado=None):
     ws = get_worksheet(categoria)
     if ws is None:
         return False, f"No existe la pestaña '{categoria}'."
     fila, error = _localizar_fila(ws, bl, fila_sugerida)
     if error:
         return False, error
-    if not _verificar_fila_bl(ws, fila, bl):
+    if sello_esperado is not None:
+        conflicto = _conflicto_sello({_norm_encabezado(k): v for k, v in
+                                      _leer_fila(ws, fila, _encabezados(ws)).items()}, sello_esperado)
+        if conflicto:
+            return False, conflicto
+    if not _borrar_fila_bl(ws, fila, bl):
         return False, "La fila cambió mientras se procesaba; pulsa Actualizar y reintenta."
-    _con_reintento(lambda: ws.delete_rows(fila))
     return True, ""
 
 
 @_con_manejo_apierror
+@_sin_repetir
+@_escritura
 def marcar_como_recibido(bl: str, categoria: str, fila_sugerida=None,
-                         fecha_declaracion=None, fecha_almacen=None, venta_cif=False, enviado_cliente=False):
+                         fecha_declaracion=None, fecha_almacen=None, venta_cif=False, enviado_cliente=False,
+                         sello_esperado=None):
     """Archiva el embarque en 'Recibido (Mes)' y lo saca del tablero activo.
 
     Candado: exige llegada confirmada y fecha de declaración. Si falta la
@@ -2155,7 +2499,10 @@ def marcar_como_recibido(bl: str, categoria: str, fila_sugerida=None,
 
     Aquí se CONGELA la llegada: el ETA vigente en este momento se escribe en
     Fecha_Llegada_Puerto del archivo. Es lo que protege el histórico de que
-    alguien mueva el ETA meses después y cambie los días en puerto ya medidos."""
+    alguien mueva el ETA meses después y cambie los días en puerto ya medidos.
+
+    `sello_esperado` (v5.63): el de la pantalla, como en el resto de las acciones. Con dos parciales del mismo
+    BL, una pantalla vieja podía archivar el que no era."""
     ws_origen = get_worksheet(categoria)
     if ws_origen is None:
         return False, f"No existe la pestaña '{categoria}'."
@@ -2163,9 +2510,12 @@ def marcar_como_recibido(bl: str, categoria: str, fila_sugerida=None,
     if error:
         return False, error
 
-    headers_origen = _headers(ws_origen.title)
+    headers_origen = _encabezados(ws_origen)
     datos = _leer_fila(ws_origen, fila, headers_origen)
     datos_norm = {_norm_encabezado(k): v for k, v in datos.items()}
+    conflicto = _conflicto_sello(datos_norm, sello_esperado)
+    if conflicto:
+        return False, conflicto
 
     if not es_llego_si(datos_norm.get(_norm_encabezado(COL_LLEGO), "")):
         return False, "FALTAN_ETAPAS::" + ETAPA_LLEGADA
@@ -2230,20 +2580,17 @@ def marcar_como_recibido(bl: str, categoria: str, fila_sugerida=None,
         if valor:
             registro[columna] = valor
 
-    respuesta = _con_reintento(lambda: ws_destino.append_row(_fila_desde_dict(headers_destino, registro),
-                                                             value_input_option="RAW"))
+    respuesta = _agregar_filas(ws_destino, headers_destino, [_fila_desde_dict(headers_destino, registro)])
     # Archivar son DOS escrituras (copiar al archivo y borrar del origen). Si la
     # segunda no se puede hacer, se intenta DESHACER la primera: así repetir la
     # acción no deja el embarque dos veces en el histórico (antes el mensaje
     # invitaba a reintentar y cada reintento agregaba otra copia).
     motivo, borrado_intentado = "", False
     try:
-        if not _verificar_fila_bl(ws_origen, fila, bl):
+        if not _borrar_fila_bl(ws_origen, fila, bl):
             motivo = f"la fila {fila} de '{categoria}' cambió mientras se procesaba"
-        else:
-            borrado_intentado = True
-            _con_reintento(lambda: ws_origen.delete_rows(fila))
     except Exception as e:  # noqa: BLE001
+        borrado_intentado = True
         motivo = f"no se pudo borrar la fila {fila} de '{categoria}' ({e})"
     if not motivo:
         return True, ""
@@ -2267,16 +2614,15 @@ def _deshacer_append(ws, respuesta, bl: str) -> bool:
     try:
         rango = str(respuesta["updates"]["updatedRange"]).split("!")[-1]
         fila = int(re.search(r"(\d+)", rango.split(":")[0]).group(1))
-        if fila < 2 or not _verificar_fila_bl(ws, fila, bl):
-            return False
-        _con_reintento(lambda: ws.delete_rows(fila))
-        return True
+        return fila >= 2 and _borrar_fila_bl(ws, fila, bl)
     except Exception:  # noqa: BLE001 - si no se puede deshacer, se avisa arriba
         return False
 
 
 @_con_manejo_apierror
-def quitar_de_recibido(bl: str, categoria_manual: str = None, fila_sugerida=None):
+@_sin_repetir
+@_escritura
+def quitar_de_recibido(bl: str, categoria_manual: str = None, fila_sugerida=None, sello_esperado=None):
     """Reversa de 'Marcar como Recibido': devuelve el embarque a su categoría con
     lo que traía (llegada confirmada, declaración, y las opcionales que tuviera).
 
@@ -2289,8 +2635,11 @@ def quitar_de_recibido(bl: str, categoria_manual: str = None, fila_sugerida=None
     if error:
         return False, error
 
-    headers = _headers(ws_recibido.title)
+    headers = _encabezados(ws_recibido)
     datos_norm = {_norm_encabezado(k): v for k, v in _leer_fila(ws_recibido, fila, headers).items()}
+    conflicto = _conflicto_sello(datos_norm, sello_esperado, "registro")
+    if conflicto:
+        return False, conflicto
 
     categoria = (categoria_manual or datos_norm.get(_norm_encabezado("Categoria_Origen"), "")).strip()
     if categoria not in CATEGORIAS:
@@ -2318,12 +2667,11 @@ def quitar_de_recibido(bl: str, categoria_manual: str = None, fila_sugerida=None
     ok, mensaje = append_row(devuelto, categoria)
     if not ok:
         return False, mensaje or f"No se pudo escribir de vuelta en '{categoria}'."
-    if not _verificar_fila_bl(ws_recibido, fila, bl):
-        return False, (f"El embarque volvió a '{categoria}', pero la fila {fila} de "
-                       f"'{RECIBIDO_SHEET}' cambió mientras se procesaba y NO se borró. "
-                       "Bórralo a mano para que no quede duplicado.")
     try:
-        _con_reintento(lambda: ws_recibido.delete_rows(fila))
+        if not _borrar_fila_bl(ws_recibido, fila, bl):
+            return False, (f"El embarque volvió a '{categoria}', pero la fila {fila} de "
+                           f"'{RECIBIDO_SHEET}' cambió mientras se procesaba y NO se borró. "
+                           "Bórralo a mano para que no quede duplicado.")
     except Exception as e:  # noqa: BLE001
         return False, (f"El embarque volvió a '{categoria}', pero no se pudo borrar de "
                        f"'{RECIBIDO_SHEET}' (fila {fila}): {e}. Bórralo a mano para que no quede duplicado.")
@@ -2331,6 +2679,8 @@ def quitar_de_recibido(bl: str, categoria_manual: str = None, fila_sugerida=None
 
 
 @_con_manejo_apierror
+@_sin_repetir
+@_escritura
 def corregir_fechas_recibido(bl: str, fila_sugerida=None, llegada=None, declaracion=None,
                              almacen=None, sello_esperado=None):
     """Corrige, en 'Recibido (Mes)', las fechas de un embarque ya archivado:
@@ -2407,6 +2757,8 @@ def corregir_fechas_recibido(bl: str, fila_sugerida=None, llegada=None, declarac
 
 
 @_con_manejo_apierror
+@_sin_repetir
+@_escritura
 def normalizar_etas(cambios: list):
     """cambios = [(categoria, fila_sheet, valor_esperado, iso)]. Reescribe los ETA
     en ISO agrupando por pestaña: una llamada por pestaña, no una por celda.
@@ -2450,11 +2802,11 @@ def _buscar_fila_pago(ws, bl: str):
     como un error, porque en tránsito toda fila ya existe de antemano. Aquí
     'no encontrado' es el caso normal la primera vez que se registra un
     expediente, así que se resuelve aparte en vez de forzar ese significado."""
-    headers = _headers(ws.title)
-    columna = _columna_indice(headers, COL_BL)
+    foto = _foto(ws)
+    columna = _columna_indice(foto[0] if foto else [], COL_BL)
     if columna is None:
         return None, False
-    valores = _con_reintento(lambda: ws.col_values(columna)) or []
+    valores = [f[columna - 1] if len(f) >= columna else "" for f in foto]
     objetivo = _norm(bl)
     coincidencias = [i + 1 for i, v in enumerate(valores) if i >= 1 and _norm(v) == objetivo]
     if not coincidencias:
@@ -2559,6 +2911,8 @@ def _obtener_o_crear_ws_pagos():
 
 
 @_con_manejo_apierror
+@_sin_repetir
+@_escritura
 def guardar_pago(bl: str, conceptos: dict, estado: str = None, empresa: str = None, referencia: dict = None,
                  sello_esperado=None, llegada: str = None):
     """Crea o actualiza la fila de Pagos de un BL. `conceptos` trae únicamente
@@ -2599,7 +2953,7 @@ def guardar_pago(bl: str, conceptos: dict, estado: str = None, empresa: str = No
 
     if fila is None:
         nuevo = {COL_BL: bl, **(referencia or {}), **datos}
-        _con_reintento(lambda: ws.append_row(_fila_desde_dict(headers, nuevo), value_input_option="RAW"))
+        _agregar_filas(ws, headers, [_fila_desde_dict(headers, nuevo)])
         return True, ""
 
     combinado = _leer_fila(ws, fila, headers)
@@ -2615,6 +2969,7 @@ def guardar_pago(bl: str, conceptos: dict, estado: str = None, empresa: str = No
 
 
 @_con_manejo_apierror
+@_escritura
 def igualar_llegadas_pagos(cambios: list):
     """Escribe en la columna Llegada de Pagos las fechas de Tránsito que
     difieren (cambios = [(bl, fecha)], ver logica.llegadas_desfasadas). Solo
@@ -2655,6 +3010,8 @@ def igualar_llegadas_pagos(cambios: list):
 
 
 @_con_manejo_apierror
+@_sin_repetir
+@_escritura
 def registrar_sin_mora(bl: str, fecha, sobrescribir: bool = False):
     """Fija la fecha límite saludable de pago, a criterio de Logística. Ya NO
     guarda montos: el total sale en vivo de los conceptos, así que aquí solo
@@ -2687,6 +3044,8 @@ def registrar_sin_mora(bl: str, fecha, sobrescribir: bool = False):
 
 
 @_con_manejo_apierror
+@_sin_repetir
+@_escritura
 def registrar_pago_realizado(bl: str, fecha, extra: dict, sobrescribir: bool = False):
     """Registra que el expediente ya se pagó: la fecha real y el EXTRA pagado
     de más sobre los conceptos originales (por mora, ajuste, etc.) — lo
@@ -2725,6 +3084,8 @@ def registrar_pago_realizado(bl: str, fecha, extra: dict, sobrescribir: bool = F
 
 
 @_con_manejo_apierror
+@_sin_repetir
+@_escritura
 def marcar_estado_pago(bl: str, estado: str):
     """Pendiente/Pagado: campo manual, lo marca Logística a criterio propio."""
     if estado not in (ESTADO_PAGO_PENDIENTE, ESTADO_PAGO_PAGADO):
@@ -2749,6 +3110,8 @@ def marcar_estado_pago(bl: str, estado: str):
 
 
 @_con_manejo_apierror
+@_sin_repetir
+@_escritura
 def fijar_prioridad_pago(bl: str, prioridad):
     """Fija la prioridad de pago de un expediente (entero desde 1,
     donde 1 = pagar primero), o la quita con None (celda vacía). Mismo patrón que
@@ -2797,6 +3160,7 @@ def _empresa_para_pagos(r, es_hist: bool) -> str:
 
 
 @_con_manejo_apierror
+@_escritura
 def sincronizar_pagos_con_transito(activos: pd.DataFrame, historico: pd.DataFrame):
     """Agrega a Pagos, con BL/Descripción/Cantidad/Llegada ya llenos, los
     expedientes de tránsito (activos + histórico) que todavía no tienen fila
@@ -2849,5 +3213,5 @@ def sincronizar_pagos_con_transito(activos: pd.DataFrame, historico: pd.DataFram
             return True, "0 expedientes nuevos: Pagos ya tenía todos los BL de tránsito."
 
         filas = [_fila_desde_dict(headers, n) for n in nuevas]
-        _con_reintento(lambda: ws.append_rows(filas, value_input_option="RAW"))
+        _agregar_filas(ws, headers, filas)
         return True, f"{len(nuevas)} expediente(s) agregado(s) a Pagos desde tránsito."

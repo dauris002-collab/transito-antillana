@@ -12,54 +12,40 @@ import io
 from datetime import timedelta
 
 import pandas as pd
-import plotly.graph_objects as go
 import streamlit as st
 
 from ui_encabezado import encabezado_html, limpiar_filtro, selectbox_sincronizado, valor_previo
 import trazabilidad as tz
+import ui_tablero as tb
 
 from sheets_io import (
     CACHE_TTL, CATEGORIAS, COL_ACTUALIZACION, COL_ACTUALIZADO_POR, COL_BL, COL_CANT,
-    COL_CLIENTE_STOCK, COL_DESC, COL_EE, COL_ETA, COL_LLEGO, COL_MODELO,
+    COL_CLIENTE_STOCK, COL_DESC, COL_EE, COL_EMPRESA_EMBARQUE, COL_ETA, COL_LLEGO, COL_MODELO,
     COL_OC, COL_PAIS, COL_VIA, ETAPAS_PUERTO, INDICE_ETAPA, MESES_ES,
-    MESES_ES_CORTO, NO_ESPECIFICADO, SLA_ETAPA_DEFECTO, VIA_MARITIMA, EMPRESAS_PAGO,
+    MESES_ES_CORTO, VIA_MARITIMA, EMPRESAS_PAGO,
     _norm, _slug_css, avanzar_estado_puerto, columnas_extra, confirmar_llegada,
     eliminar_embarque, es_llego_si, es_numero, fijar_fecha_declaracion, formato_dinero,
     formato_eta, hoy_rd, invalidar_caches, marcar_como_recibido, marcar_no_llego,
-    registrar_log, sla_etapas, actualizar_embarque, parsear_fecha,
+    registrar_log, actualizar_embarque, parsear_fecha,
 )
 from logica import (
-    CATEGORIAS_CON_OC_EE, EMPRESA_SIN_ASIGNAR, ETIQUETA_POR_CONFIRMAR, EST_PROXIMO,
-    EST_PUERTO, EST_RETRASADO, EST_SIN_FECHA, EST_TRANSITO, ETIQUETA_CORTA_ETAPA,
-    ICONO_ALMACEN, ICONO_ETAPA, PALETA_PAISES, SEMANAS_HORIZONTE, STATUS_COLOR,
-    STATUS_ORDER, UMBRAL_PROXIMO,
-    _cumple_filtro_puerto, _en_proceso, _etiquetas_desambiguadas, _etiqueta_mes_eta, _lleno,
-    clave_bl, clave_fila, contar_recibidas_mes, enriquecer, es_aereo,
-    esc, etiqueta_etapa, fechas_flujo_de_fila, formato_corto, lugar_de,
-    ordenar_vista, resumen_atraso_puerto, texto_dias, texto_estado,
+    CATEGORIAS_CON_OC_EE, EMPRESA_SIN_ASIGNAR, EST_PROXIMO,
+    EST_PUERTO, EST_RETRASADO, EST_SIN_FECHA, EST_TRANSITO, ICONO_ALMACEN, ICONO_ETAPA, UMBRAL_PROXIMO,
+    _en_proceso, _etiquetas_desambiguadas, _etiqueta_mes_eta, _lleno,
+    clave_bl, clave_fila, contar_recibidas_mes, empresa_de_embarque, enriquecer, es_aereo,
+    esc, fechas_flujo_de_fila, formato_corto, ordenar_vista, texto_dias, texto_estado,
 )
 
 
 # ---------------------------------------------------------------------------
 # CONFIGURACIÓN GENERAL
 # ---------------------------------------------------------------------------
-VERSION_APP = "5.62"
+VERSION_APP = "6.0"
 
 
 VISTA_EN_PROCESO_PUERTO = "Puerto/Aeropuerto · Estatus"
-DIAS_ROJO_PUERTO = 15   # en «Detenidos»: 15 días o más en puerto/aeropuerto salen en rojo (v5.7)
-
-
-TOPE_PROCESO = 8            # embarques con diagrama visible antes de paginar
-
-
-COLOR_TOTAL = "#17A2B8"
-
-
-COLOR_RECIBIDAS_MES = "#2E7D32"
-
-
-COLOR_ALERTA = "#B45309"
+DIAS_ROJO_PUERTO = 15   # 15 días o más en puerto/aeropuerto salen en rojo (v5.7)
+TOPE_PROCESO = 10       # filas de Puerto a la vista antes de «Ver los N restantes»
 
 
 CUSTOM_CSS = """
@@ -106,9 +92,6 @@ html { -webkit-text-size-adjust: 100%; }
     .block-container, [data-testid="stMainBlockContainer"] { max-width: 130rem !important; }
 }
 
-.nav-rotulo { font-size:0.70rem; text-transform:uppercase; letter-spacing:0.08em;
-              color:#9CA3AF; font-weight:700; margin:0 0 4px 2px; }
-
 /* ---------- Encabezado ---------- */
 .ant-head { text-align:center; margin: 0 0 1.1rem 0; }
 .ant-eyebrow {
@@ -128,82 +111,6 @@ html { -webkit-text-size-adjust: 100%; }
 .ant-dot { width:8px; height:8px; border-radius:50%; background:#22C55E; display:inline-block; }
 .ant-logo { max-height:58px; margin-bottom:0.5rem; }
 
-/* Resumen ejecutivo: una línea que responde "¿cómo vamos hoy?" sin leer nada más */
-.resumen { background:#F8FAFC; border:1px solid var(--ant-borde); border-left:4px solid var(--ant-azul);
-           border-radius:10px; padding:10px 14px; font-size:0.92rem; color:#1F2937; margin-bottom:12px; }
-.resumen b { color:#0C447C; }
-
-/* Panel de confirmación de llegadas */
-.conf-titulo { font-size:0.78rem; text-transform:uppercase; letter-spacing:0.06em;
-               font-weight:800; color:#92400E; background:#FEF7E6;
-               border-left:4px solid #F0B90B; padding:8px 14px; border-radius:8px;
-               margin:6px 0 10px 0; }
-.conf-fila { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:6px 2px; }
-.conf-bl { font-weight:700; color:#111827; font-size:0.92rem; }
-.conf-desc { color:#6B7280; font-size:0.85rem; }
-
-/* ---------- KPIs ---------- */
-.kpi-card { border-radius:14px; padding:14px 18px; min-height:92px; height:100%;
-            display:flex; flex-direction:column; justify-content:center; align-items:center;
-            text-align:center; box-shadow:0 2px 8px rgba(17,24,39,0.12); }
-.kpi-label { font-size:0.70rem; font-weight:700; text-transform:uppercase; letter-spacing:0.06em;
-             color:rgba(255,255,255,0.92); margin-bottom:6px; }
-.kpi-value { font-size:2.0rem; font-weight:800; line-height:1; color:#fff; }
-.kpi-sub { font-size:0.70rem; color:rgba(255,255,255,0.88); margin-top:6px; }
-
-/* ---------- Barras por país (HTML puro: no se mueven en celular) ---------- */
-.paises { margin:4px 0 10px; }
-.pfila { display:grid; grid-template-columns:minmax(72px,26%) 1fr 34px;
-         align-items:center; gap:8px; padding:3px 0; }
-.pnom { font-size:.8rem; color:#374151; overflow:hidden; text-overflow:ellipsis;
-        white-space:nowrap; }
-.pbarra { background:rgba(0,0,0,.06); border-radius:6px; height:14px; overflow:hidden; }
-.pbarra span { display:block; height:100%; border-radius:6px; }
-.pval { font-size:.8rem; font-weight:700; color:#374151; text-align:right; }
-@media (max-width: 640px) {
-  .pfila { grid-template-columns:minmax(64px,34%) 1fr 28px; gap:6px; }
-  .pnom { font-size:.74rem; }
-}
-
-/* ---------- Resumen ejecutivo de puerto/aeropuerto (filtro clicable) ----------
-   El contador vive en el propio botón del filtro (Todos · N, Sin declarar · N)
-   y clicarlo filtra el detalle de abajo: el número no es solo para mirar,
-   también sirve para llegar al embarque. */
-.ejec-detalle { border:1px solid var(--ant-borde); border-radius:10px; overflow:hidden; margin-top:8px; }
-.ejec-detalle .atttl { padding:8px 14px; background:#F9FAFB; border-bottom:1px solid var(--ant-borde);
-                        font-size:0.72rem; text-transform:uppercase; letter-spacing:0.04em;
-                        color:#6B7280; font-weight:700; margin-bottom:0; }
-.ejec-detalle .atfila { padding:7px 14px; }
-@media (max-width: 640px) {
-  .ejec-detalle .atmonto { margin-left:0; }
-}
-
-.atttl { font-size:.72rem; text-transform:uppercase; letter-spacing:.04em;
-         color:#6B7280; margin-bottom:6px; }
-.atfila { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px;
-          padding:5px 0; border-bottom:1px dotted rgba(0,0,0,.08); font-size:.82rem; }
-.atfila:last-child { border-bottom:0; }
-.atbl { font-weight:700; color:#111827; }
-.atoc { font-size:.74rem; color:#4B5563; background:rgba(0,0,0,.05);
-        border-radius:5px; padding:1px 6px; }
-.atoc.atsin { color:#92400E; background:rgba(146,64,14,.10); }
-.atdias { color:#4B5563; }
-.atdias.atdias-rojo { color:#B91C1C; font-weight:700; }
-.atmonto { margin-left:auto; font-weight:700; color:#991B1B; white-space:nowrap;
-           text-align:right; }
-.atresto { color:#6B7280; font-style:italic; }
-
-/* ---------- Chips de resumen por etapa ---------- */
-.chips { display:flex; flex-wrap:wrap; gap:8px; margin:4px 0 10px 0; }
-.chip { display:inline-flex; align-items:center; gap:7px; background:#fff;
-        border:1px solid var(--ant-borde); border-radius:999px; padding:6px 13px;
-        font-size:0.82rem; color:#374151; }
-.chip b { font-size:0.98rem; color:#111827; }
-.chip.on { border-color:#F0B90B; background:#FFFBEB; }
-
-.alerta-fila { display:flex; gap:10px; align-items:baseline; padding:3px 0;
-               font-size:0.87rem; color:#1F2937; flex-wrap:wrap; }
-
 /* ---------- Diagrama de flujo (HTML puro, sin Plotly) ---------- */
 .flujo { display:flex; align-items:flex-start; margin:8px 0 4px 0; }
 .paso { flex:1 1 0; min-width:0; position:relative; display:flex; flex-direction:column;
@@ -220,62 +127,6 @@ html { -webkit-text-size-adjust: 100%; }
 .paso .et { font-size:0.68rem; color:#6B7280; margin-top:6px; line-height:1.2; }
 .paso.actual .et { color:#111827; font-weight:700; }
 .paso .fch { font-size:0.66rem; color:#9CA3AF; }
-.flujo-cabeza { display:flex; justify-content:space-between; align-items:flex-start;
-                gap:10px; flex-wrap:wrap; }
-.flujo-que { color:#1E293B; font-weight:600; font-size:0.86rem; margin-top:2px; }
-.flujo-cli { color:#0F172A; font-weight:600; font-size:0.82rem; }
-.flujo-cli b { color:#64748B; font-weight:700; font-size:0.66rem; text-transform:uppercase;
-               letter-spacing:0.04em; margin-right:4px; }
-.flujo-bl { font-weight:700; color:#111827; }
-.flujo-desc { color:#6B7280; font-size:0.86rem; }
-.contador { display:inline-block; font-size:0.76rem; color:#1E4E8C; background:#EEF5FC; font-weight:600;
-            box-shadow:inset 0 0 0 1px #D3E3F6; border-radius:6px; padding:2px 8px; margin:2px 6px 2px 0; }
-.contador.ojo { background:#FEF3C7; color:#92400E; font-weight:700; }
-.contador.mal { background:#FEE2E2; color:#991B1B; font-weight:800;
-                box-shadow:inset 0 0 0 1px #FCA5A5; }
-.contador.cerrado.ojo { background:#FFFBEB; box-shadow:inset 0 0 0 1px #FCD34D; font-weight:600; }
-.contador.cerrado.mal { background:#FFF; box-shadow:inset 0 0 0 1px #FCA5A5; font-weight:700; }
-.contador.bien { background:#DCFCE7; color:#166534; font-weight:600; }
-.contador.ojo, .contador.bien { box-shadow:none; }
-
-/* ---------- Lista de embarques: UN solo markup ----------
-   Desktop: grid de 7 columnas (se ve como tabla).
-   Celular (<=640px): cada fila se convierte en tarjeta y cada celda
-   muestra su etiqueta vía data-l. Sin duplicar el DOM.            */
-.lista { border:1px solid #E2E8F0; border-radius:14px; overflow:hidden;
-         box-shadow:0 2px 12px rgba(15,23,42,0.07); background:#fff; }
-.fila-head, .fila {
-    display:grid;
-    grid-template-columns: 1.15fr 1.1fr 1.35fr 1.25fr 0.6fr 0.85fr 0.85fr 1.1fr;
-    gap:10px; align-items:center;
-}
-.fila-head { padding:12px 18px; font-size:0.69rem; text-transform:uppercase; letter-spacing:0.05em;
-             font-weight:700; color:#FFFFFF; background:linear-gradient(90deg,#2E86DE,#17A2B8); border-bottom:none; }
-.fila { padding:14px 18px; font-size:0.88rem; color:#1E293B; background:#fff;
-        border-bottom:1px solid #EEF2F6; border-left:4px solid #6B7280; transition:background .15s ease; }
-.fila:hover { background:#F5F9FF; }
-.fila:last-child { border-bottom:none; }
-.c-bl { font-weight:700; color:#0F172A; word-break:break-all; letter-spacing:0.1px; }
-.c-suave { color:#1E293B; font-weight:600; }
-.fila > div[data-l="ETA"] { font-weight:600; color:#0F172A; }
-.fila > div[data-l="Cantidad"], .fila > div[data-l="País"] { font-weight:600; color:#1E293B; }
-/* Empresa como etiqueta de color (una por empresa, tonos suaves) */
-.c-emp { line-height:1; }
-@media (min-width:641px) { .fila-head > div, .fila > div { text-align:center; } }
-.emp { display:inline-block; padding:4px 11px; border-radius:8px; font-size:0.78rem;
-       font-weight:700; line-height:1.25; border:1px solid transparent; }
-.emp-ant { background:#E8F1FC; color:#1D5FA8; border-color:#CFE2F8; }
-.emp-tec { background:#E2F5F2; color:#0F766E; border-color:#C4EBE5; }
-.emp-mot { background:#FCEFD9; color:#9A5B0B; border-color:#F6DDB4; }
-.emp-sin { background:#F3F4F6; color:#6B7280; border:1px dashed #CBD5E1; font-style:italic; font-weight:600; }
-.c-ref { font-weight:500; font-size:0.78rem; color:#64748B;
-         margin-top:2px; letter-spacing:0.2px; }
-.c-suave .c-ref { color:#0F172A; font-weight:600; font-size:0.82rem; }
-.c-ref b { color:#64748B; font-weight:700; font-size:0.66rem; text-transform:uppercase;
-           letter-spacing:0.05em; margin-right:3px; }
-.badge { display:inline-block; padding:3px 11px; border-radius:999px;
-         font-size:0.73rem; font-weight:700; color:#fff; white-space:nowrap; }
-.badge.linea { background:#fff !important; color:#4B5563; border:1px solid var(--ant-borde); }
 
 /* Ficha completa de un embarque */
 .ficha { border:1px solid var(--ant-borde); border-radius:12px; overflow:hidden; background:#fff; }
@@ -285,7 +136,6 @@ html { -webkit-text-size-adjust: 100%; }
 .ficha-k { color:#9CA3AF; font-size:0.72rem; text-transform:uppercase; letter-spacing:0.04em;
            font-weight:700; padding-top:2px; }
 .ficha-v { color:#1F2937; font-weight:600; word-break:break-word; }
-.vacio { padding:26px 18px; text-align:center; color:var(--ant-suave); font-size:0.9rem; background:#fff; }
 
 /* ---------- Selector de sección / categoría ---------- */
 div[data-testid="stButtonGroup"] button {
@@ -304,27 +154,6 @@ div[data-testid="stButtonGroup"] button[aria-checked="true"] p,
 div[data-testid="stButtonGroup"] button[data-testid="stBaseButton-segmented_controlActive"] p,
 div[data-testid="stButtonGroup"] button[kind="segmented_controlActive"] p { color:#0C447C !important; }
 
-/* Filtro por categoría: tono azul suave en reposo y degradado del tablero en la activa */
-.st-key-categoria_activa div[data-testid="stButtonGroup"] button {
-    background:#EEF5FC !important; border:1px solid #D3E3F6 !important;
-    color:#1E4E8C !important; font-weight:600 !important;
-}
-.st-key-categoria_activa div[data-testid="stButtonGroup"] button:hover {
-    background:#DFEBFA !important; border-color:#B9D4F1 !important; color:#0C447C !important;
-}
-.st-key-categoria_activa div[data-testid="stButtonGroup"] button[aria-checked="true"],
-.st-key-categoria_activa div[data-testid="stButtonGroup"] button[data-testid="stBaseButton-segmented_controlActive"],
-.st-key-categoria_activa div[data-testid="stButtonGroup"] button[kind="segmented_controlActive"],
-.st-key-categoria_activa div[data-testid="stButtonGroup"] button[aria-selected="true"] {
-    background:linear-gradient(90deg,#2E86DE,#17A2B8) !important; color:#fff !important;
-    border:1px solid #2E86DE !important; font-weight:700 !important;
-    box-shadow:0 2px 8px rgba(46,134,222,0.28) !important;
-}
-.st-key-categoria_activa div[data-testid="stButtonGroup"] button[aria-checked="true"] p,
-.st-key-categoria_activa div[data-testid="stButtonGroup"] button[data-testid="stBaseButton-segmented_controlActive"] p,
-.st-key-categoria_activa div[data-testid="stButtonGroup"] button[kind="segmented_controlActive"] p,
-.st-key-categoria_activa div[data-testid="stButtonGroup"] button[aria-selected="true"] p { color:#fff !important; }
-
 /* Botones primarios (Entrar, Guardar, Confirmar): azul del tablero */
 button[kind="primary"], button[data-testid="stBaseButton-primary"],
 button[data-testid="stBaseButton-primaryFormSubmit"] {
@@ -338,7 +167,7 @@ button[data-testid="stBaseButton-primaryFormSubmit"]:hover {
 /* Impresión: una hoja limpia para llevar a reunión. */
 @media print {
     [data-testid="stSidebar"], [data-testid="stToolbar"], [data-testid="stHeader"],
-    .stButton, .stDownloadButton, [data-testid="stExpander"], .solo-pantalla,
+    .stButton, .stDownloadButton, [data-testid="stExpander"],
     [data-testid="stTextInput"], [data-testid="stSelectbox"], [data-testid="stAlert"],
     [data-testid="stButtonGroup"], [data-testid="stNumberInput"], [data-testid="stDateInput"],
     [data-testid="stMultiSelect"], [data-testid="stRadio"], [data-testid="stCheckbox"],
@@ -346,19 +175,15 @@ button[data-testid="stBaseButton-primaryFormSubmit"]:hover {
         display:none !important;
     }
     .block-container { padding:0 !important; max-width:100% !important; }
-    .lista { border:1px solid #999; box-shadow:none; }
-    .fila { break-inside:avoid; }
     .flujo { break-inside:avoid; }
-    .badge, .kpi-card, .paso .pt, .pago-chip, .pago-estado, .chip, .contador, .resumen,
-    .stMarkdown div[style*="linear-gradient"] { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    .paso .pt { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
 }
 
 /* ==========================================================================
-   CELULAR (iOS y Android). Tres cosas que rompían la experiencia:
+   CELULAR (iOS y Android). Dos cosas que rompían la experiencia:
    1) Safari hace zoom automático al enfocar un input de menos de 16px.
    2) Los botones de Streamlit quedan por debajo de los 44px que Apple pide
       como área táctil mínima; con dedo grande se falla el clic.
-   3) Cinco columnas de KPI en una pantalla de 380px son ilegibles.
    ========================================================================== */
 @media (max-width: 820px) {
     input, textarea, select,
@@ -375,36 +200,8 @@ button[data-testid="stBaseButton-primaryFormSubmit"]:hover {
 
     .stTextInput input, .stNumberInput input, .stDateInput input,
     div[data-baseweb="select"] > div { min-height:44px !important; }
-
-    div[class*="st-key-kpirow_"] div[data-testid="stHorizontalBlock"],
-    div[class*="st-key-pagokpirow"] div[data-testid="stHorizontalBlock"],
-    div[class*="st-key-bikpirow"] div[data-testid="stHorizontalBlock"] {
-        display:flex !important; flex-direction:row !important; flex-wrap:wrap !important; gap:8px !important;
-    }
-    div[class*="st-key-kpirow_"] div[data-testid="stColumn"],
-    div[class*="st-key-kpirow_"] div[data-testid="column"],
-    div[class*="st-key-pagokpirow"] div[data-testid="stColumn"],
-    div[class*="st-key-pagokpirow"] div[data-testid="column"],
-    div[class*="st-key-bikpirow"] div[data-testid="stColumn"],
-    div[class*="st-key-bikpirow"] div[data-testid="column"] {
-        flex:1 1 calc(50% - 8px) !important; min-width:calc(50% - 8px) !important;
-        width:calc(50% - 8px) !important;
-    }
 }
 @media (max-width: 640px) {
-    .fila-head { display:none; }
-    .lista { border:none; box-shadow:none; background:transparent; }
-    .fila { display:block; border:1px solid var(--ant-borde); border-left-width:5px;
-            border-radius:12px; margin-bottom:10px; padding:13px 16px;
-            box-shadow:0 1px 4px rgba(17,24,39,0.06); }
-    .fila > div { padding:2px 0; }
-    .fila > div[data-l]:not(.c-bl):not(.c-badge)::before {
-        content: attr(data-l) ": "; font-size:0.68rem; text-transform:uppercase;
-        letter-spacing:0.04em; color:#9CA3AF; font-weight:700;
-    }
-    .c-bl { font-size:1.0rem; margin-bottom:2px; }
-    .ant-title { font-size:1.55rem; }
-    .kpi-value { font-size:1.55rem; }
     .ficha-fila { grid-template-columns:1fr; gap:2px; }
 
     .flujo { flex-direction:column; }
@@ -413,10 +210,6 @@ button[data-testid="stBaseButton-primaryFormSubmit"]:hover {
     .paso .et { margin-top:0; font-size:0.84rem; }
     .paso .fch { font-size:0.74rem; }
 }
-@media (min-width:641px) and (max-width:820px) {
-    .fila-head, .fila { gap:6px; padding-left:12px; padding-right:12px; }
-    .badge { font-size:0.68rem; padding:3px 8px; }
-}
 @media (min-width:721px) and (max-width:820px) {
     .stButton button, .stDownloadButton button,
     div[data-testid="stButtonGroup"] button { min-height:44px !important; }
@@ -424,113 +217,15 @@ button[data-testid="stBaseButton-primaryFormSubmit"]:hover {
     div[data-baseweb="select"] > div { min-height:44px !important; }
 }
 @media (max-width:720px) {
-    div[class*="st-key-pagokpi_"] button p:last-of-type { font-size:1.05rem !important; }
     .block-container { padding-left:calc(0.8rem + env(safe-area-inset-left,0px)) !important;
                        padding-right:calc(0.8rem + env(safe-area-inset-right,0px)) !important; }
 }
 @media (max-width:820px) {
     .block-container { padding-top:4rem; }
 }
-.badge { text-shadow:0 1px 2px rgba(0,0,0,0.35); }
 button, a, div[data-testid="stButtonGroup"] button { -webkit-tap-highlight-color:rgba(12,68,124,0.08); }
 </style>
-"""
-
-
-def html_atraso_puerto(df, contexto: str = "") -> None:
-    """Filtro clicable de lo que está parado en puerto/aeropuerto: el contador
-    vive en el propio botón (Todos · N, Sin declarar · N) y clicarlo filtra el
-    detalle de abajo, así el número también sirve para llegar al embarque.
-
-    Ya no muestra dinero. El costo de la demora no se estima con una tarifa por
-    día —varía por naviera, terminal, volumen y espacio— sino que se observa
-    comparando estimado contra pagado, y eso vive en el módulo de Estatus de
-    Pago. Mostrar aquí un peso calculado con una tarifa inventada era peor que
-    no mostrar nada.
-
-    Tampoco queda la pestaña "Atrasados": comparaba los días en puerto contra
-    un umbral fijo, igual para barco y avión, que no correspondía a ningún
-    plazo real. El único corte que este dato sostiene es declarado / sin
-    declarar.
-
-    `contexto` distingue el filtro cuando el mismo bloque aparece en más de una
-    vista: sin esto, el estado de un filtro se pisaría con el de otro."""
-    r = resumen_atraso_puerto(df)
-    if not r["n_puerto"]:
-        return
-
-    clave_estado = f"filtro_puerto_{_slug_css(contexto)}"
-    clave_click = f"filtro_puerto_click_{_slug_css(contexto)}"
-    actual = st.session_state.get(clave_estado, "todos")
-
-    opciones = [
-        ("todos", f'Todos · {r["n_puerto"]}', "#0C447C"),
-        ("sin_declarar", f'Sin declarar · {r["n_sin_declarar"]}', "#B45309"),
-    ]
-
-    slug_ctx = _slug_css(contexto)
-    estilos = "".join(
-        f'.st-key-fpuerto_{slug_ctx}_{op} button {{'
-        f'border:1.5px solid {color} !important; border-radius:999px !important;'
-        f'background:{color if actual == op else "#fff"} !important;'
-        f'font-weight:700 !important;}} '
-        f'.st-key-fpuerto_{slug_ctx}_{op} button p {{'
-        f'color:{"#fff" if actual == op else color} !important;}} '
-        for op, _, color in opciones
-    )
-    st.markdown(f"<style>{estilos}</style>", unsafe_allow_html=True)
-
-    cols = st.columns(len(opciones))
-    for col, (op, etiqueta, _color) in zip(cols, opciones):
-        with col:
-            with st.container(key=f"fpuerto_{slug_ctx}_{op}"):
-                if st.button(etiqueta, key=f"btn_{clave_estado}_{op}", width="stretch"):
-                    st.session_state[clave_estado] = op
-                    st.session_state[clave_click] = True
-                    rerun_fragmento()
-
-    st.caption(f"Promedio: {r['dias_promedio']:.0f} días en puerto/aeropuerto")
-
-    # El detalle se queda oculto hasta que se clickee alguno de los botones de
-    # arriba, aunque sea "Todos": antes se desplegaba de una vez y era la tabla
-    # más larga de la pantalla sin que nadie la hubiera pedido todavía.
-    if not st.session_state.get(clave_click, False):
-        return
-
-    detalle = r["detalle"]
-    if actual == "sin_declarar":
-        detalle = [d for d in detalle if d["sin_declarar"]]
-
-    if not detalle:
-        st.caption("No hay embarques que coincidan con este filtro.")
-        return
-
-    filas = []
-    for d in detalle[:10]:
-        ref = esc(d["bl"]) or "&mdash;"
-        oc = (f' <span class="atoc">OC {esc(d["oc"])}</span>' if d["oc"]
-              else ' <span class="atoc atsin">sin OC</span>')
-        # d["lugar"] sale de la Via_Transporte real de ESA fila (lugar_de en
-        # logica.py): un embarque aéreo dice "aeropuerto" aquí aunque su
-        # Categoria del Sheet no sea "Aéreos", y viceversa.
-        estado = ('<span class="atmonto">Sin declarar</span>' if d["sin_declarar"]
-                  else '<span class="atmonto" style="color:#4B5563;">Declarado</span>')
-        filas.append(
-            f'<div class="atfila">'
-            f'<span class="atbl">{ref}</span>{oc}'
-            f'<span class="atdias{" atdias-rojo" if d["dias"] >= DIAS_ROJO_PUERTO else ""}">'
-            f'{d["dias"]} días en {d["lugar"]}</span>'
-            f'{estado}</div>'
-        )
-    resto = len(detalle) - 10
-    if resto > 0:
-        filas.append(f'<div class="atfila atresto">y {resto} más</div>')
-
-    st.markdown(
-        '<div class="ejec-detalle"><div class="atttl" style="text-align:center;">'
-        'Detenidos en puerto/aeropuerto</div>' + "".join(filas) + "</div>",
-        unsafe_allow_html=True,
-    )
+""" + tb.CSS
 
 
 def rerun_fragmento():
@@ -576,15 +271,6 @@ def encabezado(datos: dict):
     st.markdown(encabezado_html("Estatus de Cargas", "transito", anio, sello), unsafe_allow_html=True)
 
 
-def tarjeta_kpi(label: str, valor, color: str, sub: str = "") -> str:
-    extra = f'<div class="kpi-sub">{esc(sub)}</div>' if sub else ""
-    return (
-        f'<div class="kpi-card" style="background:{color};">'
-        f'<div class="kpi-label">{esc(label)}</div>'
-        f'<div class="kpi-value">{valor}</div>{extra}</div>'
-    )
-
-
 def _rotulo_paso(indice: int, es_aerea: bool = False) -> str:
     """Texto visible de cada paso del flujo: 0 llegada, 1 declaración, 2 almacén.
     Solo cambia lo que se lee en pantalla: ETAPAS_PUERTO, ETAPA_ALMACEN y los
@@ -626,275 +312,50 @@ def html_flujo(fechas: dict, etapa_actual: str, es_aerea: bool = False) -> str:
     return "".join(partes)
 
 
-def html_chips(conteos: dict, resaltar: str = "") -> str:
-    """Resumen por etapa como chips que se acomodan solos. Reemplaza a varios
-    st.metric en fila, que en un celular de 380px quedaban ilegibles."""
-    piezas = ['<div class="chips">']
-    for etapa in ETAPAS_PUERTO:
-        clase = "chip on" if etapa == resaltar else "chip"
-        piezas.append(
-            f'<span class="{clase}">{ICONO_ETAPA[etapa]} '
-            f'{esc(ETIQUETA_CORTA_ETAPA.get(etapa, etapa))} <b>{int(conteos.get(etapa, 0))}</b></span>'
-        )
-    piezas.append("</div>")
-    return "".join(piezas)
+# ---------------------------------------------------------------------------
+# TABLA DE TRÁNSITO
+# ---------------------------------------------------------------------------
+TOPE_LISTA = 10             # filas a la vista antes de «Ver los N restantes»
+SEMANAS_RECIBIDO, SEMANAS_POR_LLEGAR = 8, 10   # ancho de la gráfica «Recibido y por llegar»
+FILTRO_PASADOS = "__pasados__"                 # contenedor «Pasados de tiempo»: no es un estado, es tener alerta
+
+# Estado en pantalla: (texto, clase de color de ui_tablero)
+ESTADO_EN_TABLA = {
+    EST_PUERTO: ("Por confirmar", "tb-ambar"), EST_RETRASADO: ("Retrasado", "tb-rojo"),
+    EST_PROXIMO: ("Llega pronto", "tb-ind"), EST_TRANSITO: ("En tránsito", "tb-azul"),
+    EST_SIN_FECHA: ("Sin fecha", "tb-gris"),
+}
 
 
-def marca(clase: str) -> str:
-    if "mal" in clase:
-        return "⚠ "
-    if "ojo" in clase:
-        return "● "
-    # El ✓ acompaña al verde por la misma razón que el ⚠ acompaña al rojo: esto
-    # se ve en celular y se imprime, y el color solo no alcanza.
-    return "✓ " if "bien" in clase else ""
+def _dato(fila, columna: str) -> str:
+    """Texto de una celda, o "" si no trae nada ("nan" aparece al juntar categorías sin esa columna)."""
+    valor = str(fila.get(columna, "") or "").strip()
+    return "" if valor.upper() in ("N/A", "NA", "NAN", "NONE", "-", "—") else valor
 
 
-def _clase_contador(dias, limite, cerrado: bool = False) -> str:
-    """Gris dentro del plazo, ámbar apenas lo pasa, rojo cuando ya se fue de las
-    manos. Dos niveles y no uno para que el rojo signifique algo: si todo lo
-    vencido sale rojo, en dos semanas nadie lo mira.
-
-    Una etapa cerrada DENTRO del plazo sale en verde: ahí ya hay un veredicto
-    ("esto salió bien") y el gris no lo dice. Mientras la etapa sigue abierta se
-    queda en gris, porque todavía no hay nada que juzgar."""
-    if not es_numero(dias) or not limite:
-        return "contador"
-    if dias <= limite:
-        return "contador bien" if cerrado else "contador"
-    nivel = "mal" if dias > limite * 2 else "ojo"
-    return f"contador {nivel} cerrado" if cerrado else f"contador {nivel}"
+def _rotulo_ver(total: int, tope: int, abierto: bool) -> str:
+    if abierto:
+        return f"Ver solo los primeros {tope}"
+    return "Ver el restante" if total - tope == 1 else f"Ver los {total - tope} restantes"
 
 
-def _chip(clase: str, etiqueta: str, dias) -> str:
-    """Todos los contadores con el mismo formato 'Etiqueta: N días'."""
-    return f'<span class="{clase}">{marca(clase)}{etiqueta}: {texto_dias(dias)}</span>'
+def _plazo(fila) -> tuple:
+    """(texto, clase) de cuánto falta o cuánto lleva pasado el ETA."""
+    if fila.get("ETAFecha") is None or pd.isna(fila.get("ETAFecha")):
+        return "", ""
+    dias = (fila["ETAFecha"] - hoy_rd()).days
+    if dias < 0:
+        return f"{texto_dias(-dias)} tarde", "tb-rojo"
+    return ("hoy" if dias == 0 else "mañana" if dias == 1 else f"en {dias} días"), ""
 
 
-def html_contadores(fila) -> str:
-    """Los contadores operativos de un embarque, en línea."""
-    piezas = []
-    sla = sla_etapas()
-    transito = fila.get("DiasTransito")
-    if es_numero(transito):
-        etiqueta = "Duración del tránsito" if fila.get("F_Puerto") else "En tránsito"
-        piezas.append(_chip("contador", etiqueta, transito))
-    dias_puerto = fila.get("DiasEnPuerto")
-    if es_numero(dias_puerto):
-        # El tiempo total en puerto abarca las dos etapas, así que se compara
-        # contra la suma de sus plazos, no contra el de una sola.
-        lugar = lugar_de(fila.get(COL_VIA, ""))
-        clase = _clase_contador(dias_puerto, sum(v for k, v in sla.items()
-                                                 if k in SLA_ETAPA_DEFECTO))
-        piezas.append(_chip(clase, f"En {lugar}", dias_puerto))
-    declarado = fila.get("F_Declaracion")
-    dias_etapa = fila.get("DiasEnEtapa")
-    if declarado and es_numero(dias_etapa):
-        piezas.append(_chip(_clase_contador(dias_etapa, sla.get("Recepción y declaración")),
-                            "Declarado sin retirar", dias_etapa))
-    return "".join(piezas)
-
-
-def _ref_oc_ee(fila) -> str:
-    """OC y EE son los números con los que el equipo realmente rastrea la carga
-    suelta y la aérea; no verlos en la lista obligaba a abrir cada embarque."""
-    piezas = []
-    for columna in (COL_OC, COL_EE):
-        valor = str(fila.get(columna, "") or "").strip()
-        # "nan" aparece cuando se concatenan categorías cuyas pestañas no tienen
-        # la columna; mostrarlo sería peor que no mostrar nada.
-        if valor and valor.upper() not in ("N/A", "NA", "NAN", "NONE", "-", "—"):
-            piezas.append(f"{columna} {esc(valor)}")
-    return f'<div class="c-ref">{" · ".join(piezas)}</div>' if piezas else ""
-
-
-def _celda_referencia(r) -> str:
-    """La 3ra columna de la lista. Antes elegía UN dato para mostrar (Modelo/
-    Serie si había, si no Cliente/Stock, si no un guion bajo un encabezado
-    genérico 'Referencia' cuando la vista mezclaba categorías) — y eso
-    escondía el dato que no ganaba la elección, aunque estuviera lleno en el
-    Sheet. Ahora se muestran los DOS, siempre, cada uno con su propia
-    etiqueta: si alguno está vacío en esa fila, se ve un guion solo en ese,
-    nunca se oculta la fila entera ni el otro dato."""
-    modelo = str(r.get(COL_MODELO, "") or "").strip()
-    cliente = str(r.get(COL_CLIENTE_STOCK, "") or "").strip()
-    return (
-        '<div class="c-suave">'
-        f'<div class="c-ref"><b>Modelo/Serie:</b> {esc(modelo) if modelo else "—"}</div>'
-        f'<div class="c-ref"><b>Cliente:</b> {esc(cliente) if cliente else "—"}</div>'
-        "</div>"
-    )
-
-
-def render_lista(df: pd.DataFrame):
-    """Un solo bloque HTML: tabla en desktop, tarjetas en celular (lo decide el CSS)."""
-    if df.empty:
-        st.markdown('<div class="lista"><div class="vacio">No hay embarques que coincidan con el filtro.</div></div>',
-                    unsafe_allow_html=True)
-        return
-
-    partes = [
-        '<div class="lista"><div class="fila-head">'
-        "<div>Empresa</div><div>BL</div><div>Descripción</div><div>Modelo/Serie · Cliente</div><div>Cant.</div>"
-        "<div>País</div><div>ETA</div><div>Estado</div></div>"
-    ]
-    for _, r in df.iterrows():
-        color = STATUS_COLOR.get(r["EstadoTexto"], "#6B7280")
-        etapa = str(r.get("EtapaActual", "")).strip()
-        etiqueta = texto_estado(r["EstadoTexto"], r["DiasRel"], r.get(COL_VIA, ""),
-                                sin_confirmar=not etapa)
-        badge_etapa = ""
-        if etapa:
-            icono = "✈️" if (etapa == ETAPAS_PUERTO[0] and es_aereo(r.get(COL_VIA, ""))) \
-                else ICONO_ETAPA[etapa]
-            badge_etapa = (f'<span class="badge linea">{icono} '
-                           f'{esc(etiqueta_etapa(etapa, r.get(COL_VIA, "")))}</span>')
-        alerta = str(r.get("Alerta", "") or "").strip()
-        badge_alerta = f'<span class="badge" style="background:{COLOR_ALERTA};">⚠ {esc(alerta)}</span>' if alerta else ""
-        if r.get("BLRepetido"):
-            badge_alerta += ('<span class="badge" style="background:#7C3AED;" '
-                             'title="Este BL aparece en más de una fila">⧉ BL repetido</span>')
-        empresa = str(r.get("EmpresaTransito", "") or "").strip() or EMPRESA_SIN_ASIGNAR
-        clase_emp = dict(zip(EMPRESAS_PAGO, ("emp-ant", "emp-tec", "emp-mot"))).get(empresa, "emp-sin")
-        partes.append(
-            f'<div class="fila" style="border-left-color:{color};">'
-            f'<div class="c-emp" data-l="Empresa"><span class="emp {clase_emp}">{esc(empresa)}</span></div>'
-            f'<div class="c-bl" data-l="BL">{esc(r[COL_BL]) if str(r[COL_BL]).strip() else "(sin BL)"}'
-            f'{_ref_oc_ee(r)}</div>'
-            f'<div class="c-suave" data-l="Descripción">{esc(r[COL_DESC])}</div>'
-            f'{_celda_referencia(r)}'
-            f'<div data-l="Cantidad">{esc(r[COL_CANT])}</div>'
-            f'<div data-l="País">{esc(r[COL_PAIS])}</div>'
-            f'<div data-l="ETA">{esc(formato_eta(r[COL_ETA]))}</div>'
-            f'<div class="c-badge" data-l="Estado">'
-            f'<span class="badge" style="background:{color};">{esc(etiqueta)}</span> '
-            f'{badge_etapa} {badge_alerta}</div>'
-            f"</div>"
-        )
-    partes.append("</div>")
-    st.markdown("".join(partes), unsafe_allow_html=True)
-
-
-# cache_resource y no cache_data (v5.35): cache_data re-crea y re-valida la figura en cada lectura; nadie
-# la modifica después de leerla, así que no hace falta copia.
-@st.cache_resource(ttl=CACHE_TTL, show_spinner=False)
-def _figura_linea_tiempo(df: pd.DataFrame) -> go.Figure:
-    """Arma la figura (sin dibujarla) — cacheada porque no depende de los
-    filtros de más abajo (buscador, país, etapa, orden): usa el df completo de
-    la categoría, así que antes se reconstruía en cada tecla del buscador sin
-    necesidad. Misma ventana de 45s que el resto del tablero."""
-    hoy = hoy_rd()
-    inicio_semana = hoy - timedelta(days=hoy.weekday())
-    etiquetas, valores, colores = [], [], []
-
-    retrasados = int((df["EstadoTexto"] == EST_RETRASADO).sum())
-    if retrasados:
-        etiquetas.append("Retrasados")
-        valores.append(retrasados)
-        colores.append(STATUS_COLOR[EST_RETRASADO])
-
-    vencidos = int((df["EstadoTexto"] == EST_PUERTO).sum())
-    if vencidos:
-        etiquetas.append("Por confirmar")
-        valores.append(vencidos)
-        colores.append(STATUS_COLOR[EST_PUERTO])
-
-    con_fecha = df[df["ETAFecha"].notna() & ~df["EstadoTexto"].isin([EST_PUERTO, EST_RETRASADO])]
-    for i in range(SEMANAS_HORIZONTE):
-        desde = inicio_semana + timedelta(weeks=i)
-        hasta = desde + timedelta(days=6)
-        n = int(sum(1 for f in con_fecha["ETAFecha"] if desde <= f <= hasta))
-        if i == 0:
-            etiqueta = "Esta semana"
-        elif i == 1:
-            etiqueta = "Próxima semana"
-        else:
-            etiqueta = f"{desde.day} {MESES_ES_CORTO[desde.month]}"
-        etiquetas.append(etiqueta)
-        valores.append(n)
-        colores.append(STATUS_COLOR[EST_PROXIMO] if i == 0 else STATUS_COLOR[EST_TRANSITO])
-
-    lejanos = int(sum(1 for f in con_fecha["ETAFecha"]
-                      if f > inicio_semana + timedelta(weeks=SEMANAS_HORIZONTE) - timedelta(days=1)))
-    if lejanos:
-        etiquetas.append(f"+{SEMANAS_HORIZONTE} sem")
-        valores.append(lejanos)
-        colores.append("#9CA3AF")
-
-    fig = go.Figure(
-        data=[go.Bar(x=etiquetas, y=valores, marker=dict(color=colores),
-                     text=[v if v else "" for v in valores], textposition="outside",
-                     hovertemplate="%{x}: %{y} embarque(s)<extra></extra>")]
-    )
-    fig.update_layout(
-        margin=dict(t=18, b=10, l=10, r=10), height=260,
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(color="#374151", size=11), showlegend=False,
-        xaxis=dict(showgrid=False, title=""),
-        yaxis=dict(showgrid=True, gridcolor="#F3F4F6", showticklabels=False, title=""),
-        bargap=0.35, dragmode=False,
-    )
-    return fig
-
-
-def grafico_linea_tiempo(df: pd.DataFrame, key: str):
-    """Qué viene encima, semana por semana. Responde la pregunta que un gerente
-    hace de verdad ('¿qué me llega en las próximas semanas?')."""
-    fig = _figura_linea_tiempo(df)
-    st.plotly_chart(fig, width="stretch",
-                    config={"displayModeBar": False, "staticPlot": True, "responsive": True},
-                    key=f"tl_{key}")
-
-
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
-def _html_paises(df: pd.DataFrame) -> str:
-    """Arma el HTML de las barras por país — cacheado por la misma razón que
-    la gráfica de llegadas: no depende de los filtros de más abajo. Cadena
-    vacía cuando no hay nada que mostrar, para no complicarle la vida al
-    llamador con un None."""
-    if COL_PAIS not in df.columns or df.empty:
-        return ""
-    serie = df[COL_PAIS].replace("", NO_ESPECIFICADO).value_counts()
-    if serie.empty:
-        return ""
-    tope = int(serie.max()) or 1
-    piezas = ['<div class="paises"><div class="atttl">Por país de origen</div>']
-    for i, (pais, n) in enumerate(serie.items()):
-        ancho = max(4.0, (int(n) / tope) * 100.0)
-        color = PALETA_PAISES[i % len(PALETA_PAISES)]
-        piezas.append(
-            f'<div class="pfila"><div class="pnom">{esc(str(pais))}</div>'
-            f'<div class="pbarra"><span style="width:{ancho:.1f}%;background:{color}"></span></div>'
-            f'<div class="pval">{int(n)}</div></div>'
-        )
-    piezas.append("</div>")
-    return "".join(piezas)
-
-
-def grafico_paises(df: pd.DataFrame, key: str):
-    """Barras por país en HTML/CSS, no en Plotly.
-
-    Plotly recalcula el ancho del eje según el largo de las etiquetas y lo vuelve
-    a hacer en cada redibujado: en celular eso es lo que hacía que las barras se
-    movieran solas al girar el teléfono o al abrir el teclado. Estas barras miden
-    en porcentaje del ancho disponible, así que no dependen del texto ni de
-    JavaScript, y se imprimen bien."""
-    html = _html_paises(df)
-    if html:
-        st.markdown(html, unsafe_allow_html=True)
-
-
-def _ficha_embarque(fila):
-    """Todos los campos del embarque, incluidas las columnas que alguien haya
+def _html_ficha(fila, extras: list) -> str:
+    """Todos los campos del embarque, incluidas las columnas (`extras`) que alguien haya
     agregado en el Sheet y que la app no gestiona."""
     categoria = fila["Categoria"]
     via = str(fila.get(COL_VIA, "") or "").strip()
-    es_aerea = es_aereo(via)
-    campos = [
-        ("BL", fila[COL_BL]),
-        ("Descripción", fila[COL_DESC]),
-    ]
-    if str(fila.get(COL_MODELO, "")).strip():
+    campos = [("BL", fila[COL_BL]), ("Descripción", fila[COL_DESC])]
+    if _dato(fila, COL_MODELO):
         campos.append(("Modelo / Serie", fila[COL_MODELO]))
     campos += [
         ("Cantidad", fila[COL_CANT]),
@@ -903,59 +364,221 @@ def _ficha_embarque(fila):
         ("Empresa", fila.get("EmpresaTransito", "") or EMPRESA_SIN_ASIGNAR),
         ("Vía", via or VIA_MARITIMA),
         ("ETA", formato_eta(fila[COL_ETA])),
-        ("Estado", texto_estado(fila["EstadoTexto"], fila["DiasRel"], via,
-                                sin_confirmar=not str(fila.get("EtapaActual", "")).strip())),
+        ("Estado", texto_estado(fila["EstadoTexto"], fila["DiasRel"], via, sin_confirmar=True)),
     ]
-    if categoria in CATEGORIAS_CON_OC_EE:
-        if str(fila.get(COL_OC, "")).strip():
-            campos.append(("OC", fila[COL_OC]))
-        if str(fila.get(COL_EE, "")).strip():
-            campos.append(("EE", fila[COL_EE]))
-    if str(fila.get(COL_CLIENTE_STOCK, "")).strip():
+    for columna in (COL_OC, COL_EE):
+        if categoria in CATEGORIAS_CON_OC_EE and _dato(fila, columna):
+            campos.append((columna, fila[columna]))
+    if _dato(fila, COL_CLIENTE_STOCK):
         campos.append(("Cliente / Stock", fila[COL_CLIENTE_STOCK]))
     if fila.get("F_Salida"):
         campos.append(("Fecha de salida", formato_eta(fila["F_Salida"])))
     if es_numero(fila.get("DiasTransito")):
-        etiqueta = "Duración del tránsito" if fila.get("F_Puerto") else "En tránsito"
-        campos.append((etiqueta, texto_dias(fila["DiasTransito"])))
-
-    llego = str(fila.get(COL_LLEGO, "") or "").strip()
-    campos.append(("¿Llegó?", llego or "Sin revisar"))
-
-    etapa = str(fila.get("EtapaActual", "")).strip()
-    if etapa:
-        etiqueta_actual = "Llegada al aeropuerto" if (es_aerea and etapa == ETAPAS_PUERTO[0]) else etapa
-        campos.append(("Etapa actual", etiqueta_actual))
-        fechas = fechas_flujo_de_fila(fila)
-        rotulos = {
-            "Llegada a puerto": "Llegada al aeropuerto" if es_aerea else "Llegada a puerto",
-            "Recepción y declaración": "Declaración",
-        }
-        for nombre_etapa, fecha in fechas.items():
-            if fecha:
-                campos.append((rotulos[nombre_etapa], formato_eta(fecha)))
-        if es_numero(fila.get("DiasEnPuerto")):
-            campos.append((f"En {lugar_de(via)}", texto_dias(fila["DiasEnPuerto"])))
+        campos.append(("En tránsito", texto_dias(fila["DiasTransito"])))
+    campos.append(("¿Llegó?", str(fila.get(COL_LLEGO, "") or "").strip() or "Sin revisar"))
     if str(fila.get("Alerta", "") or "").strip():
-        campos.append(("⚠ Atención", fila["Alerta"]))
-
-    for extra in columnas_extra(fila.to_frame().T):
+        campos.append(("Atención", fila["Alerta"]))
+    for extra in extras:
         campos.append((extra.replace("_", " "), fila[extra]))
     if str(fila.get(COL_ACTUALIZACION, "")).strip():
         autor = str(fila.get(COL_ACTUALIZADO_POR, "")).strip()
-        campos.append(("Última actualización",
-                       f"{fila[COL_ACTUALIZACION]}" + (f" · {autor}" if autor else "")))
+        campos.append(("Última actualización", f"{fila[COL_ACTUALIZACION]}" + (f" · {autor}" if autor else "")))
     campos.append(("Fila en el Sheet", fila.get("FilaSheet", "—")))
+    return '<div class="ficha">' + "".join(
+        f'<div class="ficha-fila"><div class="ficha-k">{esc(k)}</div><div class="ficha-v">{esc(v)}</div></div>'
+        for k, v in campos) + "</div>"
 
-    filas_html = "".join(
-        f'<div class="ficha-fila"><div class="ficha-k">{esc(k)}</div>'
-        f'<div class="ficha-v">{esc(v)}</div></div>'
-        for k, v in campos
-    )
-    st.markdown(f'<div class="ficha">{filas_html}</div>', unsafe_allow_html=True)
-    if etapa:
-        st.markdown(html_flujo(fechas_flujo_de_fila(fila), etapa, es_aerea=es_aerea),
-                    unsafe_allow_html=True)
+
+def _html_fila_transito(fila, extras: list, abierta: bool = False) -> str:
+    """Una fila de la tabla: los campos de siempre y, al abrirla, el resto."""
+    bl, desc = _dato(fila, COL_BL) or "(sin BL)", _dato(fila, COL_DESC)
+    referencias = " · ".join(f"{c} {_dato(fila, c)}" for c in (COL_OC, COL_EE) if _dato(fila, c))
+    modelo, cliente = _dato(fila, COL_MODELO), _dato(fila, COL_CLIENTE_STOCK)
+    cantidad, pais = _dato(fila, COL_CANT), _dato(fila, COL_PAIS)
+    empresa = str(fila.get("EmpresaTransito", "") or "").strip() or EMPRESA_SIN_ASIGNAR
+    estado, color = ESTADO_EN_TABLA.get(fila["EstadoTexto"], (fila["EstadoTexto"], ""))
+    plazo, color_plazo = _plazo(fila)
+    eta = formato_eta(fila[COL_ETA])
+    via = _dato(fila, COL_VIA) or VIA_MARITIMA
+    repetido = (f'<small class="tb-rojo" title="Este BL aparece en más de una fila">BL repetido, fila '
+                f'{esc(fila.get("FilaSheet", "?"))}</small>' if fila.get("BLRepetido") else "")
+    junto = ", ".join(t for t in (modelo, cliente) if t)
+    chico = lambda t, c="": f'<small class="{c}">{esc(t)}</small>' if t else ""   # noqa: E731
+    # esc() convierte lo vacío en «—»; en la tabla un dato que no se llenó queda en blanco.
+    celdas = [
+        esc(empresa),
+        f'<b class="tb-n">{esc(bl)}</b>{chico(referencias)}{repetido}',
+        f"<b>{esc(desc)}</b>{chico(junto, 'tb-cq')}",
+        (f"{esc(modelo) if modelo else ''}{chico(cliente)}", "tb-dq"),
+        (esc(cantidad) if cantidad else "", "tb-n"),
+        esc(pais) if pais else "",
+        (f"{esc(eta)}{chico(plazo, color_plazo)}", "tb-n"),
+        f'<span class="{color}">{esc(estado)}</span>',
+    ]
+    movil = [
+        (f'<b class="tb-n">{esc(bl)}</b>', f'<span class="{color}">{esc(estado)}</span>'),
+        (f"<b>{esc(desc)}</b>", ""),
+        (f'<span class="tb-gris">{esc(empresa)}</span>', f'<span class="tb-gris">{esc(pais)}</span>' if pais else ""),
+        (f'<span class="tb-gris">ETA {esc(eta)}</span>', f'<span class="{color_plazo or "tb-gris"}">{esc(plazo)}</span>' if plazo else ""),
+    ]
+    dias_transito = fila.get("DiasTransito")
+    detalle = tb.datos_fila([
+        ("OC y EE", referencias, True), ("Modelo o serie", modelo, True), ("Cliente", cliente, True),
+        ("Cantidad", cantidad, True),
+        ("Categoría", fila["Categoria"]), ("Vía", via),
+        ("Fecha de salida", formato_eta(fila["F_Salida"]) if fila.get("F_Salida") else ""),
+        ("En tránsito", texto_dias(dias_transito) if es_numero(dias_transito) else ""),
+    ])
+    aviso = str(fila.get("Alerta", "") or "").strip()
+    return tb.html_fila("tb-gT", celdas, movil,
+                        f'<div class="tb-det">{detalle}'
+                        + (f'<div class="tb-aviso">{esc(aviso)}</div>' if aviso else "")
+                        + f'<details class="tb-ficha"><summary>Ver ficha completa</summary>{_html_ficha(fila, extras)}</details></div>',
+                        abierta)
+
+
+COLUMNAS_TRANSITO = ["Empresa", "BL y OC", "Descripción", ("Modelo y cliente", "tb-dq"), "Cant.", "País", "ETA", "Estado"]
+
+
+def _tabla_transito(df: pd.DataFrame, tab_key: str, es_admin: bool):
+    """La tabla de embarques. El administrador tiene además Editar y Eliminar dentro de cada fila abierta."""
+    clave = _slug_css(tab_key)
+    with st.container(key=f"tbl_{clave}", gap=None):
+        encabezado_html_ = tb.encabezado_tabla("tb-gT", COLUMNAS_TRANSITO)
+        if df.empty:
+            st.markdown(encabezado_html_ + '<div class="tb-vacio">No hay embarques que coincidan con el filtro.</div>',
+                        unsafe_allow_html=True)
+            return
+        ver_todos = st.session_state.get(f"ver_lista_{tab_key}", False)
+        visibles = df if ver_todos else df.head(TOPE_LISTA)
+        extras = columnas_extra(df)
+        if not es_admin:
+            st.markdown(encabezado_html_ + "".join(_html_fila_transito(r, extras) for _, r in visibles.iterrows()),
+                        unsafe_allow_html=True)
+            return
+        st.markdown(encabezado_html_, unsafe_allow_html=True)
+        por_borrar = st.session_state.get(f"borrar_fila_{tab_key}")
+        for _, r in visibles.iterrows():
+            bl, categoria = str(r[COL_BL]).strip(), r["Categoria"]
+            clave_f = clave_fila("lst", tab_key, categoria, bl or "sin_bl", r.get("FilaSheet", ""))
+            borrando = bool(por_borrar) and por_borrar[0] == clave_f
+            with tb.fila_con_acciones(clave_f, _html_fila_transito(r, extras, borrando)):
+                if not bl:
+                    st.caption("Sin BL: no se puede gestionar desde aquí.")
+                    continue
+                if borrando:
+                    _confirmar_eliminacion(por_borrar[1:], f"borrar_fila_{tab_key}", clave_f)
+                    continue
+                if st.button("Editar o cambiar ETA", key=f"lst_edit_{clave_f}", type="primary"):
+                    st.session_state["editar_bl"] = bl
+                    st.session_state["editar_fila"] = r.get("FilaSheet")
+                    st.session_state["seccion"] = "Editar"
+                    st.rerun()
+                with st.container(key=f"tblnk_{clave_f}", width="content"):
+                    if st.button("Eliminar", key=f"lst_borrar_{clave_f}"):
+                        st.session_state[f"borrar_fila_{tab_key}"] = (clave_f, bl, categoria, r.get("FilaSheet"),
+                                                                      r.get(COL_ACTUALIZACION))
+                        rerun_fragmento()
+
+
+def _confirmar_eliminacion(pendiente, clave_estado: str, clave: str):
+    """Segundo paso de Eliminar: el primer clic solo pregunta."""
+    bl, categoria, n_fila, sello = pendiente
+    st.warning(f"¿Eliminar definitivamente el BL {bl} (fila {n_fila} de {categoria})? "
+               "No se puede deshacer. Si el embarque llegó, confirma la recepción en almacén para "
+               "conservarlo en el histórico.")
+    si = st.button("Sí, eliminar", key=f"si_del_{clave}", type="primary")
+    no = st.button("Cancelar", key=f"no_del_{clave}")
+    if si:
+        ok, mensaje = eliminar_embarque(bl, categoria, fila_sugerida=n_fila, sello_esperado=sello)
+        st.session_state.pop(clave_estado, None)
+        if ok:
+            registrar_log("Eliminado", bl, categoria, f"fila {n_fila}")
+            invalidar_caches()
+            st.rerun()
+        else:
+            st.error(mensaje)
+    if no:
+        st.session_state.pop(clave_estado, None)
+        rerun_fragmento()
+
+
+# ---------------------------------------------------------------------------
+# GRÁFICA «RECIBIDO Y POR LLEGAR»
+# ---------------------------------------------------------------------------
+@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+def _recibidos_recientes(historico: pd.DataFrame, hoy) -> pd.DataFrame:
+    """Lo recibido en las últimas SEMANAS_RECIBIDO semanas, con lo que necesitan los filtros de Tránsito.
+    Semana 0 = la más vieja; la última termina hoy."""
+    filas = []
+    for r in historico.to_dict("records"):
+        f = parsear_fecha(r.get("Fecha_Recibido", ""))
+        dias = (hoy - f).days if f else -1
+        if not 0 <= dias < SEMANAS_RECIBIDO * 7:
+            continue
+        categoria = str(r.get("Categoria_Origen", "") or "").strip()
+        filas.append({
+            "Semana": SEMANAS_RECIBIDO - 1 - max(dias - 1, 0) // 7, COL_DESC: str(r.get(COL_DESC, "") or "").strip(),
+            COL_PAIS: str(r.get(COL_PAIS, "") or "").strip(),
+            "EmpresaTransito": empresa_de_embarque(categoria, r.get(COL_EMPRESA_EMBARQUE, "")),
+            "Buscar": _norm(" ".join(str(r.get(c, "") or "") for c in (COL_BL, COL_DESC, COL_MODELO, COL_PAIS, COL_CLIENTE_STOCK))),
+        })
+    return pd.DataFrame(filas, columns=["Semana", COL_DESC, COL_PAIS, "EmpresaTransito", "Buscar"])
+
+
+def _semana_por_llegar(f, hoy):
+    """0 = de hoy a dentro de 6 días. La última semana junta todo lo que llega después. None si ya venció."""
+    if f is None or pd.isna(f) or f < hoy:
+        return None
+    return min((f - hoy).days // 7, SEMANAS_POR_LLEGAR - 1)
+
+
+def _grafica_semanas(recibidos: pd.DataFrame, por_llegar: pd.DataFrame, clave: str, elegida):
+    """Curva de lo recibido (verde) y lo que viene (azul), por semana. Devuelve la semana tocada."""
+    hoy = hoy_rd()
+    n_total = SEMANAS_RECIBIDO + SEMANAS_POR_LLEGAR
+    semanas = [_semana_por_llegar(f, hoy) for f in por_llegar["ETAFecha"]]
+    futuras = [s for s in semanas if s is not None]
+    conteo = [int((recibidos["Semana"] == i).sum()) for i in range(SEMANAS_RECIBIDO)]
+    conteo += [futuras.count(i) for i in range(SEMANAS_POR_LLEGAR)]
+    if sum(conteo) < 2:
+        return None
+    # Las semanas pasadas terminan ayer (la última incluye hoy); las que vienen empiezan hoy.
+    inicio = [hoy + timedelta(days=7 * (i - SEMANAS_RECIBIDO)) for i in range(n_total)]
+    limite = hoy + timedelta(days=7 * SEMANAS_POR_LLEGAR)
+    hay_despues = any(f is not None and not pd.isna(f) and f >= limite for f in por_llegar["ETAFecha"])
+    puntos = []
+    for i, f in enumerate(inicio):
+        nuevo_mes = i == 0 or f.month != inicio[i - 1].month
+        puntos.append({"n": conteo[i], "eje": f"{f.day}+" if hay_despues and i == n_total - 1 else f.day,
+                       "sub": MESES_ES_CORTO[f.month] if nuevo_mes else ""})
+
+    cuantos = lambda n: f"{n} embarque{'' if n == 1 else 's'}"   # noqa: E731
+    if elegida is None:
+        aire = sum(1 for s, v in zip(semanas, por_llegar.get(COL_VIA, [""] * len(por_llegar))) if s is not None and es_aereo(v))
+        detalle = f"Por semana. Lo que viene: {len(futuras) - aire} por mar y {aire} por aire"
+    else:
+        f = inicio[elegida]
+        desde = f"Desde el {f.day} {MESES_ES_CORTO[f.month]}" if hay_despues and elegida == n_total - 1 \
+            else f"Semana del {f.day} {MESES_ES_CORTO[f.month]}"
+        if elegida < SEMANAS_RECIBIDO:
+            nombres = list(dict.fromkeys(recibidos.loc[recibidos["Semana"] == elegida, COL_DESC]))
+            verbo = "recibido" if conteo[elegida] == 1 else "recibidos"
+        else:
+            nombres = list(dict.fromkeys(d for d, s in zip(por_llegar[COL_DESC], semanas) if s == elegida - SEMANAS_RECIBIDO))
+            verbo = "por llegar"
+        lista = ", ".join(nombres[:3]) + (f" y {len(nombres) - 3} más" if len(nombres) > 3 else "")
+        detalle = f"{desde}, {cuantos(conteo[elegida])} {verbo}" + (f": {lista}" if lista else "")
+
+    corte = SEMANAS_RECIBIDO / n_total * 100
+    n_rec = sum(conteo[:SEMANAS_RECIBIDO])
+    extra = (tb.zona(f"Recibido {n_rec}", tb.VERDE_LINEA, 0, corte)
+             + tb.zona(f"Por llegar {len(futuras)}", tb.AZUL, corte, 100 - corte) + tb.marca_hoy(corte))
+    html = tb.html_curva(clave, puntos, [(0, SEMANAS_RECIBIDO, tb.VERDE_LINEA, tb.VERDE_LINEA),
+                                         (SEMANAS_RECIBIDO, n_total, tb.AZUL, tb.TURQUESA)], elegida, extra)
+    return tb.curva(clave, tb.titulo("Recibido y por llegar", detalle), html, list(range(n_total)),
+                    lambda i: (f"Semana del {inicio[i].day} {MESES_ES_CORTO[inicio[i].month]}: {cuantos(conteo[i])} "
+                               + ("recibidos" if i < SEMANAS_RECIBIDO else "por llegar")))
 
 
 # ---------------------------------------------------------------------------
@@ -982,37 +605,6 @@ def selector_horizontal(label: str, opciones: list, key: str, default=None, form
     return elegido or (default or opciones[0])
 
 
-def _resumen_ejecutivo(df: pd.DataFrame, recibidas_mes: int) -> str:
-    """Una línea que contesta '¿cómo vamos hoy?' sin obligar a leer el tablero
-    entero. Es lo primero que ve el presidente al abrir desde el celular."""
-    hoy = hoy_rd()
-    fin_semana = hoy + timedelta(days=(6 - hoy.weekday()))
-    esta_semana = int(sum(1 for f in df["ETAFecha"] if f and hoy <= f <= fin_semana))
-    por_confirmar = int(((df["EstadoTexto"] == EST_PUERTO) &
-                         (df["EtapaActual"].astype(str).str.strip() == "")).sum())
-    retrasados = int((df["EstadoTexto"] == EST_RETRASADO).sum())
-    en_puerto = len(_en_proceso(df))
-    trabados = int((df["Alerta"].astype(str).str.strip() != "").sum())
-
-    # No se repite aquí el total de embarques: ya es el KPI "Total en tránsito".
-    piezas = []
-    if esta_semana:
-        piezas.append(f"<b>{esta_semana}</b> con llegada esta semana")
-    if en_puerto:
-        piezas.append(f"<b>{en_puerto}</b> en proceso en puerto")
-    if por_confirmar:
-        piezas.append(f"<b>{por_confirmar}</b> por confirmar llegada")
-    if retrasados:
-        piezas.append(f"<b>{retrasados}</b> retrasados")
-    if trabados:
-        piezas.append(f"<b>{trabados}</b> pasados de tiempo en su etapa")
-    if recibidas_mes:
-        piezas.append(f"<b>{recibidas_mes}</b> recibidos en {MESES_ES[hoy.month].lower()}")
-    if not piezas:
-        return ""
-    return f'<div class="resumen">{" · ".join(piezas)}.</div>'
-
-
 def _archivar(fila, clave: str, df=None):
     """Indicación en «Acciones sobre un embarque» de dónde se pasa a almacén.
 
@@ -1029,16 +621,13 @@ def _archivar(fila, clave: str, df=None):
                    f"declaración y la recepción en almacén en «{VISTA_EN_PROCESO_PUERTO}».")
 
 
-def _paso_declaracion(fila, clave: str, bl: str, categoria: str, compacto: bool = False, salida=st):
-    """Paso azul 'Declaración': la fecha va junto al botón, en el mismo renglón.
-    Dentro de un form, cambiar la fecha no recarga la pantalla: solo el botón escribe.
-    `compacto` es la fila de la tarjeta de trazabilidad; `salida` es dónde se pinta un error."""
-    with st.form(f"form_decl_{clave}", border=False):
-        c1, c2 = st.columns([1.1, 2.6] if compacto else [1, 1.6], vertical_alignment="bottom")
-        fecha = c1.date_input("Fecha de declaración", value=hoy_rd(), format="DD/MM/YYYY",
-                              key=f"fdecl_{clave}")
-        icono = "" if compacto else f"{ICONO_ETAPA['Recepción y declaración']} "
-        enviar = c2.form_submit_button(f"{icono}Confirmar declaración", type="primary", width="stretch")
+def _paso_declaracion(fila, clave: str, bl: str, categoria: str, salida=st):
+    """Paso 'Declaración': la fecha va junto al botón, en el mismo renglón. Dentro de un form, cambiar la
+    fecha no recarga la pantalla: solo el botón escribe. `salida` es dónde se pinta un error."""
+    with st.form(f"form_decl_{clave}", border=False, width="content"):
+        with st.container(horizontal=True, vertical_alignment="bottom", horizontal_alignment="center"):
+            fecha = st.date_input("Fecha de declaración", value=hoy_rd(), format="DD/MM/YYYY", key=f"fdecl_{clave}", width=172)
+            enviar = st.form_submit_button("Confirmar declaración", type="primary")
     if enviar:
         ok, mensaje = fijar_fecha_declaracion(bl, categoria, fecha=fecha,
                                               fila_sugerida=fila.get("FilaSheet"),
@@ -1056,34 +645,21 @@ AYUDA_DESTINO = ("Con Venta CIF o Enviado al Cliente se archiva con la fecha de 
                  "sin fecha de almacén (la fecha de recepción se ignora).")
 
 
-def _paso_almacen(fila, clave: str, bl: str, categoria: str, compacto: bool = False, salida=st):
-    """Paso azul 'Recepción en almacén' (archiva). Misma idea: fecha + botón en un renglón.
-    Venta CIF y Enviado al Cliente (decisión #30) quedan en un desplegable aparte y son
-    excluyentes entre sí; con cualquiera de los dos no hay fecha de almacén.
-    En la tarjeta de trazabilidad (`compacto`) el destino es una lista en el mismo renglón."""
-    with st.form(f"form_alm_{clave}", border=False):
-        if compacto:
-            c1, c2, c3 = st.columns([1.1, 1.3, 1.3], vertical_alignment="bottom")
-            fecha = c1.date_input("Fecha de recepción", value=hoy_rd(), format="DD/MM/YYYY",
-                                  key=f"alm_{clave}")
-            destino = c2.selectbox("Destino", DESTINOS_RECEPCION, key=f"dest_{clave}", help=AYUDA_DESTINO)
-            enviar = c3.form_submit_button("Confirmar recepción", type="primary", width="stretch")
-        else:
-            c1, c2 = st.columns([1, 1.6], vertical_alignment="bottom")
-            fecha = c1.date_input("Fecha de recepción en almacén", value=hoy_rd(), format="DD/MM/YYYY",
-                                  key=f"alm_{clave}")
-            enviar = c2.form_submit_button(f"{ICONO_ALMACEN} Confirmar recepción en almacén",
-                                           type="primary", width="stretch")
-            with st.expander("¿No entró a almacén? (Venta CIF / Enviado al Cliente)"):
-                destino = st.radio("Destino", DESTINOS_RECEPCION, key=f"dest_{clave}",
-                                   label_visibility="collapsed")
-                st.caption(AYUDA_DESTINO.replace("de recepción se", "de arriba se"))
+def _paso_almacen(fila, clave: str, bl: str, categoria: str, salida=st):
+    """Paso 'Recepción en almacén' (archiva): fecha, destino y botón en un renglón. Venta CIF y Enviado al
+    Cliente (decisión #30) son excluyentes entre sí; con cualquiera de los dos no hay fecha de almacén."""
+    with st.form(f"form_alm_{clave}", border=False, width="content"):
+        with st.container(horizontal=True, vertical_alignment="bottom", horizontal_alignment="center"):
+            fecha = st.date_input("Fecha de recepción", value=hoy_rd(), format="DD/MM/YYYY", key=f"alm_{clave}", width=172)
+            destino = st.selectbox("Destino", DESTINOS_RECEPCION, key=f"dest_{clave}", help=AYUDA_DESTINO, width=212)
+            enviar = st.form_submit_button("Confirmar recepción", type="primary")
     if enviar:
         venta_cif = destino == "Venta CIF"
         enviado = destino == "Enviado al Cliente"
         ok, mensaje = marcar_como_recibido(bl, categoria, fila_sugerida=fila.get("FilaSheet"),
                                            fecha_almacen=None if (venta_cif or enviado) else fecha,
-                                           venta_cif=venta_cif, enviado_cliente=enviado)
+                                           venta_cif=venta_cif, enviado_cliente=enviado,
+                                           sello_esperado=fila.get(COL_ACTUALIZACION))
         if ok:
             registrar_log("Recibido", bl, categoria,
                           "Venta CIF" if venta_cif else "Enviado al Cliente" if enviado
@@ -1164,31 +740,40 @@ def _panel_correccion(fila, clave: str, bl: str, categoria: str, declarado: bool
                 _listo(ok, mensaje, "Llegada deshecha")
 
 
-def _estancia(fila, es_aerea: bool) -> dict:
-    """Los días en puerto (o aeropuerto) para la línea del BL, con los mismos umbrales de color
-    que los contadores. Es lo único que se muestra de la estancia (v5.52)."""
-    sla = sla_etapas()
-
-    def _nivel(dias, limite):
-        clase = _clase_contador(dias, limite)
-        return "mal" if "mal" in clase else "ojo" if "ojo" in clase else ""
-
-    notas = []
-    dias = fila.get("DiasEnPuerto")
-    if es_numero(dias):
-        lugar = "aeropuerto" if es_aerea else "puerto"
-        notas.append((f"{texto_dias(dias)} en {lugar}",
-                      _nivel(dias, sum(v for k, v in sla.items() if k in SLA_ETAPA_DEFECTO))))
-    return {"aerea": es_aerea, "notas": notas}
+# ---------------------------------------------------------------------------
+# PUERTO / AEROPUERTO
+# ---------------------------------------------------------------------------
+def _que_falta(fila, cargo) -> tuple:
+    """(texto, clase) del siguiente pendiente del embarque, para la columna «Qué falta»."""
+    if not _lleno(fila.get("F_Declaracion")):
+        return "Declarar", "tb-ambar"
+    pendientes = tz.pendientes_de(cargo)
+    adicionales = len([p for p in pendientes if p != "IMPUESTOS"])
+    partes = (["Impuestos"] if "IMPUESTOS" in pendientes else []) + (
+        [f"{adicionales} adicional{'' if adicionales == 1 else 'es'}"] if adicionales else [])
+    return (" y ".join(partes), "") if partes else ("Recibir en almacén", "tb-verde")
 
 
-def _tarjeta_rastreador(fila, clave: str, bl: str, categoria: str, es_aerea: bool, cargo, es_admin: bool):
-    """Tarjeta de un embarque en Puerto/Aeropuerto: cinta de pasos y estatus, avisos y una fila de acciones."""
+def _html_fila_puerto(fila, cargo, es_admin: bool, con_pagos: bool) -> str:
+    """Una fila de Puerto/Aeropuerto; al abrirla, la ruta de pasos. `con_pagos=False` (rol compras, que
+    no ve Estatus de Pago): el diagrama de tres pasos de siempre, sin impuestos ni adicionales."""
+    es_aerea = es_aereo(fila.get(COL_VIA, ""))
+    bl = _dato(fila, COL_BL)
+    cliente, categoria = _dato(fila, COL_CLIENTE_STOCK), fila["Categoria"]
+    empresa = str(fila.get("EmpresaTransito", "") or "").strip() or EMPRESA_SIN_ASIGNAR
     fechas = fechas_flujo_de_fila(fila)
-    insignia = (f'<span class="badge" style="background:#7C3AED;">⧉ BL repetido · '
-                f'fila {esc(fila.get("FilaSheet", "?"))}</span>' if fila.get("BLRepetido") else "")
+    llegada, declaracion = fechas[ETAPAS_PUERTO[0]], fechas[ETAPAS_PUERTO[1]]
+    fecha_liq = tz.liquidacion_de(fila)[0]
+    dias = fila.get("DiasEnPuerto")
+    lugar = "aeropuerto" if es_aerea else "puerto"
+    rojo = es_numero(dias) and dias >= DIAS_ROJO_PUERTO
+    cuanto = (f'<b class="{"tb-rojo " if rojo else ""}tb-n" title="{esc(texto_dias(dias))} en {lugar}">{int(dias)}</b> '
+              f'<span class="tb-gris">{"día" if dias == 1 else "días"}</span>' if es_numero(dias) else "")
+    falta, color = _que_falta(fila, cargo)
+    repetido = (f'<small class="tb-rojo">BL repetido, fila {esc(fila.get("FilaSheet", "?"))}</small>'
+                if fila.get("BLRepetido") else "")
+
     avisos = []
-    # La alerta de etapa ya la dicen los días en puerto de la primera línea; solo queda la de un embarque sin llegada.
     if not str(fila.get("EtapaActual", "")).strip() and str(fila.get("Alerta", "") or "").strip():
         avisos.append(esc(fila.get("Alerta")))
     transito = fila.get("DiasTransito")
@@ -1198,208 +783,129 @@ def _tarjeta_rastreador(fila, clave: str, bl: str, categoria: str, es_aerea: boo
     if raro:
         avisos.append(f"Fechas fuera de orden: {esc(raro)} Los contadores de este embarque no son confiables.")
 
-    with st.container(border=True, key=f"tzcard_{clave}"):
-        st.markdown(
-            tz.html_tarjeta(bl, (fila.get(COL_DESC, ""), fila.get(COL_CLIENTE_STOCK, ""), categoria),
-                            tz.liquidacion_de(fila)[0], fechas[ETAPAS_PUERTO[0]], fechas[ETAPAS_PUERTO[1]], None,
-                            cargo, estancia=_estancia(fila, es_aerea), insignia=insignia, avisos=avisos,
-                            siguiente=("Almacén" if _lleno(fila.get("F_Declaracion")) else "Declaración")
-                            if es_admin and bl else ""),
-            unsafe_allow_html=True,
-        )
-        if not (es_admin and bl):
-            return
-        declarado = _lleno(fila.get("F_Declaracion"))
-        acciones = st.container(key=f"tzacc_{clave}")
-        error = st.empty()   # fuera de la fila de acciones para que no la descuadre
-        with acciones:
-            principal, mas = st.columns([3.7, 0.8], vertical_alignment="bottom")
-            with principal:
-                paso = _paso_almacen if declarado else _paso_declaracion
-                paso(fila, clave, bl, categoria, compacto=True, salida=error)
-            with mas:
-                with st.popover("Más", width="stretch"):
-                    _panel_correccion(fila, clave, bl, categoria, declarado, es_aerea)
-                    tz.control_liquidacion(fila, clave, categoria, categoria, cargo)
-
-
-def _panel_en_proceso(df: pd.DataFrame, rol: str, contexto: str, cargos: dict = None):
-    """Un diagrama por embarque, siempre visible. El admin avanza con un solo
-    botón (la etapa siguiente, que es el 95% de los casos) y corrige fechas o
-    retrocede desde el desplegable, que es lo raro.
-
-    'contexto' identifica desde dónde se llama: el mismo embarque puede aparecer
-    en más de una vista y sin esto las claves de sus widgets chocan.
-
-    Con `cargos` (ver trazabilidad.leer_cargos) cada embarque sale como tarjeta de
-    trazabilidad (_tarjeta_rastreador); con None, el diagrama de siempre."""
-    es_admin = rol == "admin"
-    if cargos is not None:
-        st.markdown(tz.CSS, unsafe_allow_html=True)
-    filtro_activo = st.session_state.get(f"filtro_puerto_{_slug_css(contexto)}", "todos")
-    df = df.copy()
-    # Con el filtro en "todos" (el estado por defecto) _cumple_filtro_puerto()
-    # siempre da True, así que se evita el .apply() fila por fila en el caso más
-    # común, que es también el que se repite en cada tecla del buscador.
-    if filtro_activo == "todos":
-        df["_NoCumpleFiltro"] = False
+    if con_pagos:
+        siguiente = ("Almacén" if _lleno(declaracion) else "Declaración") if es_admin and bl else ""
+        ruta = tz.html_cinta(llegada, declaracion, None, cargo, "", fecha_liq, siguiente)
+        pasos = tz.pasos_ruta(llegada, declaracion, None, cargo, "", fecha_liq)
+        if pasos[1][1] == "no":   # sin declarar es lo primero que hay que hacer: en ámbar, como «Declarar»
+            pasos[1] = (pasos[1][0], "amb", *pasos[1][2:])
+        mini = tz.html_mini(pasos)
     else:
-        df["_NoCumpleFiltro"] = ~df.apply(lambda f: _cumple_filtro_puerto(f, filtro_activo), axis=1)
-    orden = df.sort_values(["_NoCumpleFiltro", "AlertaDias", "EtapaIdx", COL_ETA],
-                           ascending=[True, False, True, True], na_position="last")
+        ruta = html_flujo(fechas, str(fila.get("EtapaActual", "")).strip(), es_aerea=es_aerea)
+        mini = f"{'Declarado' if _lleno(declaracion) else 'Sin declarar'}"
+    detalle = ('<div class="tb-det">' + ruta + "".join(f'<div class="tb-aviso">{a}</div>' for a in avisos)
+               + '<div style="height:.7rem"></div>'
+               + tb.datos_fila([("Empresa", empresa, True), ("Cliente", cliente, True)]) + "</div>")
+    celdas = [
+        f'<b class="tb-n">{esc(bl) or "(sin BL)"}</b><small>{esc(empresa)}</small>{repetido}',
+        f"<b>{esc(_dato(fila, COL_DESC))}</b>" + (f"<small>{esc(cliente)}</small>" if cliente else ""),
+        esc(categoria), (cuanto, "tb-dias"), mini, f'<span class="{color}">{esc(falta)}</span>',
+    ]
+    movil = [(f'<b class="tb-n">{esc(bl) or "(sin BL)"}</b>', cuanto),
+             (f"<b>{esc(_dato(fila, COL_DESC))}</b>", ""),
+             (f'<span class="tb-gris">{esc(categoria)}</span>', f'<span class="{color}">{esc(falta)}</span>')]
+    return tb.html_fila("tb-gP", celdas, movil, detalle)
 
-    if filtro_activo != "todos":
-        n_cumple = int((~orden["_NoCumpleFiltro"]).sum())
-        if n_cumple:
-            st.caption(f"Mostrando primero los {n_cumple} embarque(s) que cumplen el filtro activo de arriba.")
 
-    clave_ver = f"ver_todos_{_slug_css(contexto)}"
-    ver_todos = st.session_state.get(clave_ver, False)
-    visibles = orden if ver_todos else orden.head(TOPE_PROCESO)
-
-    for _, fila in visibles.iterrows():
-        bl = str(fila[COL_BL]).strip()
-        categoria = fila["Categoria"]
-        etapa = str(fila.get("EtapaActual", "")).strip()
-        es_aerea = es_aereo(fila.get(COL_VIA, ""))
-        clave = clave_fila(contexto, categoria, bl or "sin_bl", fila.get("FilaSheet", ""))
-        if cargos is not None:
-            _tarjeta_rastreador(fila, clave, bl, categoria, es_aerea, cargos.get(clave_bl(bl)), es_admin)
-            continue
-        alerta = str(fila.get("Alerta", "") or "").strip()
-        # Con dos filas del mismo BL es fácil trabajar sobre la equivocada y creer
-        # que la app "no guardó". El número de fila del Sheet lo desambigua.
-        marca_dup = (f'<span class="badge" style="background:#7C3AED;">⧉ BL repetido · '
-                     f'fila {esc(fila.get("FilaSheet", "?"))}</span>'
-                     if fila.get("BLRepetido") else "")
-        raro = str(fila.get("FlujoRaro", "") or "").strip()
-        cliente = str(fila.get(COL_CLIENTE_STOCK, "") or "").strip()
-
-        lado = f'<span class="flujo-desc">{esc(categoria)}</span>'
-        diagrama = html_flujo(fechas_flujo_de_fila(fila), etapa, es_aerea=es_aerea)
-
-        st.markdown(
-            f'<div class="flujo-cabeza"><div><span class="flujo-bl">{esc(bl) if bl else "(sin BL)"} '
-            f'{marca_dup}</span>'
-            f'<div class="flujo-que">{esc(fila[COL_DESC]) or "—"}</div>'
-            f'<div class="flujo-cli"><b>Cliente:</b> {esc(cliente) if cliente else "—"}</div></div>'
-            f'{lado}</div>'
-            + diagrama
-            + html_contadores(fila)
-            + (f'<div class="alerta-fila" style="color:#B45309;font-weight:600;">⚠ {esc(alerta)}</div>'
-               if alerta else "")
-            + (f'<div class="alerta-fila" style="color:#991B1B;font-weight:600;">⚠ Fechas fuera de '
-               f'orden: {esc(raro)} Los contadores de este embarque no son confiables.</div>'
-               if raro else ""),
-            unsafe_allow_html=True,
-        )
-
-        if es_admin and bl:
-            declarado = _lleno(fila.get("F_Declaracion"))
-            if not declarado:
-                _paso_declaracion(fila, clave, bl, categoria)
-            else:
-                _paso_almacen(fila, clave, bl, categoria)
+def _acciones_puerto(fila, clave: str, bl: str, categoria: str, cargo):
+    """La fecha y el botón del paso que toca, y «Más» con lo que es raro: corregir y liquidar."""
+    declarado = _lleno(fila.get("F_Declaracion"))
+    es_aerea = es_aereo(fila.get(COL_VIA, ""))
+    with st.container(key=f"tzacc_{clave}", horizontal=True, horizontal_alignment="center", vertical_alignment="bottom"):
+        error = st.empty()   # antes del formulario: el mensaje sale encima y no descuadra los botones
+        paso = _paso_almacen if declarado else _paso_declaracion
+        paso(fila, clave, bl, categoria, salida=error)
+        with st.popover("Más"):
             _panel_correccion(fila, clave, bl, categoria, declarado, es_aerea)
-        st.divider()
+            tz.control_liquidacion(fila, clave, categoria, categoria, cargo)
 
-    if len(orden) > TOPE_PROCESO:
-        etiqueta = (f"Mostrar los {len(orden) - TOPE_PROCESO} restantes" if not ver_todos
-                    else f"Mostrar solo los {TOPE_PROCESO} más urgentes")
-        if st.button(etiqueta, key=f"btn_{clave_ver}", width="stretch"):
-            st.session_state[clave_ver] = not ver_todos
+
+@st.fragment
+def _vista_puerto(df: pd.DataFrame, rol: str, datos: dict):
+    """Lo que ya llegó y sigue en puerto o aeropuerto. Empresa manda y Categoría la sigue: las opciones de
+    Categoría salen de la Empresa elegida (así nunca ofrece una vacía) y, si la elegida ya no existe en
+    ella, vuelve a «Todas». Empresa siempre cuenta el total, para que elegir una categoría no parezca un error."""
+    es_admin = rol == "admin"
+    con_pagos = rol != "compras"   # ese rol no ve Estatus de Pago: conserva el diagrama de siempre
+    if con_pagos:
+        st.markdown(tz.CSS, unsafe_allow_html=True)
+    opciones_emp = _opciones_empresa(df)
+    emp = valor_previo("puerto_empresa", opciones_emp, "Todas")
+    de_la_empresa = df if emp == "Todas" else df[df["EmpresaTransito"] == emp]
+    existentes = set(de_la_empresa["Categoria"])
+    opciones_cat = (["Todas"] + [c for c in CATEGORIAS if c in existentes]
+                    + sorted(c for c in existentes if c not in CATEGORIAS))
+    cat = valor_previo("puerto_categoria", opciones_cat, "Todas")
+    conteo_emp = df["EmpresaTransito"].value_counts().to_dict() if "EmpresaTransito" in df.columns else {}
+    conteo_cat = de_la_empresa["Categoria"].value_counts().to_dict()
+    with st.container(key="tbflt_puerto", horizontal=True):
+        emp_sel = selectbox_sincronizado("Empresa", opciones_emp, "puerto_empresa",
+                                         lambda e: f"{e}, {len(df) if e == 'Todas' else conteo_emp.get(e, 0)}", emp)
+        cat_sel = selectbox_sincronizado("Categoría", opciones_cat, "puerto_categoria",
+                                         lambda c: f"{c}, {len(de_la_empresa) if c == 'Todas' else conteo_cat.get(c, 0)}", cat)
+        if st.button("Limpiar", key="limpiar_puerto"):
+            limpiar_filtro("puerto_empresa")
+            limpiar_filtro("puerto_categoria")
+            st.session_state.pop("filtro_puerto", None)
             rerun_fragmento()
+        st.markdown('<details class="tb-mas"><summary>Filtros</summary></details>', unsafe_allow_html=True)
+    vista = df if emp_sel == "Todas" else df[df["EmpresaTransito"] == emp_sel]
+    if cat_sel != "Todas":
+        vista = vista[vista["Categoria"] == cat_sel]
 
+    # -------------------- CONTENEDORES --------------------
+    dias = pd.Series([d if es_numero(d) else -1 for d in vista["DiasEnPuerto"]], index=vista.index, dtype=float)
+    sin_declarar = pd.Series([not _lleno(f) for f in vista["F_Declaracion"]], index=vista.index, dtype=bool)
+    con_dias = dias[dias >= 0]
+    filtro = st.session_state.get("filtro_puerto", "todos")
+    tocado = tb.contenedores("puerto", [
+        dict(id="todos", titulo="En puerto", valor=len(vista), pie="embarque" if len(vista) == 1 else "embarques", color="teal"),
+        dict(id="viejos", titulo=f"{DIAS_ROJO_PUERTO} días o más", valor=int((dias >= DIAS_ROJO_PUERTO).sum()), pie="en puerto",
+             color="rojo", activo=filtro == "viejos"),
+        dict(id="sin_declarar", titulo="Sin declarar", valor=int(sin_declarar.sum()), pie="falta la declaración", color="ambar",
+             activo=filtro == "sin_declarar"),
+        dict(id="promedio", titulo="Promedio", valor=f"{con_dias.mean():.0f}" if len(con_dias) else "—", pie="días en puerto",
+             color="indigo", fijo=True),
+    ])
+    if tocado and tocado != "promedio":
+        st.session_state["filtro_puerto"] = "todos" if tocado == filtro else tocado
+        rerun_fragmento()
+    if filtro != "todos":
+        vista = vista[dias >= DIAS_ROJO_PUERTO] if filtro == "viejos" else vista[sin_declarar]
+    orden = vista.loc[dias.loc[vista.index].sort_values(ascending=False, kind="stable").index]
 
-def _panel_confirmacion(df: pd.DataFrame, tab_key: str):
-    """El ETA vencido no dice si la mercancía llegó, solo que la fecha pasó.
-    Este panel hace la pregunta directa —¿llegó, sí o no?— y con la respuesta el
-    embarque entra al flujo (SI) o queda registrado como retrasado (NO).
+    cargos = {}
+    if con_pagos:
+        cargos, aviso_cargos = tz.leer_cargos(datos, orden[COL_BL])
+        if aviso_cargos:
+            st.caption(aviso_cargos)
 
-    Confirmar con SI toma el ETA de la fila como fecha de llegada: no hay que
-    teclear la fecha dos veces. Si la carga llegó un día distinto al ETA, hay
-    que corregir el ETA primero desde 'Editar' — por eso no hay un selector de
-    fecha aquí que pudiera contradecir al Sheet."""
-    tiene_etapa = df["EtapaActual"].astype(str).str.strip().ne("")
-    pendientes = df[(df["EstadoTexto"] == EST_PUERTO) & ~tiene_etapa]
-    retrasados = df[(df["EstadoTexto"] == EST_RETRASADO) & ~tiene_etapa]
-    if pendientes.empty and retrasados.empty:
-        return
-
-    TOPE = 12
-    if not pendientes.empty:
-        st.markdown(
-            f'<div class="conf-titulo">¿Llegó a Puerto/Aeropuerto? · {len(pendientes)} '
-            f'embarque(s) con la fecha vencida</div>',
-            unsafe_allow_html=True,
-        )
-        st.caption("Al confirmar, el ETA de la fila queda como fecha de llegada. Si llegó otro día, "
-                   "corrige el ETA en 'Editar' antes de confirmar.")
-
-    def _fila_confirmacion(r, ya_retrasado: bool):
-        bl = str(r[COL_BL]).strip()
-        categoria = r["Categoria"]
-        etiqueta = texto_estado(r["EstadoTexto"], r["DiasRel"], r.get("Categoria", ""))
-        if r["EstadoTexto"] == EST_PUERTO and r["DiasRel"] is not None:
-            # Aquí no hay alerta al lado: se dicen los días del ETA vencido en vez de "En Puerto".
-            etiqueta = f"ETA vencido hace {texto_dias(r['DiasRel'])} · sin confirmar"
-        color = STATUS_COLOR.get(r["EstadoTexto"], "#6B7280")
-        c1, c2, c3 = st.columns([3.2, 1.3, 1.5])
-        c1.markdown(
-            f'<div class="conf-fila"><span class="conf-bl">{esc(bl or "(sin BL)")}</span>'
-            f'<span class="conf-desc">{esc(r[COL_DESC])} · {esc(categoria)}</span>'
-            f'<span class="badge" style="background:{color};">{esc(etiqueta)}</span></div>',
-            unsafe_allow_html=True,
-        )
-        if not bl:
-            c2.caption("Sin BL: no se puede gestionar")
-            return
-        clave = clave_fila(tab_key, categoria, bl, r.get("FilaSheet", ""))
-        es_aerea = es_aereo(r.get(COL_VIA, ""))
-        texto_si = "Sí, llegó al aeropuerto" if es_aerea else "Sí, llegó a puerto"
-        if c2.button(texto_si, key=f"si_llego_{clave}", type="primary", width="stretch"):
-            ok, mensaje = confirmar_llegada(bl, categoria, fila_sugerida=r.get("FilaSheet"),
-                                            sello_esperado=r.get(COL_ACTUALIZACION))
-            if ok:
-                registrar_log("Llegada confirmada", bl, categoria, f"ETA {r[COL_ETA]}")
-                invalidar_caches()
-                st.rerun()
-            else:
-                st.error(mensaje)
-                st.caption("Marca '¿Llegó? SI/NO', ya sea corrigiendo esa celda en la pestaña "
-                          f"'{categoria}' del Sheet, o actualizando los datos y repitiendo la "
-                          "acción aquí en la aplicación.")
-        if ya_retrasado:
-            c3.button("Sigue retrasado", key=f"sigue_{clave}", width="stretch", disabled=True)
-            c3.caption("Actualiza el ETA en Editar")
-        elif c3.button("No, está retrasado", key=f"no_llego_{clave}", width="stretch"):
-            ok, mensaje = marcar_no_llego(bl, categoria, fila_sugerida=r.get("FilaSheet"),
-                                          sello_esperado=r.get(COL_ACTUALIZACION))
-            if ok:
-                registrar_log("Marcado como retrasado", bl, categoria, f"ETA {r[COL_ETA]}")
-                invalidar_caches()
-                st.rerun()
-            else:
-                st.error(mensaje)
-                st.caption("Marca '¿Llegó? SI/NO', ya sea corrigiendo esa celda en la pestaña "
-                          f"'{categoria}' del Sheet, o actualizando los datos y repitiendo la "
-                          "acción aquí en la aplicación.")
-
-    for _, r in pendientes.head(TOPE).iterrows():
-        _fila_confirmacion(r, False)
-    if len(pendientes) > TOPE:
-        st.caption(f"…y {len(pendientes) - TOPE} más. Filtra por estado 'Por confirmar llegada' para verlos todos.")
-
-    if not retrasados.empty:
-        st.markdown(
-            f'<div class="conf-titulo" style="margin-top:14px;">Ya verificados como retrasados · {len(retrasados)}</div>',
-            unsafe_allow_html=True,
-        )
-        for _, r in retrasados.head(TOPE).iterrows():
-            _fila_confirmacion(r, True)
-        if len(retrasados) > TOPE:
-            st.caption(f"…y {len(retrasados) - TOPE} más.")
-    st.write("")
+    # -------------------- TABLA --------------------
+    ver_todos = st.session_state.get("ver_todos_puerto", False)
+    visibles = orden if ver_todos else orden.head(TOPE_PROCESO)
+    with st.container(key="tbl_puerto", gap=None):
+        cabeza = tb.encabezado_tabla("tb-gP", ["BL y empresa", "Descripción y cliente", "Categoría", "En puerto",
+                                               "Ruta" if con_pagos else "Declaración", "Qué falta"])
+        filas = [(r, cargos.get(clave_bl(str(r[COL_BL]).strip()))) for _, r in visibles.iterrows()]
+        if not filas:
+            cabeza += '<div class="tb-vacio">No hay embarques en puerto o aeropuerto con ese filtro.</div>'
+        if not es_admin:
+            st.markdown(cabeza + "".join(_html_fila_puerto(r, c, False, con_pagos) for r, c in filas), unsafe_allow_html=True)
+        else:
+            st.markdown(cabeza, unsafe_allow_html=True)
+            for r, cargo in filas:
+                bl = str(r[COL_BL]).strip()
+                clave = clave_fila(VISTA_EN_PROCESO_PUERTO, r["Categoria"], bl or "sin_bl", r.get("FilaSheet", ""))
+                with tb.fila_con_acciones(clave, _html_fila_puerto(r, cargo, True, True)):
+                    if bl:
+                        _acciones_puerto(r, clave, bl, r["Categoria"], cargo)
+                    else:
+                        st.caption("Sin BL: no se puede gestionar desde aquí.")
+    if len(orden) > TOPE_PROCESO:
+        with st.container(key="tblnk_puerto", horizontal=True):
+            if st.button(_rotulo_ver(len(orden), TOPE_PROCESO, ver_todos), key="btn_ver_todos_puerto"):
+                st.session_state["ver_todos_puerto"] = not ver_todos
+                rerun_fragmento()
 
 
 @st.cache_data(ttl=CACHE_TTL, show_spinner=False)
@@ -1458,293 +964,203 @@ def _df_a_excel(df: pd.DataFrame, hoja: str) -> bytes:
     return buffer.getvalue()
 
 
-@st.fragment
-def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas_mes: int):
-    if df.empty:
-        st.info("No hay embarques en tránsito en esta categoría.")
+def _franja_llegadas(df: pd.DataFrame, tab_key: str):
+    """El ETA vencido no dice si la mercancía llegó, solo que la fecha pasó. Esta franja hace la
+    pregunta directa —¿llegó, sí o no?— de un embarque a la vez, y con la respuesta el embarque
+    entra al flujo (SI) o queda registrado como retrasado (NO). Primero los que nadie ha revisado y
+    después los ya verificados como retrasados, que solo pueden confirmarse o cambiar de ETA.
+
+    Confirmar con SI toma el ETA de la fila como fecha de llegada: no hay que teclear la fecha dos
+    veces. Por eso el ETA va a la vista, y si llegó otro día se corrige antes desde 'Editar'."""
+    pendientes = df[(df["EstadoTexto"] == EST_PUERTO) & (df[COL_BL].astype(str).str.strip() != "")]
+    retrasados = df[(df["EstadoTexto"] == EST_RETRASADO) & (df[COL_BL].astype(str).str.strip() != "")]
+    cola = pd.concat([pendientes, retrasados])
+    if cola.empty:
         return
+    clave_i = f"franja_{tab_key}"
+    i = min(max(int(st.session_state.get(clave_i, 0)), 0), len(cola) - 1)
+    r = cola.iloc[i]
+    bl, categoria = str(r[COL_BL]).strip(), r["Categoria"]
+    clave = clave_fila(tab_key, categoria, bl, r.get("FilaSheet", ""))
+    plazo, _ = _plazo(r)
+    with st.container(key=f"tbconf_{_slug_css(tab_key)}", horizontal=True, vertical_alignment="center",
+                      horizontal_alignment="center"):
+        st.markdown(f'<div class="tb-conf"><b>¿Ya llegó?</b><b>{esc(r[COL_DESC])}</b><span class="tb-gris tb-n">{esc(bl)}</span>'
+                    f'<span class="tb-gris">ETA {esc(formato_eta(r[COL_ETA]))}</span><span class="tb-rojo">{esc(plazo)}</span></div>',
+                    unsafe_allow_html=True)
+        lugar = "al aeropuerto" if es_aereo(r.get(COL_VIA, "")) else "a puerto"
+        si = st.button(f"Sí, llegó {lugar}", key=f"si_llego_{clave}", type="primary",
+                       help="El ETA queda como fecha de llegada. Si llegó otro día, corrige antes el ETA en «Editar».")
+        no = (st.button("No, está retrasado", key=f"no_llego_{clave}") if r["EstadoTexto"] == EST_PUERTO else False)
+        if len(cola) > 1:
+            # Contenedor propio: si no caben en el renglón, las dos flechas bajan juntas.
+            with st.container(key=f"tbpag_{_slug_css(tab_key)}", horizontal=True, vertical_alignment="center", width="content"):
+                if st.button("‹", key=f"franja_ant_{_slug_css(tab_key)}", help="Anterior", disabled=i == 0):
+                    st.session_state[clave_i] = i - 1
+                    rerun_fragmento()
+                st.markdown(f'<div class="tb-gris tb-n">{i + 1} de {len(cola)}</div>', unsafe_allow_html=True)
+                if st.button("›", key=f"franja_sig_{_slug_css(tab_key)}", help="Siguiente", disabled=i == len(cola) - 1):
+                    st.session_state[clave_i] = i + 1
+                    rerun_fragmento()
+    if not (si or no):
+        return
+    accion = confirmar_llegada if si else marcar_no_llego
+    ok, mensaje = accion(bl, categoria, fila_sugerida=r.get("FilaSheet"), sello_esperado=r.get(COL_ACTUALIZACION))
+    if ok:
+        registrar_log("Llegada confirmada" if si else "Marcado como retrasado", bl, categoria, f"ETA {r[COL_ETA]}")
+        invalidar_caches()
+        st.rerun()
+    st.error(mensaje)
+    st.caption(f"Marca '¿Llegó? SI/NO', ya sea corrigiendo esa celda en la pestaña '{categoria}' del Sheet, "
+               "o actualizando los datos y repitiendo la acción aquí en la aplicación.")
 
-    conteo = df["EstadoTexto"].value_counts().to_dict()
-    proximos_n = conteo.get(EST_PROXIMO, 0)
-    # "Por confirmar llegada" cuenta solo lo que de verdad falta por responder,
-    # no todo lo que tiene el ETA vencido: un embarque con ETA vencido que ya
-    # entró al flujo no está pendiente de nada.
-    etapa_col = df["EtapaActual"].astype(str).str.strip()
-    en_puerto_n = int(((df["EstadoTexto"] == EST_PUERTO) & (etapa_col == "")).sum())
-    sin_fecha_n = conteo.get(EST_SIN_FECHA, 0)
 
-    valores = [v for v in df.get("ValorNum", []) if es_numero(v)]
-    valor_total = sum(valores) if valores else None
-    valor_puerto = sum(v for v, e, et in zip(df.get("ValorNum", []), df["EstadoTexto"], etapa_col)
-                       if es_numero(v) and e == EST_PUERTO and et == "") if valores else None
+def _opciones_empresa(df: pd.DataFrame) -> list:
+    """Empresas presentes: primero las del Grupo en su orden, después otras y al final «Sin empresa»."""
+    existentes = set(df["EmpresaTransito"]) if "EmpresaTransito" in df.columns else set()
+    orden = [e for e in EMPRESAS_PAGO if e in existentes]
+    orden += sorted(e for e in existentes if e not in EMPRESAS_PAGO and e != EMPRESA_SIN_ASIGNAR)
+    return ["Todas"] + orden + ([EMPRESA_SIN_ASIGNAR] if EMPRESA_SIN_ASIGNAR in existentes else [])
 
-    resumen = _resumen_ejecutivo(df, recibidas_mes)
-    if resumen:
-        st.markdown(resumen, unsafe_allow_html=True)
 
-    # -------------------- KPIs --------------------
-    kpis = [
-        ("Total en tránsito", len(df), COLOR_TOTAL, "Todos", "total"),
-        (f"Próximos {UMBRAL_PROXIMO} días", proximos_n, STATUS_COLOR[EST_PROXIMO], EST_PROXIMO, "proximos"),
-        ("Por confirmar llegada", en_puerto_n, STATUS_COLOR[EST_PUERTO], EST_PUERTO, "enpuerto"),
-        (f"Recibidas en {MESES_ES[hoy_rd().month]}", recibidas_mes, COLOR_RECIBIDAS_MES, "__historico__", "recibidas"),
-    ]
-    # OJO con la clave del contenedor: Streamlit la usa TAL CUAL como clase CSS
-    # (st-key-<clave>). Con espacios o acentos el selector no engancha, por eso
-    # se construye con un slug ASCII.
+def _limpiar_transito(tab_key: str):
+    """Se asigna el valor vacío en vez de borrar la clave: así el navegador también borra lo escrito
+    (con la clave borrada, el texto se quedaba en la caja y volvía a filtrar con el siguiente toque)."""
+    st.session_state[f"busca_{tab_key}"] = ""
+    st.session_state[f"tbtoque_sem_{_slug_css(tab_key)}"] = None
+    st.session_state.pop(f"estado_{tab_key}", None)
+    for k in ("pais", "mes_eta", "empresa"):
+        limpiar_filtro(f"{k}_{tab_key}")
+
+
+@st.fragment
+def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas_mes: int, historico: pd.DataFrame,
+                      conteo_categorias: dict):
+    es_admin = rol == "admin"
     clave = _slug_css(tab_key)
-    estado_activo = st.session_state.get(f"estado_{tab_key}", "Todos")
-    estilos = "".join(
-        f".st-key-kpi_{clave}_{slug} button {{"
-        f"background:{color} !important; color:#fff !important; border:none !important;"
-        f"border-radius:14px !important; width:100% !important; min-height:92px !important;"
-        f"text-align:center !important; padding:14px 10px !important;"
-        f"box-shadow:0 2px 8px rgba(17,24,39,0.12) !important; transition:filter .15s ease;"
-        # Tarjeta del filtro vigente: borde oscuro, para que se vea qué está recortando la lista.
-        f"{'outline:4px solid #111827 !important; outline-offset:2px !important;' if filtro == estado_activo and filtro != 'Todos' else ''}}} "
-        f".st-key-kpi_{clave}_{slug} button > div {{"
-        f"display:flex !important; flex-direction:column !important; align-items:center !important;"
-        f"justify-content:center !important; width:100% !important;}} "
-        f".st-key-kpi_{clave}_{slug} button p {{margin:0 !important; color:#fff !important;"
-        f"text-align:center !important; width:100% !important;}} "
-        f".st-key-kpi_{clave}_{slug} button p:first-of-type {{"
-        f"font-size:0.68rem !important; font-weight:700 !important; letter-spacing:0.05em !important;"
-        f"opacity:0.92 !important; line-height:1.2 !important;}} "
-        f".st-key-kpi_{clave}_{slug} button p:last-of-type {{"
-        f"font-size:1.9rem !important; font-weight:800 !important; line-height:1.05 !important;"
-        f"margin-top:6px !important;}} "
-        f".st-key-kpi_{clave}_{slug} button:hover {{filter:brightness(0.93); color:#fff !important;}} "
-        f".st-key-kpi_{clave}_{slug} button:focus {{color:#fff !important;"
-        f"box-shadow:0 0 0 3px rgba(17,24,39,0.15) !important;}}"
-        for _, _, color, filtro, slug in kpis
-    )
-    st.markdown(f"<style>{estilos}</style>", unsafe_allow_html=True)
+    hoy = hoy_rd()
 
-    # El contenedor con clave permite que el CSS los ponga en rejilla de 2 en celular.
-    with st.container(key=f"kpirow_{clave}"):
-        cols = st.columns(len(kpis))
-        for col, (label, valor, color, filtro, slug) in zip(cols, kpis):
-            with col:
-                with st.container(key=f"kpi_{clave}_{slug}"):
-                    if st.button(f"{label.upper()}\n\n{valor}", key=f"btn_{clave}_{slug}", width="stretch"):
-                        if filtro == "__historico__":
-                            st.session_state["seccion"] = "Histórico"
-                            st.rerun()
-                        # Pulsar otra vez la tarjeta vigente quita el filtro.
-                        st.session_state[f"estado_{tab_key}"] = "Todos" if filtro == estado_activo else filtro
-                        rerun_fragmento()
+    # -------------------- FILTROS --------------------
+    # Las OPCIONES salen de todo lo que hay en esta vista (no cambian al filtrar, para que la opción
+    # elegida nunca desaparezca); lo que cambia es el NÚMERO de cada una, que dice cuántos embarques
+    # quedarían al elegirla con los DEMÁS filtros ya aplicados. La selección vigente se lee con
+    # valor_previo porque los widgets todavía no se han dibujado en esta pasada.
+    existentes_mes = set(df["MesETA"])
+    opciones = {
+        "pais": ["Todos"] + sorted({p for p in df[COL_PAIS] if str(p).strip()}),
+        "mes_eta": ["Todos"] + sorted(k for k in existentes_mes if k != "sin_eta")
+                   + (["sin_eta"] if "sin_eta" in existentes_mes else []),
+        "empresa": _opciones_empresa(df),
+    }
+    columnas = {"pais": COL_PAIS, "mes_eta": "MesETA", "empresa": "EmpresaTransito"}
+    vigente = {k: valor_previo(f"{k}_{tab_key}", o, o[0]) for k, o in opciones.items()}
+    estado_sel = st.session_state.get(f"estado_{tab_key}", "Todos")
+    buscado = _norm(str(st.session_state.get(f"busca_{tab_key}", "") or ""))
+    semana = st.session_state.get(f"tbtoque_sem_{clave}") if tab_key == "Todos" else None
+
+    def _recortar(d, excluir: str = "", con_estado: bool = True):
+        """`d` con los filtros vigentes, menos `excluir`. `con_estado` incluye contenedor y semana."""
+        for k, columna in columnas.items():
+            if k != excluir and vigente[k] != opciones[k][0] and columna in d.columns:
+                d = d[d[columna] == vigente[k]]
+        if buscado:
+            d = d[d["Buscar"].str.contains(buscado, regex=False, na=False)]
+        if con_estado and "EstadoTexto" in d.columns:
+            if estado_sel == FILTRO_PASADOS:
+                d = d[d["Alerta"].astype(str).str.strip() != ""]
+            elif estado_sel != "Todos":
+                d = d[d["EstadoTexto"] == estado_sel]
+            if semana is not None and semana >= SEMANAS_RECIBIDO:
+                d = d[[_semana_por_llegar(f, hoy) == semana - SEMANAS_RECIBIDO for f in d["ETAFecha"]]]
+        return d
+
+    rotulos = {"pais": "País", "mes_eta": "Llegada por mes", "empresa": "Empresa"}
+    with st.container(key=f"tbflt_{clave}", horizontal=True):
+        st.text_input("Buscar", key=f"busca_{tab_key}", placeholder="BL, descripción, modelo, OC o cliente")
+        # Solo en teléfono y tableta: allá la barra de categorías no cabe (el CSS la oculta).
+        otra = selectbox_sincronizado("Categoría", list(conteo_categorias), f"tbfijo_movil_{tab_key}",
+                                      lambda c: f"{c}, {conteo_categorias[c]}", tab_key)
+        if otra != tab_key:
+            st.session_state["ir_a_categoria"] = otra
+            st.rerun()
+        for k, o in opciones.items():
+            base = _recortar(df, excluir=k)
+            conteo = base[columnas[k]].value_counts().to_dict() if columnas[k] in base.columns else {}
+            selectbox_sincronizado(
+                rotulos[k], o, f"{k}_{tab_key}",
+                lambda v, k=k, o=o, base=base, conteo=conteo:
+                    f"{_etiqueta_mes_eta(v) if k == 'mes_eta' and v != o[0] else v}, {len(base) if v == o[0] else conteo.get(v, 0)}",
+                vigente[k])
+        st.button("Limpiar", key=f"limpiar_{tab_key}", on_click=_limpiar_transito, args=(tab_key,))
+        st.markdown('<details class="tb-mas"><summary>Filtros</summary></details>', unsafe_allow_html=True)
+
+    # -------------------- CONTENEDORES --------------------
+    conteo_estado = df["EstadoTexto"].value_counts().to_dict()
+    pieza = lambda i, t, v, p, c, **k: dict(id=i, titulo=t, valor=v, pie=p, color=c, activo=i == estado_sel, **k)   # noqa: E731
+    tocado = tb.contenedores(clave, [
+        dict(id="Todos", titulo="En tránsito", valor=len(df), pie="embarque" if len(df) == 1 else "embarques", color="teal"),
+        pieza(EST_PUERTO, "Por confirmar", conteo_estado.get(EST_PUERTO, 0), "ya venció su ETA", "ambar"),
+        pieza(EST_RETRASADO, "Retrasados", conteo_estado.get(EST_RETRASADO, 0), "sin ETA nuevo", "rojo"),
+        pieza(EST_PROXIMO, f"Próximos {UMBRAL_PROXIMO} días", conteo_estado.get(EST_PROXIMO, 0), "por llegar", "indigo"),
+        pieza(FILTRO_PASADOS, "Pasados de tiempo", int((df["Alerta"].astype(str).str.strip() != "").sum()), "con aviso", "pizarra"),
+        dict(id="__historico__", titulo="Recibidas", valor=recibidas_mes, pie=f"en {MESES_ES[hoy.month].lower()}", color="verde"),
+    ])
+    if tocado == "__historico__":
+        st.session_state["seccion"] = "Histórico"
+        st.rerun()
+    if tocado:
+        # Pulsar otra vez el contenedor vigente quita el filtro.
+        st.session_state[f"estado_{tab_key}"] = "Todos" if tocado == estado_sel else tocado
+        st.session_state[f"tbtoque_sem_{clave}"] = None
+        rerun_fragmento()
 
     # -------------------- Valor en tránsito (solo si el Sheet lo trae) --------------------
-    if valor_total:
-        v1, v2 = st.columns(2)
-        v1.markdown(
-            tarjeta_kpi("Valor en tránsito", formato_dinero(valor_total), "#0C447C",
-                        f"{len(valores)} de {len(df)} embarque(s) con valor declarado"),
-            unsafe_allow_html=True,
-        )
-        v2.markdown(
-            tarjeta_kpi("Valor detenido en puerto", formato_dinero(valor_puerto or 0), "#B45309",
-                        "mercancía llegada y sin confirmar recepción"),
-            unsafe_allow_html=True,
-        )
-        st.write("")
+    valores = [v for v in df.get("ValorNum", []) if es_numero(v)]
+    if sum(valores):
+        por_confirmar = sum(v for v, e in zip(df["ValorNum"], df["EstadoTexto"]) if es_numero(v) and e == EST_PUERTO)
+        st.caption(f"Valor en tránsito: {formato_dinero(sum(valores))} ({len(valores)} de {len(df)} con valor declarado). "
+                   f"Con ETA vencido y sin confirmar: {formato_dinero(por_confirmar)}.")
 
-    st.write("")
-    if rol == "admin":
-        _panel_confirmacion(df, tab_key)
-        if sin_fecha_n:
+    if es_admin:
+        _franja_llegadas(df, tab_key)
+        if conteo_estado.get(EST_SIN_FECHA):
             st.warning(
-                f"{sin_fecha_n} embarque(s) tienen un ETA que la app no puede interpretar y quedan fuera de "
+                f"{conteo_estado[EST_SIN_FECHA]} embarque(s) tienen un ETA que la app no puede interpretar y quedan fuera de "
                 "los conteos por fecha. Revísalos en Herramientas → Normalizar fechas."
             )
 
-    # -------------------- GRÁFICOS --------------------
-    with st.container():
-        st.markdown('<div class="solo-pantalla">', unsafe_allow_html=True)
-        g1, g2 = st.columns([1.5, 1])
-        with g1:
-            st.caption("Llegadas previstas")
-            grafico_linea_tiempo(df, tab_key)
-        with g2:
-            st.caption("Origen")
-            grafico_paises(df, tab_key)
-        st.markdown("</div>", unsafe_allow_html=True)
+    # -------------------- LO RECIBIDO Y LO QUE VIENE --------------------
+    if tab_key == "Todos":
+        _grafica_semanas(_recortar(_recibidos_recientes(historico, hoy)), _recortar(df, con_estado=False), f"sem_{clave}", semana)
 
-    # -------------------- EN PROCESO EN PUERTO --------------------
-    # Se lee el filtro de Estado ANTES de que el selectbox se instancie más
-    # abajo: el valor ya vive en session_state desde el render anterior (o
-    # desde que un botón de KPI lo puso ahí), así que no hace falta esperar a
-    # dibujar el selector para saber qué está activo.
-    #
-    # Esta sección es, por definición, sobre lo que está EN PUERTO — no debe
-    # aparecer primero por defecto, ni con "Todos": solo cuando el usuario
-    # pide puntualmente ver ese estado con el filtro de abajo.
-    estado_filtro_actual = st.session_state.get(f"estado_{tab_key}", "Todos")
-    # Solo se muestra cuando el filtro dice EXPLÍCITAMENTE "En Puerto" — ni
-    # siquiera con "Todos" (el estado por defecto). Así nunca aparece primero
-    # a menos que el usuario haya pedido puntualmente ver eso.
-    mostrar_en_proceso = estado_filtro_actual == EST_PUERTO
-    en_proceso = _en_proceso(df)
-    if mostrar_en_proceso and not en_proceso.empty:
-        st.markdown("**En proceso en puerto**")
-        st.markdown(html_chips(en_proceso["EtapaActual"].value_counts().to_dict()), unsafe_allow_html=True)
-        html_atraso_puerto(en_proceso, contexto=tab_key)
-        _panel_en_proceso(en_proceso, rol, contexto=tab_key)
+    # -------------------- TABLA --------------------
+    filtrado = ordenar_vista(_recortar(df), "ETA más próximo")
+    _tabla_transito(filtrado, tab_key, es_admin)
 
-    st.divider()
-
-    # -------------------- FILTROS --------------------
-    # Todos los controles de filtro (incluido el Mes ETA, también en la vista
-    # "Todos") viven DENTRO de este fragmento: antes el de Todos estaba fuera y
-    # esta lista lo leía por session_state a través del límite del fragmento.
-    paises = ["Todos"] + sorted({p for p in df[COL_PAIS] if str(p).strip()})
-    # "Retrasado" ya no se ofrece como filtro (v5.0). El estado se sigue
-    # calculando y se ve en cada fila; solo salió de este desplegable.
-    estados = ["Todos"] + [e for e in STATUS_ORDER if e != EST_RETRASADO]
-
-    # Las OPCIONES de Mes y Empresa salen de todo lo que hay en esta vista (no
-    # cambian al filtrar, para que la opción elegida nunca desaparezca); lo que
-    # sí cambia son los CONTEOS de cada opción, más abajo.
-    existentes_mes = set(df["MesETA"])
-    meses_presentes = sorted(k for k in existentes_mes if k != "sin_eta")
-    mes_opciones = ["Todos"] + meses_presentes + (["sin_eta"] if "sin_eta" in existentes_mes else [])
-
-    existentes_emp = set(df["EmpresaTransito"]) if "EmpresaTransito" in df.columns else set()
-    empresas_orden = [e for e in EMPRESAS_PAGO if e in existentes_emp]
-    empresas_orden += sorted(e for e in existentes_emp if e not in EMPRESAS_PAGO and e != EMPRESA_SIN_ASIGNAR)
-    if EMPRESA_SIN_ASIGNAR in existentes_emp:
-        empresas_orden.append(EMPRESA_SIN_ASIGNAR)
-    empresa_opciones = ["Todas"] + empresas_orden
-
-    # Un valor que quedó guardado en la sesión pero ya no es una opción (el mes
-    # se vació tras un refresco, o es un orden/estado que ya no existe) se
-    # descarta: si no, el selectbox falla o muestra algo distinto a lo filtrado.
-    # (Mes ETA y Empresa no van aquí: su valor se valida con valor_previo, más abajo.)
-    if st.session_state.get(f"estado_{tab_key}", "Todos") not in estados:
-        st.session_state.pop(f"estado_{tab_key}", None)
-
-    f1, f2 = st.columns([2, 1])
-    busqueda = f1.text_input("Buscar", key=f"busca_{tab_key}",
-                             placeholder="BL, descripción, modelo, OC, cliente…", label_visibility="collapsed")
-    pais_sel = f2.selectbox("País", paises, key=f"pais_{tab_key}", label_visibility="collapsed")
-    # El Estado ya no tiene desplegable (v5.8): lo fijan las tarjetas-botón de
-    # arriba y vive en session_state; "Limpiar filtros" lo reinicia.
-    estado_sel = st.session_state.get(f"estado_{tab_key}", "Todos")
-
-    # Conteos dinámicos: cada número de Mes ETA y de Empresa dice cuántos
-    # embarques quedarían AL ELEGIR esa opción, con los DEMÁS filtros ya
-    # aplicados (búsqueda, país, estado y el otro de los dos). Así, con "oct 2026"
-    # elegido, Empresa reparte esos 19 entre las empresas; y al revés. La
-    # selección vigente de Mes/Empresa se lee de session_state porque estos dos
-    # widgets todavía no se dibujaron en esta pasada.
-    mes_vigente = valor_previo(f"mes_eta_{tab_key}", mes_opciones, "Todos")
-    empresa_vigente = valor_previo(f"empresa_{tab_key}", empresa_opciones, "Todas")
-
-    def _recortar(excluir: str) -> pd.DataFrame:
-        d = df
-        if pais_sel != "Todos":
-            d = d[d[COL_PAIS] == pais_sel]
-        if estado_sel != "Todos":
-            d = d[d["EstadoTexto"] == estado_sel]
-        if busqueda and busqueda.strip():
-            d = d[d["Buscar"].str.contains(_norm(busqueda), regex=False, na=False)]
-        if excluir != "mes" and mes_vigente != "Todos":
-            d = d[d["MesETA"] == mes_vigente]
-        if excluir != "empresa" and empresa_vigente != "Todas" and "EmpresaTransito" in d.columns:
-            d = d[d["EmpresaTransito"] == empresa_vigente]
-        return d
-
-    base_mes = _recortar("mes")
-    conteo_mes = base_mes["MesETA"].value_counts().to_dict()
-    base_emp = _recortar("empresa")
-    conteo_emp = base_emp["EmpresaTransito"].value_counts().to_dict() if "EmpresaTransito" in base_emp.columns else {}
-
-    f4, f5, f7 = st.columns([1, 1, 1])
-    # selectbox_sincronizado: estas etiquetas llevan conteos que cambian con los demás
-    # filtros y, con clave fija, el navegador dejaba el texto viejo ('Todos · 10' con
-    # 0 embarques). Ver DECISIONS.md, punto 25.
-    with f4:
-        mes_sel = selectbox_sincronizado(
-            "Llegada por Mes", mes_opciones, f"mes_eta_{tab_key}",
-            lambda k: (f"Todos · {len(base_mes)}" if k == "Todos"
-                       else f"{_etiqueta_mes_eta(k)} · {conteo_mes.get(k, 0)}"),
-            mes_vigente)
-    with f5:
-        empresa_sel = selectbox_sincronizado(
-            "Empresa", empresa_opciones, f"empresa_{tab_key}",
-            lambda e: (f"Todas · {len(base_emp)}" if e == "Todas" else f"{e} · {conteo_emp.get(e, 0)}"),
-            empresa_vigente)
-    with f7:
-        st.write("")
-        st.write("")
-        if st.button("Limpiar filtros", key=f"limpiar_{tab_key}", width="stretch"):
-            for k in (f"busca_{tab_key}", f"pais_{tab_key}", f"estado_{tab_key}"):
-                st.session_state.pop(k, None)
-            limpiar_filtro(f"mes_eta_{tab_key}")
-            limpiar_filtro(f"empresa_{tab_key}")
-            rerun_fragmento()
-
-    filtrado = df
-    activos_txt = []
-    if pais_sel != "Todos":
-        filtrado = filtrado[filtrado[COL_PAIS] == pais_sel]
-        activos_txt.append(f"país: {pais_sel}")
-    if estado_sel != "Todos":
-        filtrado = filtrado[filtrado["EstadoTexto"] == estado_sel]
-        activos_txt.append(f"estado: {ETIQUETA_POR_CONFIRMAR if estado_sel == EST_PUERTO else estado_sel}")
-    if mes_sel != "Todos":
-        filtrado = filtrado[filtrado["MesETA"] == mes_sel]
-        activos_txt.append(f"mes ETA: {_etiqueta_mes_eta(mes_sel)}")
-    if empresa_sel != "Todas":
-        filtrado = filtrado[filtrado["EmpresaTransito"] == empresa_sel]
-        activos_txt.append(f"empresa: {empresa_sel}")
-    if busqueda and busqueda.strip():
-        filtrado = filtrado[filtrado["Buscar"].str.contains(_norm(busqueda), regex=False, na=False)]
-        activos_txt.append(f"búsqueda: {busqueda.strip()}")
-    filtrado = ordenar_vista(filtrado, "ETA más próximo")
-
-    resumen_valor = ""
-    if valor_total:
-        parcial = sum(v for v in filtrado.get("ValorNum", []) if es_numero(v))
-        if parcial:
-            resumen_valor = f" · {formato_dinero(parcial)}"
-    # Lista los filtros que están recortando la lista: así un Estado o un País
-    # que quedó puesto de antes no pasa desapercibido cuando "faltan" embarques.
-    detalle_filtros = f" · filtros activos → {'; '.join(activos_txt)}" if activos_txt else ""
-    st.caption(f"Mostrando {len(filtrado)} de {len(df)} embarque(s){resumen_valor}{detalle_filtros}")
-
-    render_lista(filtrado)
-
-    # -------------------- EXPORTAR Y VER DETALLE --------------------
-    e1, e2 = st.columns([1, 2])
-    with e1:
+    with st.container(key=f"tblnk_pie_{clave}", horizontal=True):
+        if len(filtrado) > TOPE_LISTA:
+            abierto = st.session_state.get(f"ver_lista_{tab_key}", False)
+            if st.button(_rotulo_ver(len(filtrado), TOPE_LISTA, abierto), key=f"btn_ver_lista_{tab_key}"):
+                st.session_state[f"ver_lista_{tab_key}"] = not abierto
+                rerun_fragmento()
         st.download_button(
             "Descargar esta vista",
             data=lambda: _df_a_excel(tabla_exportable(filtrado), f"{tab_key}"[:28] or "Vista"),
             on_click="ignore",
-            file_name=f"embarques_{_slug_css(tab_key)}_{hoy_rd().isoformat()}.xlsx",
+            file_name=f"embarques_{_slug_css(tab_key)}_{hoy.isoformat()}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             key=f"dl_vista_{tab_key}",
-            width="stretch",
         )
 
-    if not filtrado.empty:
-        with st.expander("Ver ficha completa de un embarque", expanded=False):
-            opciones_det = _etiquetas_desambiguadas(filtrado, con_categoria=False, largo_desc=40)
-            elegido = st.selectbox("Embarque", opciones_det, key=f"detalle_{tab_key}",
-                                   label_visibility="collapsed")
-            _ficha_embarque(filtrado.iloc[opciones_det.index(elegido)])
-
     # -------------------- ACCIONES DE ADMIN --------------------
-    if rol == "admin":
-        st.write("")
-        with st.expander("Acciones sobre un embarque", expanded=False):
-            _panel_acciones(filtrado, tab_key)
+    if es_admin:
+        with st.container(key=f"tbmas_{clave}"):
+            with st.expander("Acciones sobre un embarque", expanded=False):
+                _panel_acciones(filtrado, tab_key)
 
 
 def _panel_acciones(df: pd.DataFrame, tab_key: str):
-    """Un selector y tres botones, en vez de una lista infinita de botones fila
-    por fila (que con 50 embarques hacía la página inusable)."""
+    """Un selector y dos botones, para llegar a un embarque sin buscarlo en la tabla."""
     con_bl = df[df[COL_BL].astype(str).str.strip() != ""]
     sin_bl = df[df[COL_BL].astype(str).str.strip() == ""]
 
@@ -1761,18 +1177,11 @@ def _panel_acciones(df: pd.DataFrame, tab_key: str):
     fila = con_bl.iloc[opciones.index(elegido)]
     bl, categoria = str(fila[COL_BL]).strip(), fila["Categoria"]
     n_fila = fila.get("FilaSheet")
-    etapa = str(fila.get("EtapaActual", "")).strip()
     clave = clave_fila("acc", tab_key, bl, n_fila)
 
-    if etapa:
-        st.markdown(html_flujo(fechas_flujo_de_fila(fila), etapa,
-                               es_aerea=es_aereo(fila.get(COL_VIA, ""))) + html_contadores(fila),
-                    unsafe_allow_html=True)
-    elif fila["EstadoTexto"] in (EST_PUERTO, EST_RETRASADO):
+    if fila["EstadoTexto"] in (EST_PUERTO, EST_RETRASADO):
         texto = "'Sí, llegó al aeropuerto'" if es_aereo(fila.get(COL_VIA, "")) else "'Sí, llegó a puerto'"
-        st.caption(f"Llegada sin confirmar todavía — usa {texto} en la sección de confirmación, arriba.")
-    st.write("")
-
+        st.caption(f"Llegada sin confirmar todavía — usa {texto} en «¿Ya llegó?», arriba.")
     _archivar(fila, clave, df=df)
     c2, c3 = st.columns(2)
     if c2.button("Editar", key=f"edit_{clave}", width="stretch"):
@@ -1781,28 +1190,17 @@ def _panel_acciones(df: pd.DataFrame, tab_key: str):
         st.session_state["seccion"] = "Editar"
         st.rerun()
     if c3.button("Eliminar", key=f"del_{clave}", width="stretch"):
-        st.session_state[f"confirmar_del_{tab_key}"] = (bl, categoria, n_fila)
+        st.session_state[f"confirmar_del_{tab_key}"] = (bl, categoria, n_fila, fila.get(COL_ACTUALIZACION))
         rerun_fragmento()
 
     pendiente = st.session_state.get(f"confirmar_del_{tab_key}")
     if pendiente:
-        bl_pend, cat_pend, fila_pend = pendiente
-        st.warning(f"¿Eliminar definitivamente el BL {bl_pend} (fila {fila_pend} de {cat_pend})? "
-                   "No se puede deshacer. Si el embarque llegó, confirma la recepción en almacén para "
-                   "conservarlo en el histórico.")
-        d1, d2, _ = st.columns([1, 1, 3])
-        if d1.button("Sí, eliminar", key=f"si_del_{tab_key}", type="primary"):
-            ok, mensaje = eliminar_embarque(bl_pend, cat_pend, fila_sugerida=fila_pend)
-            st.session_state.pop(f"confirmar_del_{tab_key}", None)
-            if ok:
-                registrar_log("Eliminado", bl_pend, cat_pend, f"fila {fila_pend}")
-                invalidar_caches()
-                st.rerun()
-            else:
-                st.error(mensaje)
-        if d2.button("Cancelar", key=f"no_del_{tab_key}"):
-            st.session_state.pop(f"confirmar_del_{tab_key}", None)
-            rerun_fragmento()
+        _confirmar_eliminacion(pendiente, f"confirmar_del_{tab_key}", tab_key)
+
+
+def _ver_transito_o_puerto():
+    """Los dos botones de teléfono y tableta mandan sobre la barra de categorías (es el mismo dato)."""
+    st.session_state["categoria_activa"] = (VISTA_EN_PROCESO_PUERTO if st.session_state.get("vista_movil") == "puerto" else "Todos")
 
 
 def mostrar_dashboard(datos: dict):
@@ -1837,23 +1235,34 @@ def mostrar_dashboard(datos: dict):
     # categoría cuya carga ya llegó entera no desaparezca bajo los pies de quien
     # la tenía seleccionada; muestra su conteo de tránsito (0 si ya no hay).
     opciones = ["Todos"] + [c for c in CATEGORIAS if (df_todo["Categoria"] == c).any()]
+    por_categoria = df_transito["Categoria"].value_counts().to_dict()
+    conteos = {c: len(df_transito) if c == "Todos" else por_categoria.get(c, 0) for c in opciones}
+    etiquetas = {c: f"{c} · {n}" for c, n in conteos.items()}
     if not en_proceso_df.empty:
         opciones.append(VISTA_EN_PROCESO_PUERTO)
-    conteos = df_transito["Categoria"].value_counts().to_dict()
-    etiquetas = {
-        c: (f"{c} · {len(df_transito)}" if c == "Todos"
-            else f"{c} · {len(en_proceso_df)}" if c == VISTA_EN_PROCESO_PUERTO
-            else f"{c} · {conteos.get(c, 0)}")
-        for c in opciones
-    }
-    seleccion = selector_horizontal(
-        "Categoría", opciones, key="categoria_activa", formato=lambda c: etiquetas.get(c, c),
-    )
+        etiquetas[VISTA_EN_PROCESO_PUERTO] = f"{VISTA_EN_PROCESO_PUERTO} · {len(en_proceso_df)}"
+
+    destino = st.session_state.pop("ir_a_categoria", None)
+    if destino in opciones:
+        st.session_state["categoria_activa"] = destino
+    with st.container(key="tbseg_categorias_ancha"):
+        seleccion = selector_horizontal(
+            "Categoría", opciones, key="categoria_activa",
+            formato=lambda c: etiquetas.get(c, c),
+        )
+    if not en_proceso_df.empty:
+        st.session_state["vista_movil"] = "puerto" if seleccion == VISTA_EN_PROCESO_PUERTO else "transito"
+        with st.container(key="tbseg_vista_movil"):
+            st.segmented_control(
+                "Vista", ["transito", "puerto"], key="vista_movil", required=True, label_visibility="collapsed",
+                width="stretch", on_change=_ver_transito_o_puerto,
+                format_func=lambda v: (f"En tránsito **{len(df_transito)}**" if v == "transito"
+                                       else f"En puerto **{len(en_proceso_df)}**"))
 
     # Una confirmación de eliminación abierta en otra categoría no debe
     # sobrevivir al cambio: solo se pierde una confirmación abandonada.
     for k in [k for k in st.session_state
-              if k.startswith("confirmar_del_") and k != f"confirmar_del_{seleccion}"]:
+              if k.startswith(("confirmar_del_", "borrar_fila_")) and not k.endswith(f"_{seleccion}")]:
         st.session_state.pop(k, None)
 
     # Al cambiar de categoría (sobre todo de una categoría a Puerto/Aeropuerto, que tiene otra
@@ -1875,80 +1284,10 @@ def mostrar_dashboard(datos: dict):
 
     with cuerpo:
         if seleccion == VISTA_EN_PROCESO_PUERTO:
-            # Filtros de la vista: Empresa manda y Categoría la sigue. Las opciones de Empresa
-            # salen de todo lo que hay en puerto; las de Categoría, solo de lo que tiene la
-            # Empresa elegida (así nunca ofrece una categoría vacía). Si al cambiar de Empresa
-            # la Categoría elegida ya no existe en ella, vuelve a «Todas». Los conteos de cada
-            # selector: Empresa siempre cuenta el total de lo que hay en puerto (así 'Todas · 13'
-            # no se vuelve 'Todas · 1' al elegir una categoría y no parece un error) y Categoría
-            # cuenta dentro de la Empresa elegida. Lo que se ve filtrado lo dicen la línea
-            # «Mostrando N de M» y los botones Todos · N.
-            # selectbox_sincronizado: las etiquetas llevan conteos que cambian y, con clave
-            # fija, el navegador dejaba el texto viejo ('Todas · 13' con 8 filas); además
-            # conserva el valor tras ↻ Actualizar (que hace st.rerun() antes de dibujarlos).
-            existentes_emp = set(en_proceso_df["EmpresaTransito"]) if "EmpresaTransito" in en_proceso_df.columns else set()
-            emp_puerto = [e for e in EMPRESAS_PAGO if e in existentes_emp]
-            emp_puerto += sorted(e for e in existentes_emp if e not in EMPRESAS_PAGO and e != EMPRESA_SIN_ASIGNAR)
-            if EMPRESA_SIN_ASIGNAR in existentes_emp:
-                emp_puerto.append(EMPRESA_SIN_ASIGNAR)
-            opciones_emp = ["Todas"] + emp_puerto
-            emp_vigente = valor_previo("puerto_empresa", opciones_emp, "Todas")
-
-            de_la_empresa = (en_proceso_df if emp_vigente == "Todas" or "EmpresaTransito" not in en_proceso_df.columns
-                             else en_proceso_df[en_proceso_df["EmpresaTransito"] == emp_vigente])
-            existentes_cat = set(de_la_empresa["Categoria"])
-            cats_puerto = [c for c in CATEGORIAS if c in existentes_cat]
-            cats_puerto += sorted(c for c in existentes_cat if c not in CATEGORIAS)
-            opciones_cat = ["Todas"] + cats_puerto
-            cat_vigente = valor_previo("puerto_categoria", opciones_cat, "Todas")
-
-            def _recorte_puerto(cat, emp):
-                d = en_proceso_df
-                if cat != "Todas":
-                    d = d[d["Categoria"] == cat]
-                if emp != "Todas" and "EmpresaTransito" in d.columns:
-                    d = d[d["EmpresaTransito"] == emp]
-                return d
-
-            base_cat = _recorte_puerto("Todas", emp_vigente)    # conteos de Categoría: con Empresa aplicada
-            base_emp = en_proceso_df                             # conteos de Empresa: SIEMPRE el total (Empresa manda)
-            conteo_cat = base_cat["Categoria"].value_counts().to_dict()
-            conteo_emp = (base_emp["EmpresaTransito"].value_counts().to_dict()
-                          if "EmpresaTransito" in base_emp.columns else {})
-
-            # Empresa primero y Categoría al lado, del mismo tamaño y a la izquierda; la
-            # tercera columna queda vacía a propósito para que no se estiren.
-            fe, fc, _resto = st.columns([1, 1, 2])
-            with fe:
-                emp_sel = selectbox_sincronizado(
-                    "Empresa", opciones_emp, "puerto_empresa",
-                    lambda e: (f"Todas · {len(base_emp)}" if e == "Todas" else f"{e} · {conteo_emp.get(e, 0)}"),
-                    emp_vigente)
-            with fc:
-                cat_sel = selectbox_sincronizado(
-                    "Categoría", opciones_cat, "puerto_categoria",
-                    lambda c: (f"Todas · {len(base_cat)}" if c == "Todas" else f"{c} · {conteo_cat.get(c, 0)}"),
-                    cat_vigente)
-            vista_puerto = _recorte_puerto(cat_sel, emp_sel)
-            if vista_puerto.empty:
-                st.info("No hay embarques en puerto/aeropuerto con esa combinación de Categoría y Empresa.")
-                return
-            if emp_sel != "Todas" or cat_sel != "Todas":
-                filtros_txt = " · ".join(t for t in (f"Empresa: {emp_sel}" if emp_sel != "Todas" else "",
-                                                     f"Categoría: {cat_sel}" if cat_sel != "Todas" else "") if t)
-                st.caption(f"Mostrando {len(vista_puerto)} de {len(en_proceso_df)} en puerto/aeropuerto · {filtros_txt}")
-            st.markdown(html_chips(vista_puerto["EtapaActual"].value_counts().to_dict()),
-                        unsafe_allow_html=True)
-            html_atraso_puerto(vista_puerto, contexto=VISTA_EN_PROCESO_PUERTO)
-            st.divider()
-            # El rol "compras" no ve Estatus de Pago: conserva el diagrama de siempre.
-            cargos = None
-            if rol != "compras":
-                cargos, aviso_cargos = tz.leer_cargos(datos, vista_puerto[COL_BL])
-                if aviso_cargos:
-                    st.caption(aviso_cargos)
-            _panel_en_proceso(vista_puerto, rol, contexto=VISTA_EN_PROCESO_PUERTO, cargos=cargos)
+            _vista_puerto(en_proceso_df, rol, datos)
             return
-
         sub = df_transito if seleccion == "Todos" else df_transito[df_transito["Categoria"] == seleccion]
-        _render_categoria(sub, rol, seleccion, recibidas_mes)
+        if sub.empty:
+            st.info("No hay embarques en tránsito en esta categoría.")
+            return
+        _render_categoria(sub, rol, seleccion, recibidas_mes, datos["historico"], conteos)

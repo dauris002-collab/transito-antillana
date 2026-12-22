@@ -325,7 +325,9 @@ def ordenes_configurado() -> bool:
 def get_spreadsheet_ordenes():
     creds = Credentials.from_service_account_info(st.secrets["gcp_service_account"],
                                                   scopes=["https://www.googleapis.com/auth/spreadsheets"])
-    return gspread.authorize(creds).open_by_key(str(st.secrets["ORDENES_SHEET_ID"]).strip())
+    cliente = gspread.authorize(creds)
+    cliente.set_timeout(getattr(sio, "ESPERA_GOOGLE", (10, 30)))   # sin tope, una conexión colgada bloquea la vista
+    return cliente.open_by_key(str(st.secrets["ORDENES_SHEET_ID"]).strip())
 
 
 @st.cache_resource
@@ -1047,6 +1049,7 @@ def _resultado(f):
     return envoltura
 
 
+@getattr(sio, "_sin_repetir", lambda f: f)
 @_resultado
 def aplicar_carga(lineas: list, nombre_archivo: str = ""):
     """Aplica una carga masiva. La comparación se repite EN VIVO bajo candado (no se confía en la vista
@@ -1089,6 +1092,7 @@ def _comparable(clave: str, valor, orden: bool = False):
     return valor
 
 
+@getattr(sio, "_sin_repetir", lambda f: f)
 @_resultado
 def guardar_edicion(doc: str, cambios_orden: dict, cambios_lineas: dict):
     """Cambios hechos en pantalla sobre UNA orden. `cambios_orden` = {clave: (antes, nuevo)};

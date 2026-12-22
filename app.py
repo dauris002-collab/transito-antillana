@@ -302,19 +302,16 @@ def main():
     # La barra lateral llega colapsada en celular: el botón de actualizar tiene
     # que estar también aquí arriba, o desde el teléfono no hay forma de refrescar
     # sin recargar la página entera.
-    st.markdown('<div class="nav-rotulo">Sección</div>', unsafe_allow_html=True)
     ROTULO_SECCION = {"Dashboard": "Tránsito"}
-    nav, actualizar = st.columns([5, 1])
-    with nav:
+    with st.container(key="barra_secciones", horizontal=True, vertical_alignment="center"):
         if len(secciones) > 1:
             # v5.57: la sección se llama «Tránsito» en pantalla; la clave interna sigue siendo
             # "Dashboard" para no cambiar los saltos por código ni las pruebas (DECISIONS #63).
-            seccion = selector_horizontal("Sección", secciones, key="seccion_actual", ancho="content",
+            seccion = selector_horizontal("Sección", secciones, key="seccion_actual",
                                           formato=lambda s: ROTULO_SECCION.get(s, s))
         else:
             seccion = secciones[0]
-    with actualizar:
-        if st.button("↻ Actualizar", key="refrescar_top", width="stretch"):
+        if st.button("↻ Actualizar", key="refrescar_top"):
             invalidar_caches()
             st.rerun()
     mostrar_avisos_pendientes()

@@ -55,8 +55,9 @@ El código de la vista (`declaraciones.py` y la lectura en `sheets_io.py`) se bo
 
 ## Sheet de órdenes de compra (decisión #37)
 
+- Carga desde el PDF de SAP (22 dic 2026, DECISIONS): `carga_pdf.py` + `ordenes.leer_pdfs`; requiere `pdfplumber`.
 - Flujo de repuesto (22 dic 2026, DECISIONS): `flujo_repuesto.py` arma los diez pasos; del BL en adelante lee Cargas (o la pestaña `Embarques` del Sheet de órdenes si el BL no está).
-- Sheet aparte, la cuenta de servicio como EDITOR. Pestañas: `Órdenes` (llave: Orden de Compras), una pestaña POR RESPONSABLE (llave: Orden de Compras + Posición; sus nombres salen de `Listas → RESPONSABLE`) y, si existe, el `Desglose` heredado; `Instrucciones` y `Listas` no se leen como líneas. Columnas y alias en `ordenes.COLUMNAS_O` / `COLUMNAS_D` (23 columnas, dos «ESTATUS»: la 2.ª es `estatus2`).
+- Sheet aparte, la cuenta de servicio como EDITOR. Pestañas: `Órdenes` (llave: Orden de Compras), una pestaña POR RESPONSABLE (llave: Orden de Compras + Posición; sus nombres salen de `Listas → RESPONSABLE`) y, si existe, el `Desglose` heredado; `Instrucciones` y `Listas` no se leen como líneas. Columnas y alias en `ordenes.COLUMNAS_O` / `COLUMNAS_D` (desde el 22 dic 2026 el Sheet real tiene un solo «ESTATUS» y no lleva FECHA DE SOLICITUD, Solicitante, No. Parte ni PUERTO; el código las tolera).
 - Módulo `ordenes.py` (lectura con caché 120 s y `token` = hora de la lectura principal; fallos aislados). Escritura con candado, relectura en vivo, RAW por posición de encabezado, bitácora en el `Log` principal. Nunca borra celdas.
 - Apps Script `apps_script/ordenes_onedit.gs` (activador instalable «Al editar»): sella FECHA ACTUALIZACIÓN y ACTUALIZADO POR de lo editado a mano en cualquier pestaña de responsable o en Órdenes. La zona horaria del Sheet debe ser Santo Domingo.
 - Alta: crear el Sheet desde `Seguimiento_Ordenes_Compra_v3.xlsx` (Archivo → Importar; el v2 con `Desglose` sigue leyéndose), compartirlo con la cuenta de servicio como Editor, agregar el secret `ORDENES_SHEET_ID`, agregar PINs con `rol = "compras"` y reiniciar la app.

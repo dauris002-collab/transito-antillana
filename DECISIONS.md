@@ -540,3 +540,11 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **`verificar.sh`:** los cinco pasos en verde, también las pruebas de la base.
 - **Al publicar:** Reboot en Community Cloud.
 - **Sin verificar:** Community Cloud, los Sheets reales y un iPhone de verdad.
+
+## Órdenes de compra: carga desde el PDF y Sheet recortado (22 dic 2026)
+
+- El PDF de la orden de SAP se carga directo (`carga_pdf.py`, pdfplumber). Si las líneas no suman el «Total net value», no se carga nada de ese PDF.
+- La línea va a la pestaña de quien dice «Solicitado por» (Yokairis primero si aparece con otro). Sin pestaña reconocida se rechaza: nunca se asigna a quien sube el archivo.
+- Se guarda al subir solo si agrega (líneas nuevas o celdas vacías); si cambiaría algo ya escrito, hay vista previa y botón, y en vivo se vuelve a comprobar.
+- Proveedor en limpio (International, Bomag, Hitachi, Agco, Agrator…) al escribir; lo ya escrito en el Sheet no se reescribe al leer.
+- Del Sheet salen FECHA DE SOLICITUD, Solicitante, No. Parte, 2.º ESTATUS y PUERTO / Aeropuerto. El código las sigue leyendo si vuelven, sin avisar si faltan.

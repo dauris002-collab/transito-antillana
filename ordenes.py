@@ -26,8 +26,9 @@ REGLAS (decididas el 24 nov 2026):
  - Fechas siempre día/mes/año. Un TEXTO con día y mes ambos <= 12 (05/11/2026) se rechaza en la
    carga masiva en vez de adivinarlo; fechas reales de Excel/Sheets no tienen ese problema.
 
-CARGA: (1) directo en el Sheet; (2) masiva por Excel/CSV desde la app (rol admin o compras): vista
-previa y, al guardar, la comparación se repite EN VIVO bajo candado. Nunca borra: una celda vacía
+CARGA: (1) directo en el Sheet; (2) masiva por PDF (orden de compra de SAP, ver carga_pdf.py) o Excel/CSV
+desde la app (rol admin o compras): un PDF que solo agrega datos se guarda al subirlo; si cambiaría algo ya
+escrito, o es Excel/CSV, hay vista previa y botón. Al guardar, la comparación se repite EN VIVO bajo candado. Nunca borra: una celda vacía
 del Excel no vacía la del Sheet, y lo que Repuesto ya llenó (solicitud, factura, material antiguo,
 cliente) no se pisa. Toda escritura va por posición de encabezado, en RAW, y queda en la bitácora.
 
@@ -59,6 +60,7 @@ from sheets_io import (
     _norm, _norm_encabezado, a_numero, ahora_rd, hoy_rd, parsear_fecha,
 )
 from ui_encabezado import avisar_tras_recarga, encabezado_html, recordar_filtro, restaurar_filtro
+import carga_pdf as cp
 import trazabilidad as tz
 import flujo_repuesto as fr
 import ui_tablero as tb
@@ -114,7 +116,10 @@ COLUMNAS_D = [
     ("almacen", "ALMACÉN NUESTRO", ("Almacen nuestro", "Almacén", "Almacen")),
     ("coment", "COMENTARIOS", ("COMENTARIO", "Observaciones")),
 ]
-OPCIONALES_D = {"nparte", "estatus2", "salfab", "consol", "bl"}   # si el Sheet no las trae no se avisa (solo falla si se intenta escribirlas)
+# Si el Sheet no las trae no se avisa (solo falla si se intenta escribirlas). Las cinco primeras se quitaron del
+# Sheet el 22 dic 2026 (pedido de Dauris); se siguen leyendo si alguien las vuelve a poner.
+OPCIONALES_D = {"sol", "solicitante", "nparte", "estatus2", "puerto", "salfab", "consol", "bl"}
+QUITADAS_DEL_SHEET = ("sol", "solicitante", "nparte", "estatus2", "puerto")   # no van en la plantilla
 ESTATUS_DESPACHO = ["DESPACHADO", "COMPLETA", "PARCIAL"]
 COLUMNAS_O = [
     ("doc", "DOCUMENTO COMPRAS", ("Documento compras", "Orden de Compras", "No. Orden", "Orden", "Documento")),
@@ -780,7 +785,7 @@ def construir(t: dict, hoy: date, cargas: dict | None = None) -> dict:
         df_o["_v"] = df_o["Dias"].fillna(-1)
         df_o = df_o.sort_values(["_v", "Doc"], ascending=[False, True]).drop(columns="_v").reset_index(drop=True)
     return {"ordenes": df_o, "lineas": df_l, "cerradas": len(cerradas), "completas_abiertas": completas_abiertas,
-            "avisos": avisos}
+            "avisos": avisos, "columnas": set().union(*(h["pos"] for h in t["hojas"].values()))}
 
 
 def es_viejo(dias) -> bool:
@@ -890,6 +895,43 @@ def leer_archivo(contenido: bytes, nombre: str) -> dict:
     return {"lineas": lineas, "rechazos": rechazos, "avisos": avisos}
 
 
+def leer_pdfs(archivos: list, nombres: list) -> dict:
+    """`archivos` = [(nombre, bytes)] de órdenes de compra en PDF; `nombres` = pestañas de responsable. Devuelve lo
+    mismo que `leer_archivo`, para que `planificar` las trate igual. Un PDF ilegible se rechaza entero."""
+    lineas, rechazos, avisos, vistas = [], [], [], {}
+    for nombre, contenido in archivos:
+        try:
+            oc = cp.leer_oc(contenido)
+        except ValueError as e:
+            rechazos.append((nombre, "", "", str(e)))
+            continue
+        resp = cp.responsable_de(oc["solicitante"], nombres)
+        emp = next((e for e in EMPRESAS if _norm(e).split()[0] in _norm(oc["consignado"])), None)
+        if oc["fdoc"] is None:
+            avisos.append(f"{nombre}: no pude leer la fecha del documento.")
+        if emp is None:
+            avisos.append(f"{nombre}: no reconocí la empresa («{oc['consignado']}»).")
+        for i, x in enumerate(oc["lineas"], start=1):
+            clave = (oc["doc"], x["pos"])
+            donde = f"{nombre} · {i}"
+            if clave in vistas:
+                rechazos.append((donde, *clave, f"ya venía en {vistas[clave]}"))
+                continue
+            vistas[clave] = nombre
+            reg = {"fila_excel": donde, "doc": oc["doc"], "pos": x["pos"], "mat": x["mat"] or None,
+                   "matant": x["matant"] or None, "texto": x["texto"] or None, "pedida": x["pedida"],
+                   "fdoc": oc["fdoc"], "cliente": oc["cliente"] or None, "nosol": oc["nosol"] or None,
+                   "prov": oc["proveedor"] or None, "emp": emp, "resp": resp,
+                   "solicitante_pdf": oc["solicitante"]}
+            lineas.append(reg)
+    return {"lineas": lineas, "rechazos": rechazos, "avisos": avisos}
+
+
+def solo_agrega(plan: dict) -> bool:
+    """True si el plan no cambia nada que ya estuviera escrito: líneas nuevas y celdas vacías que se llenan."""
+    return all(antes is None for c in plan["cambios"] for antes, _ in c["cambios"].values())
+
+
 def _destino(ln: dict, t: dict, usuario: str, rol: str, por_doc: dict):
     """Pestaña donde va una línea NUEVA: 1) donde ya viven otras líneas de esa orden; 2) la pestaña del
     RESPONSABLE que trae el archivo; 3) la de «RESPONSABLE» en la hoja Órdenes; 4) la del usuario de Compras.
@@ -902,6 +944,8 @@ def _destino(ln: dict, t: dict, usuario: str, rol: str, por_doc: dict):
     con_resp = [h for h, i in t["hojas"].items() if i["resp"]]
     if not con_resp:
         return next(iter(t["hojas"]), None)
+    if "solicitante_pdf" in ln:   # un PDF va a quien lo solicitó o a ninguna parte: nunca a quien lo sube
+        return _hoja_de(ln.get("resp"), con_resp) if ln.get("resp") else None
     o = t["idx_o"].get(doc)
     candidatos = [ln.get("resp"), o["resp"] if o else None, usuario if rol == "compras" else None]
     for c in candidatos:
@@ -924,9 +968,15 @@ def planificar(lineas: list, t: dict, usuario: str, rol: str) -> dict:
         if actual is None:
             hoja = _destino(ln, t, usuario, rol, por_doc)
             if hoja is None:
-                sin_destino.append((ln["fila_excel"], doc, ln["pos"],
-                                    "no se sabe de qué responsable es: pon su nombre en la columna RESPONSABLE "
-                                    "(" + ", ".join(h for h, i in t["hojas"].items() if i["resp"]) + ")"))
+                tabs = ", ".join(h for h, i in t["hojas"].items() if i["resp"])
+                if "solicitante_pdf" in ln:
+                    quien = ln["solicitante_pdf"]
+                    motivo = ((f"el PDF dice que la solicitó «{quien}», que no tiene pestaña ({tabs}): agrégalo en "
+                               f"{PESTANA_LISTAS} y crea su pestaña") if quien else
+                              "el PDF no dice quién la solicitó: agrégala a mano en la pestaña que corresponda")
+                else:
+                    motivo = f"no se sabe de qué responsable es: pon su nombre en la columna RESPONSABLE ({tabs})"
+                sin_destino.append((ln["fila_excel"], doc, ln["pos"], motivo))
                 continue
             por_doc.setdefault(doc, hoja)
             vals = {k: ln[k] for k in ("doc", "pos", *ESCRIBIBLES_D) if ln.get(k) is not None}
@@ -955,6 +1005,8 @@ def planificar(lineas: list, t: dict, usuario: str, rol: str) -> dict:
                 sin_cambio += 1
         # Datos de la ORDEN. Con pestaña de responsable, el responsable ES la pestaña.
         extra = {k: ln[k] for k in ("prov", "resp", "emp") if ln.get(k)}
+        if "prov" in extra:
+            extra["prov"] = cp.proveedor_limpio(extra["prov"])
         resp_hoja = t["hojas"][hoja]["resp"]
         if resp_hoja:
             extra["resp"] = resp_hoja
@@ -1127,9 +1179,10 @@ def _resultado(f):
 
 @getattr(sio, "_sin_repetir", lambda f: f)
 @_resultado
-def aplicar_carga(lineas: list, nombre_archivo: str = ""):
+def aplicar_carga(lineas: list, nombre_archivo: str = "", solo_agregar: bool = False):
     """Aplica una carga masiva. La comparación se repite EN VIVO bajo candado (no se confía en la vista
-    previa). Devuelve (ok, mensaje)."""
+    previa). `solo_agregar` (guardado automático de un PDF): si en vivo resulta que cambiaría algo ya escrito, no
+    escribe nada. Devuelve (ok, mensaje)."""
     error = _verificar_rol()
     if error:
         return False, error
@@ -1141,6 +1194,9 @@ def aplicar_carga(lineas: list, nombre_archivo: str = ""):
             extra = (f" {len(plan['sin_destino'])} línea(s) quedaron sin cargar por no tener responsable."
                      if plan["sin_destino"] else "")
             return True, "El archivo no trae nada nuevo: el Sheet ya tiene esos datos." + extra
+        if solo_agregar and not solo_agrega(plan):
+            invalidar()
+            return False, "El Sheet cambió mientras subías el archivo: revisa los cambios antes de guardar."
         _escribir_planes(ss, ws_o, t, plan, usuario)
     invalidar()
     resumen = (f"{len(plan['nuevas'])} líneas nuevas, {len(plan['cambios'])} actualizadas, "
@@ -1242,7 +1298,8 @@ def plantilla_excel() -> bytes:
     wb = Workbook()
     ws = wb.active
     ws.title = PESTANA_CARGA
-    cols = [n for k, n, _ in COLUMNAS_D if k != "pend"] + ["PROVEEDOR", "RESPONSABLE", "EMPRESA"]
+    cols = [n for k, n, _ in COLUMNAS_D if k != "pend" and k not in QUITADAS_DEL_SHEET] \
+        + ["PROVEEDOR", "RESPONSABLE", "EMPRESA"]
     for j, n in enumerate(cols, start=1):
         c = ws.cell(1, j, n)
         c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="0C447C")
@@ -1251,8 +1308,8 @@ def plantilla_excel() -> bytes:
     ins = wb.create_sheet("Instrucciones")
     for i, t in enumerate([
         "Una fila por línea de la orden. Obligatorias: Orden de Compras y Posición (juntas son la llave).",
-        "Del reporte de SAP (ME2N) basta con Orden de Compras, Posición, Material, Texto breve, Cantidad de pedido, "
-        "Fecha documento y Solicitante.",
+        "Del reporte de SAP (ME2N) basta con Orden de Compras, Posición, Material, Texto breve, Cantidad de pedido "
+        "y Fecha documento. Con el PDF de la orden no hace falta esta plantilla: súbelo directamente.",
         "RESPONSABLE (columna del final): la línea nueva se guarda en la pestaña de esa persona. Sin responsable no "
         "se carga, salvo que la orden ya exista (entonces va a la pestaña donde ya está).",
         "Celda sin dato = vacía. «Lo Llena Repuesto» y «PENDIENTE» se leen como vacío.",
@@ -1261,8 +1318,7 @@ def plantilla_excel() -> bytes:
         "Fechas como fecha de Excel, o con el mes en letras (05-nov-2026). 05/11/2026 como TEXTO se rechaza.",
         "La carga nunca borra: una celda vacía no vacía la del Sheet, y lo que Repuesto ya llenó no se pisa.",
         "PROVEEDOR y EMPRESA son opcionales y solo se usan para órdenes nuevas o con esos datos vacíos.",
-        "Las dos columnas ESTATUS: la 1.ª es el estatus de la línea; la 2.ª es informativa (DESPACHADO / COMPLETA / "
-        "PARCIAL). ALMACÉN = consolidador o courier; ALMACÉN NUESTRO = almacén de Antillana.",
+        "ALMACÉN = consolidador o courier; ALMACÉN NUESTRO = almacén de Antillana.",
     ], start=1):
         ins.cell(i, 1, t)
     ins.column_dimensions["A"].width = 120
@@ -1300,6 +1356,8 @@ def _encabezado(hora, libro: str = "") -> None:
 
 
 def _csv(df: pd.DataFrame) -> bytes:
+    df = df.drop(columns=[c for c in ("NParte", "Solicitante", "Solicitantes", "Recepcion", "Puerto", "Despacho")
+                          if c in df.columns and not any(_hay(x) and x != "" for x in df[c])])
     return df.to_csv(index=False).encode("utf-8-sig")
 
 
@@ -1725,29 +1783,74 @@ def _vista_desglose(d: dict, usuario: str, rol: str) -> None:
 
 
 # ------------------------------- carga y edición ------------------------------
+@st.cache_data(max_entries=4, show_spinner="Leyendo el PDF…")
+def _leer_pdfs_cache(archivos: tuple, nombres: tuple) -> dict:
+    return leer_pdfs(list(archivos), list(nombres))
+
+
+def _resumen_pdfs(lineas: list, nuevas: list) -> pd.DataFrame:
+    """Lo que se leyó de cada orden: para ver de un vistazo a quién va."""
+    destino = {n["key"][0]: n["hoja"] for n in nuevas}
+    filas: dict = {}
+    for ln in lineas:
+        f = filas.setdefault(ln["doc"], {"Orden": ln["doc"], "Proveedor": ln.get("prov") or "",
+                                         "Solicitó": ln.get("solicitante_pdf") or "no dice",
+                                         "Pestaña": destino.get(ln["doc"]) or ln.get("resp") or "",
+                                         "Cliente": ln.get("cliente") or "", "Líneas": 0})
+        f["Líneas"] += 1
+    return pd.DataFrame(list(filas.values()))
+
+
 def _ui_carga_masiva(d: dict, t: dict, usuario: str, rol: str) -> None:
-    st.markdown("#### Carga masiva desde Excel o CSV")
-    st.caption("Mismas columnas que las pestañas de responsable (sirve el Excel de SAP ME2N). Cada línea NUEVA se guarda "
-               "en la pestaña de su RESPONSABLE (o donde ya está su orden). Nunca borra: una celda vacía no vacía la del "
-               "Sheet y lo que Repuesto ya llenó no se pisa. Líneas nuevas entran como COLOCADA si no traen estatus.")
-    st.download_button("⬇ Descargar plantilla", plantilla_excel(), "plantilla_ordenes_compra.xlsx",
-                       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="oc_plantilla")
-    archivo = st.file_uploader("Archivo", type=["xlsx", "csv"], key="oc_archivo", label_visibility="collapsed")
-    if archivo is None:
+    st.markdown("#### Cargar órdenes de compra")
+    st.caption("Sube el PDF de la orden (uno o varios): la app llena el Sheet y la orden queda en la pestaña de quien "
+               "la solicitó. Si solo agrega datos, se guarda al subirlo; si cambiaría algo ya escrito, primero te lo "
+               "muestra. También acepta Excel o CSV.")
+    archivos = st.file_uploader("Archivos", type=["pdf", "xlsx", "csv"], accept_multiple_files=True, key="oc_archivo",
+                                label_visibility="collapsed")
+    st.download_button("⬇ Plantilla de Excel", plantilla_excel(), "plantilla_ordenes_compra.xlsx",
+                       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="oc_plantilla",
+                       type="tertiary")
+    if not archivos:
         return
-    try:
-        leido = leer_archivo(archivo.getvalue(), archivo.name)
-    except ValueError as e:
-        st.error(str(e))
+    pdfs = [a for a in archivos if a.name.lower().endswith(".pdf")]
+    if pdfs and len(pdfs) != len(archivos) or not pdfs and len(archivos) > 1:
+        st.warning("Sube los PDF juntos, o un solo Excel/CSV.")
         return
+    nombre = ", ".join(a.name for a in archivos)
+    if pdfs:
+        tabs = tuple(h for h, i in t["hojas"].items() if i["resp"])
+        leido = _leer_pdfs_cache(tuple((a.name, a.getvalue()) for a in pdfs), tabs)
+    else:
+        try:
+            leido = leer_archivo(archivos[0].getvalue(), nombre)
+        except ValueError as e:
+            st.error(str(e))
+            return
     plan = planificar(leido["lineas"], t, usuario, rol)
+    rechazos = list(leido["rechazos"]) + list(plan["sin_destino"])
+    firma = hashlib.md5(b"".join(a.getvalue() for a in archivos)).hexdigest()
+    if pdfs and plan["hay_cambios"] and not rechazos and solo_agrega(plan) and st.session_state.get("oc_auto") != firma:
+        st.session_state["oc_auto"] = firma   # un solo intento automático por archivo
+        ok, msg = aplicar_carga(leido["lineas"], nombre, solo_agregar=True)
+        if ok:
+            st.session_state["oc_hecho"] = (firma, msg)
+            avisar_tras_recarga(msg)
+            st.rerun()
+        st.error(msg)
+    hecho = st.session_state.get("oc_hecho")
+    if pdfs and hecho and hecho[0] == firma and not plan["hay_cambios"] and not rechazos:
+        st.success(hecho[1])
+        st.dataframe(_resumen_pdfs(leido["lineas"], []), hide_index=True, width="stretch")
+        return
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Líneas nuevas", len(plan["nuevas"]))
     c2.metric("Líneas con cambios", len(plan["cambios"]))
     c3.metric("Sin cambio", plan["sin_cambio"])
-    rechazos = list(leido["rechazos"]) + list(plan["sin_destino"])
     c4.metric("Rechazadas", len(rechazos))
-    if plan["ord_nuevas"]:
+    if pdfs and leido["lineas"]:
+        st.dataframe(_resumen_pdfs(leido["lineas"], plan["nuevas"]), hide_index=True, width="stretch")
+    elif plan["ord_nuevas"]:
         st.caption("Órdenes nuevas que se crean en la pestaña Órdenes: " + ", ".join(sorted(plan["ord_nuevas"])[:15]))
     destinos = {}
     for n in plan["nuevas"]:
@@ -1755,8 +1858,9 @@ def _ui_carga_masiva(d: dict, t: dict, usuario: str, rol: str) -> None:
     if destinos:
         st.caption("Líneas nuevas por pestaña: " + " · ".join(f"{h} {c}" for h, c in sorted(destinos.items())))
     if rechazos:
-        with st.expander(f"Líneas rechazadas ({len(rechazos)}) — no se cargan", expanded=True):
-            st.dataframe(pd.DataFrame(rechazos, columns=["Fila del archivo", "Documento", "Posición", "Motivo"]),
+        with st.expander(f"Rechazadas ({len(rechazos)}): no se cargan", expanded=True):
+            st.dataframe(pd.DataFrame([tuple(str(x) for x in r) for r in rechazos],
+                                      columns=["Archivo o fila", "Documento", "Posición", "Motivo"]),
                          hide_index=True, width="stretch")
     if leido["avisos"]:
         with st.expander(f"Avisos ({len(leido['avisos'])})"):
@@ -1764,16 +1868,16 @@ def _ui_carga_masiva(d: dict, t: dict, usuario: str, rol: str) -> None:
                 st.write(a)
     if plan["cambios"]:
         with st.expander(f"Cambios en líneas existentes ({len(plan['cambios'])})"):
-            filas = [{"Pestaña": c["hoja"], "Línea": f"{c['key'][0]}/{c['key'][1]}", "Campo": NOMBRE_D[k], "Antes": _texto(a), "Ahora": _texto(n),
-                      "Conservado": ""} for c in plan["cambios"] for k, (a, n) in c["cambios"].items()][:300]
+            filas = [{"Pestaña": c["hoja"], "Línea": f"{c['key'][0]}/{c['key'][1]}", "Campo": NOMBRE_D[k], "Antes": _texto(a), "Ahora": _texto(n)}
+                     for c in plan["cambios"] for k, (a, n) in c["cambios"].items()][:300]
             st.dataframe(pd.DataFrame(filas), hide_index=True, width="stretch")
     if not plan["hay_cambios"]:
-        st.info("El archivo no trae nada nuevo respecto al Sheet.")
+        st.info("No hay nada nuevo: el Sheet ya tiene esos datos." if not rechazos else "No hay nada que guardar.")
         return
     st.caption("Al guardar, la comparación se repite con el Sheet en ese momento.")
     if st.button(f"Aplicar carga ({len(plan['nuevas'])} nuevas, {len(plan['cambios'])} actualizadas)", type="primary",
                  key="oc_aplicar"):
-        ok, msg = aplicar_carga(leido["lineas"], archivo.name)
+        ok, msg = aplicar_carga(leido["lineas"], nombre)
         if ok:
             avisar_tras_recarga(msg)
             st.rerun()
@@ -1831,6 +1935,7 @@ def _form_editar(d: dict, doc: str, pre: str = "") -> None:
             "Salió de fábrica": lin["SalFab"], "En consolidador": lin["Consol"], "Embarque": lin["Embarque"],
             "BL / guía": lin["BL"].replace("", None), "ETA": lin["ETASheet"], "Puerto": lin["Puerto"].replace("", None),
             "Almacén": lin["Almacen"].replace("", None), "Comentario": lin["Coment"].replace("", None)})
+        base = base.drop(columns=[c for c, k in (("Despacho", "estatus2"), ("Puerto", "puerto")) if k not in d["columnas"]])
         editado = st.data_editor(
             base, hide_index=True, width="stretch", key=f"oc_ed{pre}_{_slug(doc)}_{firma}",
             disabled=["Pos", "Descripción", "Pedida"],
@@ -1864,6 +1969,8 @@ def _form_editar(d: dict, doc: str, pre: str = "") -> None:
         pos = base.loc[i, "Pos"]
         cam = {}
         for col, k in mapa.items():
+            if col not in base.columns:
+                continue
             a, n = base.loc[i, col], editado.loc[i, col]
             a, n = _comparable(k, a if not pd.isna(a) else None), _comparable(k, n if not pd.isna(n) else None)
             if k == "transp" and isinstance(n, str):

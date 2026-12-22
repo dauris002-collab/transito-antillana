@@ -1337,9 +1337,8 @@ def _lista_lineas(lineas: pd.DataFrame) -> str:
     filas = []
     for r in lineas.head(MAX_LINEAS_FILA).itertuples():
         texto, clase = _estatus_linea(r.Estatus)
-        parte = ", ".join(x for x in (r.Material, f"parte {r.NParte}" if r.NParte else "") if x)
         filas.append(
-            f'<div class="r"><span><b>{_esc(r.Texto or r.Material)}</b><small>{_esc(parte)}</small></span>'
+            f'<div class="r"><span><b>{_esc(r.Texto or r.Material)}</b><small>{_esc(r.Material)}</small></span>'
             f'<span class="solo-pc tb-n">{_cant(r.Pedida)}</span><span class="solo-pc tb-n">{_cant(r.Desp)}</span>'
             f'<span class="der tb-n {_falta(r)}">{_cant(r.Pend)}<span class="tx"> de {_cant(r.Pedida)} pendientes</span></span>'
             f'<span>{_mini(_rango_etapa(r.Estatus), r.Estatus == "BACKORDER")}</span><span class="der {clase}">{_esc(texto)}</span>'
@@ -1375,8 +1374,7 @@ def _detalle_orden(o, lineas: pd.DataFrame) -> str:
     cerradas = int(o.Lineas) - int(o.Abiertas)
     datos = tb.datos_fila([
         ("Empresa", o.Empresa, True), ("Responsable", o.Responsable, True), ("Recepción", _fd(o.Recepcion)),
-        ("Colocación", _fd(o.Colocacion)), ("ETA", _texto_eta(lineas)), ("Unidades despachadas", despachado),
-        ("Solicita", o.Solicitantes)], amplia=True)
+        ("Colocación", _fd(o.Colocacion)), ("ETA", _texto_eta(lineas)), ("Unidades despachadas", despachado)], amplia=True)
     nota = _comentarios(o)
     if cerradas > 0:
         nota += f'<div class="tb-nota">{_lineas_txt(cerradas)} {"completa o cancelada no se muestra" if cerradas == 1 else "completas o canceladas no se muestran"}.</div>'
@@ -1387,13 +1385,12 @@ def _html_orden(o, lineas: pd.DataFrame, abierta: bool = False) -> str:
     """Una orden como fila de la Vista general."""
     ests = list(lineas["Estatus"])
     estatus = f'<span class="{_estatus_orden(o)}">{_esc(o.Derivado)}</span>'
-    n = _lineas_txt(int(o.Abiertas)) if o.Abiertas == o.Lineas else f"{o.Abiertas} de {_lineas_txt(int(o.Lineas))}"
     doc, prov, emp = _esc(o.Doc), _esc(o.Proveedor or "sin proveedor"), _esc(o.Empresa)
     hace = _actualizado(o.Dias, o.SinSello)
     return tb.html_fila(
         "tb-gO",
         [f'<b class="tb-n">{doc}</b><small>{_esc(o.Facturas)}</small>', f'<b>{prov}</b><small class="tb-cq">{emp}</small>',
-         (emp, "tb-dq"), _esc(o.Responsable), _mini_orden(ests), f"{estatus}<small>{n}</small>", (_fd(o.ETA), "tb-n"), hace],
+         (emp, "tb-dq"), _esc(o.Responsable), _mini_orden(ests), estatus, (_fd(o.ETA), "tb-n"), hace],
         [(f'<b class="tb-n">{doc}</b>', estatus),
          (f"<b>{prov}</b>", f'<span class="tb-gris">ETA {_fd(o.ETA)}</span>' if _hay(o.ETA) else ""),
          (f'<span class="tb-gris">{_esc(o.Responsable)}</span>', hace.replace("<small>", '<small class="tb-solo-pc">'))],
@@ -1502,7 +1499,7 @@ def _html_responsable(nombre: str, sub: pd.DataFrame, por_doc: dict, vacia: pd.D
             f'<span class="der">{_esc(x.Proveedor or "sin proveedor")}</span><span>{_mini_orden(list(ls["Estatus"]))}</span>'
             f'<span class="der {_estatus_orden(x)}">{_esc(x.Derivado)}</span><span>{_actualizado(x.Dias, x.SinSello)}</span>'
             f'<span class="tb-ch"></span></summary>{_lista_lineas(ls)}{_comentarios(x)}</details>')
-    lista = ('<div class="tb-li R"><div class="r cab"><span>Orden</span><span>Proveedor</span><span>Ruta</span><span>Estatus</span>'
+    lista = '<div class="tb-nota">Sin órdenes abiertas.</div>' if not filas else ('<div class="tb-li R"><div class="r cab"><span>Orden</span><span>Proveedor</span><span>Ruta</span><span>Estatus</span>'
              '<span>Actualizado</span><span></span></div>' + "".join(filas) + "</div>")
     abiertas = _ordenes_txt(k["abiertas"])
     return tb.html_fila(
@@ -1514,7 +1511,8 @@ def _html_responsable(nombre: str, sub: pd.DataFrame, por_doc: dict, vacia: pd.D
 
 def _vista_responsable(d: dict, usuario: str, rol: str) -> None:
     o, l = d["ordenes"], d["lineas"]
-    if o.empty:
+    equipo = d.get("equipo", [])
+    if o.empty and not equipo:
         st.info("No hay órdenes abiertas.")
         return
     with st.container(key="tbflt_oc_r", horizontal=True):
@@ -1525,7 +1523,8 @@ def _vista_responsable(d: dict, usuario: str, rol: str) -> None:
     if q.strip():
         v = v[v["Haystack"].str.contains(_norm(q), regex=False)]
     v = _contenedores("oc_r", v)
-    resps = sorted(v["Responsable"].unique(), key=lambda x: (x == SIN_ASIGNAR, x))
+    filtrado = em != "Todas" or q.strip() or st.session_state.get("oc_r_cont", "")
+    resps = sorted(set(v["Responsable"]) | (set() if filtrado else set(equipo)), key=lambda x: (x == SIN_ASIGNAR, x))
     if rol == "compras" and usuario in resps:
         resps = [usuario] + [x for x in resps if x != usuario]
     por_doc, vacia = _por_doc(l), l.iloc[0:0]
@@ -1535,6 +1534,8 @@ def _vista_responsable(d: dict, usuario: str, rol: str) -> None:
         for nombre in resps:
             sub = v[v["Responsable"] == nombre]
             with tb.fila_con_acciones(f"ocr_{_slug(nombre)}", _html_responsable(nombre, sub, por_doc, vacia)):
+                if sub.empty:
+                    continue
                 suyas = l[l["Doc"].isin(sub["Doc"])]
                 st.download_button("Descargar sus líneas", _csv(suyas.drop(columns=["Responsable"])), f"pendientes_{_slug(nombre)}.csv",
                                    "text/csv", key=f"oc_r_csv_{_slug(nombre)}", type="tertiary")
@@ -1545,8 +1546,8 @@ def _html_linea(r) -> str:
     texto, clase = _estatus_linea(r.Estatus)
     estatus = f'<span class="{clase}">{_esc(texto)}</span>'
     datos = tb.datos_fila([
-        ("Material", r.Material, True), ("Material antiguo", r.MatAnt), ("No. Parte", r.NParte), ("Proveedor", r.Proveedor),
-        ("Responsable", r.Responsable), ("Solicita", r.Solicitante), ("Cliente", r.Cliente), ("Factura", r.Factura),
+        ("Material", r.Material, True), ("Material antiguo", r.MatAnt), ("Proveedor", r.Proveedor),
+        ("Responsable", r.Responsable), ("Cliente", r.Cliente), ("Factura", r.Factura),
         ("Transportista", r.Transp), ("Embarque", _fd(r.Embarque)), ("Puerto", r.Puerto), ("Almacén", r.Almacen),
         ("Despacho", _etq(r.Despacho) if r.Despacho else "")], amplia=True)
     nota = f'<div class="tb-nota">Comentario: <b>{_esc(r.Coment)}</b></div>' if r.Coment else ""
@@ -1787,6 +1788,7 @@ def panel_ordenes(rol: str, token: str = "") -> None:
     usuario = sio.usuario_actual()
     puede = rol in ROLES_ESCRITURA
     d = construir(t, hoy_rd())
+    d["equipo"] = [n for n in datos["resp"].values() if n]   # todos los de Listas con pestaña, tengan o no órdenes
     nombres = ["Vista general", "Por responsable", "Desglose"] + (["Cargar y actualizar"] if puede else [])
     with st.container(key="tbtabs_ordenes"):
         tabs = st.tabs(nombres)

@@ -384,6 +384,27 @@ def test_por_responsable_trae_sus_ordenes_con_lineas_y_comentarios(libros):
     assert "4300000455" in md and "Bomba" in md and "sin fecha del fabricante" in md
 
 
+def test_por_responsable_salen_todos_los_de_listas_aunque_tengan_cero(libros):
+    import datos
+    libros.ORDENES = datos.libro_ordenes_resp()
+    h = libros.ORDENES.hoja("Juan de Dios")
+    for f, c in [k for k in h.celdas if k[0] > 1]:
+        del h.celdas[(f, c)]                       # tiene pestaña en Listas, pero ninguna orden
+    oc._leer_remoto.clear()
+    at = _seccion()
+    md = _md(at.tabs[1])
+    equipo = [n for n in oc._leer_valores(libros.ORDENES)["resp"].values() if n]
+    assert "Juan de Dios" in equipo and len(equipo) > 1
+    assert all(f"<b>{n}</b>" in md for n in equipo) and "Sin órdenes abiertas." in md
+    csv = [str(b.key) for b in at.tabs[1].get("download_button")]
+    assert csv and not [k for k in csv if oc._slug("Juan de Dios") in k], "sin órdenes no hay nada que descargar"
+
+
+def test_la_tabla_general_no_trae_recepcion_ni_lineas(libros):
+    cabeza = _md(_seccion().tabs[0]).split("<details class=\"tb-f\"")[0]
+    assert "Recepción" not in cabeza and "Líneas" not in cabeza
+
+
 def test_contenedores_de_ordenes_filtran_la_lista(libros):
     at = _seccion()
     claves = [str(b.key) for b in at.tabs[0].button if str(b.key).startswith("tbk")]
@@ -601,14 +622,15 @@ def test_sin_pestana_de_responsable_ni_desglose_no_es_excepcion(ses2):
     assert r["error"] is None and r["faltan"] and "Juan de Dios" in r["sin_hoja"]
 
 
-def test_no_parte_se_ve_en_las_lineas_y_se_puede_buscar(ses2):
-    """El «No. Parte» que el responsable llena en su pestaña se leía pero nunca se dibujaba."""
+def test_no_parte_ni_solicitante_se_dibujan_pero_se_pueden_buscar(ses2):
+    """Dauris pidió quitarlos (22 dic); se siguen leyendo para la búsqueda y el CSV."""
     d = oc.construir(_t(ses2), HOY())
     l = d["lineas"]
     r = l[(l.Doc == "4100003641") & (l.Pos == "10")]
-    assert r.iloc[0]["NParte"] == "P-141132"
-    assert "parte P-141132</small>" in oc._lista_lineas(r)
-    assert "No. Parte</small>P-141132" in oc._html_linea(next(r.itertuples()))
+    assert r.iloc[0]["NParte"] == "P-141132" and "Solicitante" in l.columns
+    todo = oc._lista_lineas(r) + oc._html_linea(next(r.itertuples())) + _detalle(ses2, "4100003641")
+    for fuera in ("P-141132", "No. Parte", "Solicita"):
+        assert fuera not in todo, fuera
     o = d["ordenes"].set_index("Doc")
     assert oc._norm("P-141132") in o.loc["4100003641", "Haystack"], "la búsqueda de la Vista general encuentra el No. Parte"
 

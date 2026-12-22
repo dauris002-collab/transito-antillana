@@ -282,6 +282,7 @@ CSS = f"""<style>
   .tb-dl.amplia > span {{ flex:0 1 15rem; min-width:0; padding:.15rem 1rem; }}
   .tb-dl.amplia > span > small {{ margin-bottom:.35rem; }}
 }}
+@media (max-width:780px) {{ .tb-det .tb-dl.amplia {{ margin:1.5rem 0 .7rem; row-gap:1rem; }} }}
 /* La barra de categorías no muestra «Todos»: el total ya sale en los filtros (v6.1) */
 .st-key-tbseg_categorias_ancha div[data-testid="stButtonGroup"] button:first-of-type {{ display:none; }}
 .tb-ficha > summary {{ list-style:none; cursor:pointer; text-align:center; color:{AZUL}; font-weight:600; padding:.7rem 0 .55rem; }}

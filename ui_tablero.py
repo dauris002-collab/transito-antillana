@@ -286,15 +286,7 @@ CSS = f"""<style>
 .tb-prio.uno {{ background:{ROJO}; border-color:{ROJO}; color:#fff; }}
 .tb-prio.media {{ border-color:#DDB95E; background:#FDF4DC; color:{AMBAR}; }}
 /* Fila abierta: datos y acciones. Un punto más discreta que la tabla, que es lo principal (v6.4) */
-.tb-det .tz-ruta .tz-nt {{ font-size:.875rem; }}
-.tb-det .tz-ruta.libre .tz-nt small, .tb-det .tz-ruta.libre .tz-nd.final .tz-nt small {{ font-size:.94rem; font-weight:500; }}
-.tb-det .tz-nd:is(.falta,.amb) small {{ font-weight:500; }}
-.tb-det .tz-cur path {{ stroke-width:1.5; }} .tb-det .tz-nd:is(.falta,.amb) b {{ box-shadow:0 0 0 3px #F8EEF0; }} .tb-det .tz-nd.amb b {{ box-shadow:0 0 0 3px #FDF6E6; }}
 .tb-det .tb-dl > span {{ font-size:.94rem; font-weight:500; }} .tb-det .tb-dl > span > small {{ font-size:.8125rem; }}
-@media (min-width:781px) {{
-  .tb-det .tz-nx b {{ left:-17px; top:-17px; width:34px; height:34px; }} .tb-det .tz-nx b::before {{ width:17px; height:17px; }}
-  .tb-det .tz-ruta.libre .tz-nd.up .tz-nt {{ bottom:23px; }} .tb-det .tz-ruta.libre .tz-nd.dn .tz-nt {{ top:23px; }}
-}}
 [class*="st-key-tbd_"] button[kind="secondary"] {{ background:#EDF4FC !important; border:1px solid #D3E3F6 !important; color:{AZUL_TEXTO} !important;
     min-height:2.5rem; border-radius:8px; box-shadow:none !important; }}
 [class*="st-key-tbd_"] button[kind="secondary"]:hover {{ background:#DFEBFA !important; }}

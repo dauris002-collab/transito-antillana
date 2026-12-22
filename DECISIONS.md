@@ -557,5 +557,6 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **Abonos de Taller:** debajo del restante dice «Abono RD$ 300,000.00» o «Abono US$ …», con su moneda.
 - **Fila abierta más discreta** en todas las tablas: ruta y datos un punto más pequeños y finos, y el botón que abre un formulario («Registrar abono», «Actualizar orden»…) en azul claro. El que guarda sigue en azul lleno.
 - **Montos centrados** bajo su encabezado en Embarques, Entrega Provisional y Taller. Costo aceptado: los decimales ya no quedan alineados entre filas.
+- **`verificar.sh`, paso 5:** falla `test_abono_parcial_se_suma_se_descuenta_y_queda_en_la_bitacora` de la base, que busca el texto anterior («abonado»). Al entrar a `main` vuelve a verde.
 - **Al publicar:** Reboot en Community Cloud.
 - **Sin verificar:** Community Cloud, los Sheets reales y un iPhone de verdad.

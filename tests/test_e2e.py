@@ -1206,3 +1206,73 @@ def test_contenedores_de_pagos_en_el_orden_pedido(libros):
     ir(at, "Estatus de Pago")
     titulos = [b.label.split("\n")[0] for b in at.button if "\n\n" in b.label]
     assert titulos[:4] == ["Pendientes", "Promedio de pago", "Pagados", "Total por pagar"]
+
+
+# ------------------------------------------------ v6.3: recibidas dentro de Tránsito, filtros sin cantidades
+def _md(at):
+    return " ".join(m.value for m in at.markdown)
+
+
+def _recibir_este_mes(libros, n=2):
+    """Pone en el mes en curso la fecha de recibido de las `n` primeras filas del archivo. Devuelve sus BL."""
+    hoja = next(h for h in libros.LIBRO.hojas if h.title.startswith("Recibido"))
+    cab = {v: c for (f, c), v in hoja.celdas.items() if f == 1}
+    for f in range(2, 2 + n):
+        hoja.celdas[(f, cab["Fecha_Recibido"])] = sio.hoy_rd().isoformat()
+    return [str(hoja.celdas[(f, cab["BL"])]) for f in range(2, 2 + n)]
+
+
+def _tocar(at, inicio, fin):
+    next(b for b in at.button if str(b.key).startswith(inicio) and str(b.key).endswith(fin)).click().run()
+    sin_errores(at)
+
+
+def test_recibidas_se_ven_en_transito_sin_salir_de_la_pantalla(libros):
+    bls = _recibir_este_mes(libros)
+    antes = {h.title: dict(h.celdas) for h in libros.LIBRO.hojas if h.title != "Log"}
+    at = abrir_app("2222")
+    numero = int(next(str(b.label) for b in at.button if str(b.label).startswith("Recibidas")).split("\n\n")[1])
+    assert numero >= len(bls)
+    _tocar(at, "tbk", "_Recibidas")
+    assert at.session_state["seccion_actual"] == "Dashboard", "antes saltaba al Histórico"
+    html = _md(at)
+    assert html.count('"tb-g tb-gH"') == numero and all(bl in html for bl in bls), "una fila por cada recibida que se contó"
+    assert "Marítimo:" not in html, "la gráfica es de lo que viene, no de lo recibido"
+    _tocar(at, "tbk", "_Recibidas")
+    assert '"tb-g tb-gT"' in _md(at) and '"tb-g tb-gH"' not in _md(at), "el segundo toque vuelve a lo que viene"
+    _tocar(at, "tbk", "_Recibidas")
+    _tocar(at, "ir_historico_", "")
+    assert at.session_state["seccion_actual"] == "Histórico"
+    assert {h.title: dict(h.celdas) for h in libros.LIBRO.hojas if h.title != "Log"} == antes, "solo consulta"
+
+
+def test_recibidas_para_compras_sigue_siendo_solo_un_numero(libros):
+    """Ese rol no ve el Histórico ni los pagos, y la lista de recibidas trae impuestos y liquidación."""
+    _recibir_este_mes(libros)
+    at = abrir_app("444444", ordenes=True)
+    _tocar(at, "tbk", "_Recibidas")
+    assert at.session_state["seccion_actual"] == "Dashboard" and '"tb-g tb-gH"' not in _md(at)
+
+
+def test_transito_dice_cuantos_vienen_por_mar_y_por_aire(libros):
+    at = abrir_app("2222")
+    html = _md(at)
+    mar, aire = (int(re.search(rf'{v}: <b class="tb-n">(\d+)</b>', html)[1]) for v in ("Marítimo", "Aéreo"))
+    total = int(next(str(b.label) for b in at.button if str(b.label).startswith("En tránsito")).split("\n\n")[1])
+    assert aire > 0 and mar + aire == total
+
+
+def test_filtros_sin_cantidades_y_con_borde_solo_el_que_esta_puesto(libros):
+    at = abrir_app("2222")
+    filtro = lambda t: next(s for s in at.selectbox if s.label == t)   # noqa: E731
+    for t in ("País", "Llegada por mes", "Empresa"):
+        assert not [o for o in filtro(t).options if re.search(r", \d+$", o)], t
+    borde = lambda: re.findall(r'> \.st-key-([\w-]+)\{box-shadow', _md(at))   # noqa: E731
+    assert borde() == []
+    filtro("País").set_value(filtro("País").options[1]).run()
+    sin_errores(at)
+    assert [b.split("_")[0] for b in borde()] == ["pais"]
+    next(b for b in at.button if str(b.key) == "limpiar_Todos").click().run()
+    assert borde() == []
+    ir(at, "Histórico")
+    assert not [o for o in filtro("País").options if re.search(r", \d+$", o)]

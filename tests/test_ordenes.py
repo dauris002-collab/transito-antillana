@@ -100,6 +100,11 @@ def _detalle(ses, doc):
     return oc._detalle_orden(o, d["lineas"][d["lineas"].Doc == doc])
 
 
+def _fila_orden(ses, doc):
+    d = oc.construir(_t(ses), HOY())
+    return oc._html_orden(d["ordenes"][d["ordenes"].Doc == doc].iloc[0], d["lineas"][d["lineas"].Doc == doc])
+
+
 def _etapas(h):
     """[(etapa, texto, estado)] del recorrido grande de una orden."""
     import re
@@ -128,6 +133,8 @@ def test_recorrido_de_orden_sin_estatus_ni_fechas_no_revienta(ses):
     h = _detalle(ses, "4100003641")   # línea sin estatus: igual está colocada
     assert [x[2] for x in _etapas(h)] == ["pend"] + ["no"] * 9
     assert "Sin estatus" not in h and "ETA</small>" not in h, "sin nada en camino no hay ETA que avisar"
+    fila = _fila_orden(ses, "4100003641")
+    assert "Colocada" in fila.split("</summary>")[0] and "Etapa</span>" not in h, "la etapa se dice en la fila; dentro no se repite"
 
 
 def test_lectura_y_derivados(ses):
@@ -381,13 +388,13 @@ def _clic(at, clave):
     sin_errores(at)
 
 
-def test_vista_general_trae_las_ordenes_con_lineas_y_comentarios(libros):
+def test_por_responsable_trae_sus_ordenes_con_lineas_y_comentarios(libros):
     at = _seccion()
-    md = _md(at.tabs[0])
+    md = _md(at.tabs[1])
     assert "4300000455" in md and "Bomba" in md and "sin fecha del fabricante" in md
 
 
-def test_ya_no_hay_pestana_por_responsable_y_salen_todos_los_de_listas_aunque_tengan_cero(libros):
+def test_por_responsable_salen_todos_los_de_listas_aunque_tengan_cero(libros):
     import datos
     libros.ORDENES = datos.libro_ordenes_resp()
     h = libros.ORDENES.hoja("Juan de Dios")
@@ -395,12 +402,12 @@ def test_ya_no_hay_pestana_por_responsable_y_salen_todos_los_de_listas_aunque_te
         del h.celdas[(f, c)]                       # tiene pestaña en Listas, pero ninguna orden
     oc._leer_remoto.clear()
     at = _seccion()
-    assert [t.label for t in at.tabs] == ["Vista general", "Desglose", "Cargar y actualizar"]
-    linea = next(c.value for c in at.tabs[0].caption if c.value.startswith("Órdenes abiertas por responsable"))
-    for n in (n for n in oc._leer_valores(libros.ORDENES)["resp"].values() if n):
-        assert f"{n} " in linea
-    assert "Juan de Dios 0" in linea
-    assert "Juan de Dios" in next(s for s in at.tabs[0].selectbox if s.key == "oc_g_resp").options
+    md = _md(at.tabs[1])
+    equipo = [n for n in oc._leer_valores(libros.ORDENES)["resp"].values() if n]
+    assert "Juan de Dios" in equipo and len(equipo) > 1
+    assert all(f"<b>{n}</b>" in md for n in equipo) and "Sin órdenes abiertas." in md
+    csv = [str(b.key) for b in at.tabs[1].get("download_button")]
+    assert csv and not [k for k in csv if oc._slug("Juan de Dios") in k], "sin órdenes no hay nada que descargar"
 
 
 def test_la_tabla_general_no_trae_recepcion_lineas_ni_actualizado(libros):
@@ -782,12 +789,62 @@ def test_datos_de_un_embarque_se_aplican_a_todas_las_lineas(libros):
     _con_flujo(libros, bl="")
     at = abrir_app("1111", ordenes=True)
     ir(at, "Órdenes de compra")
-    next(b for b in at.button if str(b.label) == "Actualizar orden" and "4100003641" in str(b.key)).click().run()
-    next(t for t in at.text_input if str(t.key).startswith("oc_lbfila_4100003641")).input("AIR-1")
-    next(c for c in at.checkbox if str(c.key).startswith("oc_ltfila_4100003641")).check()
+    next(s for s in at.selectbox if s.key == "oc_e_doc").set_value("4100003641").run()
+    next(t for t in at.text_input if str(t.key).startswith("oc_lb_4100003641")).input("AIR-1")
+    next(c for c in at.checkbox if str(c.key).startswith("oc_lt_4100003641")).check()
     next(b for b in at.button if b.label == "Guardar cambios").click().run()
     sin_errores(at)
     assert [f[-1] for f in libros.ORDENES.hoja("Daniel Mojica").get_all_values()[1:3]] == ["AIR-1", "AIR-1"]
+
+
+# ------------------------------------------------ v6.3: sin repetir campos
+def _lin_v63(**k):
+    """Líneas mínimas con el recorrido ya calculado, como las entrega `construir`."""
+    base = dict(Doc="1", Pos="10", Material="M", Texto="Filtro", Pedida=10.0, Desp=0.0, Pend=10.0, Estatus="", Transp="", BL="",
+                Pago="", ETA=None)
+    n = max([len(v) for v in k.values() if isinstance(v, list)] or [1])
+    filas = [{c: (k[c][i] if isinstance(k.get(c), list) else k.get(c, v)) for c, v in base.items()} for i in range(n)]
+    for f in filas:
+        ln = {"estatus": f["Estatus"], "desp": f["Desp"]}
+        f["Rango"], f["Pasos"] = fr.rango_linea(ln, None), fr.pasos_linea(ln, None)
+        f["Etapa"] = oc._etapa(f["Rango"], f["Estatus"])
+    return pd.DataFrame(filas)
+
+
+def _cabeza(h):
+    import re
+    return re.findall(r"<span>(.*?)</span>", h.split("</div>")[0])
+
+
+def test_lineas_de_la_orden_solo_traen_columnas_que_dicen_algo_nuevo():
+    assert _cabeza(oc._lista_lineas(_lin_v63(Estatus=["", ""]))) == ["Material", "Pedida"]
+    assert _cabeza(oc._lista_lineas(_lin_v63(Estatus=["COLOCADA", "CONFIRMADA"]))) == ["Material", "Pedida", "Etapa"]
+    todo = _lin_v63(Estatus=["DESPACHADO", "BACKORDER"], Desp=[10.0, 0.0], Pend=[0.0, 10.0], Transp=["DHL", ""], ETA=[date(2027, 1, 5), None])
+    assert _cabeza(oc._lista_lineas(todo)) == ["Material", "Pedida", "Despachada", "Pendiente", "Etapa", "Consolidador y BL", "ETA"]
+    # un BL o un pago pendiente nunca se callan, aunque todas las líneas estén en la misma etapa
+    h = oc._lista_lineas(_lin_v63(BL=["AWB-1", "AWB-1"], Pago="Faltan impuestos"))
+    assert _cabeza(h) == ["Material", "Pedida", "Etapa", "Consolidador y BL"] and "AWB-1" in h and "Faltan impuestos" in h
+    # ni lo despachado en parte: sale en dos tramos, con su saldo
+    h = oc._lista_lineas(_lin_v63(Estatus="DESPACHADO", Desp=4.0, Pend=6.0))
+    assert "Pendiente" in _cabeza(h) and "Etapa" in _cabeza(h) and "saldo por despachar" in h
+
+
+def test_desglose_de_una_orden_muestra_la_posicion_y_no_repite_columnas():
+    nombres = lambda v, una: [c for c, *_ in oc._columnas_desglose(v, una)]   # noqa: E731
+    assert nombres(_lin_v63(), True) == ["Posición", "Material", "Descripción", "Pedida", "Etapa"]
+    assert nombres(_lin_v63(Desp=2.0, Pend=8.0, ETA=date(2027, 1, 5)), False) == [
+        "Orden", "Material", "Descripción", "Pedida", "Despachada", "Pendiente", "Etapa", "ETA"]
+
+
+def test_el_recorrido_completo_de_cada_linea_se_ve_al_abrirla_en_desglose(libros):
+    detalle = _md(_seccion().tabs[2]).split('<div class="tb-det">')[1]
+    assert all(f'<i class="tz-ti">{n}</i>' in detalle for n in fr.NOMBRES)
+
+
+def test_por_responsable_no_repite_los_contenedores_de_vista_general(libros):
+    at = _seccion()
+    assert not [b for b in at.tabs[1].button if str(b.key).startswith("tbk")]
+    assert "Sin despachar" in _md(at.tabs[1]), "los mismos números, por persona, siguen en la tabla"
 
 
 # ------------------------------------------------------------ carga desde el PDF de SAP (datos inventados)

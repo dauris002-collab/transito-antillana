@@ -567,7 +567,7 @@ def panel_analitica(datos: dict):
         st.selectbox("País de origen", opciones["an_f_pais"], key="an_f_pais")
         st.selectbox("Categoría", opciones["an_f_cat"], key="an_f_cat")
         st.button("Limpiar", key="an_limpiar_todo", on_click=_limpiar_filtros)
-        st.markdown('<details class="tb-mas"><summary>Filtros</summary></details>', unsafe_allow_html=True)
+        tb.pie_filtros(FILTROS)
     anio, pais, cat = (None if st.session_state[c] == v else st.session_state[c] for c, v in FILTROS.items())
     anios_sel, paises_sel, cats_sel = ([v] if v is not None else [] for v in (anio, pais, cat))
 

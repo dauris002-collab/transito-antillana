@@ -18,6 +18,7 @@ st.markdown con HTML se rompe con líneas en blanco o sangría de 4 espacios; ca
 
 from __future__ import annotations
 
+import re
 from contextlib import contextmanager
 from html import escape
 from urllib.parse import quote
@@ -27,6 +28,7 @@ import streamlit as st
 TINTA, GRIS, LINEA, PUNTEADO = "#0F1B2D", "#5B6675", "#E8EDF3", "#C7CDD6"
 AZUL, TURQUESA, AZUL_TEXTO, MARINO = "#1C69BE", "#0F7F91", "#1F5FA8", "#0C3F72"
 VERDE, ROJO, AMBAR, INDIGO, NARANJA = "#1F7A4D", "#B4233A", "#8A5A00", "#4C5AAF", "#C2560C"
+BORDE_PUESTO = "#7FAEE0"   # borde de un filtro que está recortando la vista
 DEGRADADO = f"linear-gradient(90deg,{AZUL},{TURQUESA})"
 
 # Color de cada contenedor. La palabra va en la clave del botón y el CSS la busca ahí.
@@ -171,6 +173,7 @@ CSS = f"""<style>
 .tb-mas summary {{ list-style:none; cursor:pointer; text-align:center; color:{AZUL}; font-weight:600; min-height:2.75rem; display:flex;
     align-items:center; justify-content:center; }}
 .tb-mas summary::-webkit-details-marker {{ display:none; }}
+.tb-mas.puesto:not([open]) summary {{ box-shadow:inset 0 0 0 1.5px {BORDE_PUESTO}; border-radius:12px; background:#F6FAFF; }}
 @media (max-width:1240px) {{
   [class*="st-key-tbflt_"] {{ flex-wrap:wrap; }}
   [class*="st-key-tbflt_"] > [data-testid="stElementContainer"] {{ flex:1 1 7.5rem; padding:.5rem .85rem .4rem; border-left:1px solid #E2E8F0; }}
@@ -233,6 +236,8 @@ CSS = f"""<style>
 .tb-h2 {{ text-align:center; }} [data-testid="stMarkdownContainer"]:has(> .tb-h2) {{ margin-bottom:0 !important; }}
 .tb-h2 + div {{ margin-top:.7rem; }} .tb-h2:not(:first-child) {{ margin-top:1.4rem; }}
 .tb-h2 b {{ display:block; font-size:1.25rem; font-weight:700; letter-spacing:-.01em; color:{TINTA}; line-height:1.3; }}
+.tb-via {{ display:flex; justify-content:center; gap:2.4rem; font-size:1.0625rem; color:{GRIS}; margin:.2rem 0 .1rem; }}
+.tb-via b {{ font-weight:700; color:{TINTA}; }}
 .tb-h2 span {{ display:block; margin-top:2px; font-size:.94rem; color:{GRIS}; line-height:1.35; }}
 .tb-g {{ display:grid; gap:0 .75rem; align-items:center; text-align:center; padding:0 1.25rem; box-sizing:border-box; width:100%; }}
 .tb-gT {{ grid-template-columns:minmax(0,1.1fr) minmax(8.5rem,1.1fr) minmax(0,1.6fr) minmax(0,1.05fr) 3.4rem minmax(0,.95fr) minmax(0,.95fr) minmax(7.75rem,1fr) 1rem; }}
@@ -245,7 +250,7 @@ CSS = f"""<style>
 .tb-gR {{ grid-template-columns:minmax(0,1.5fr) minmax(0,1.1fr) 5.6rem minmax(0,1.2fr) minmax(0,.9fr) minmax(0,.9fr) minmax(6.4rem,.85fr) minmax(7.2rem,.9fr) 1rem; }}
 .tb-gO {{ grid-template-columns:minmax(7rem,.95fr) minmax(0,1.3fr) minmax(0,1.15fr) minmax(0,1fr) minmax(11rem,1.15fr) minmax(0,1.1fr) minmax(0,.85fr) 1rem; }}
 .tb-gA {{ grid-template-columns:minmax(0,1.6fr) repeat(4,minmax(0,1fr)) 1rem; }}
-.tb-gD {{ grid-template-columns:minmax(7rem,.95fr) minmax(0,.9fr) minmax(0,1.5fr) 4.6rem 6rem 5.4rem minmax(11rem,1.15fr) minmax(0,.95fr) minmax(0,.85fr) 1rem; }}
+.tb-gD {{ grid-template-columns:var(--d); }}
 .tb-dias b {{ font-size:1.12rem; }}
 .tb-enc {{ min-height:2.75rem; background:{DEGRADADO}; color:#fff; font-size:.94rem; font-weight:600; line-height:1.15; border-radius:12px 12px 0 0;
     -webkit-print-color-adjust:exact; print-color-adjust:exact; }}
@@ -296,8 +301,8 @@ CSS = f"""<style>
 .tb-li .r {{ display:grid; gap:0 .8rem; align-items:center; text-align:center; padding:.5rem .4rem; border-top:1px solid {LINEA}; }}
 .tb-li .r > span {{ min-width:0; overflow-wrap:break-word; }}
 .tb-li .cab {{ border-top:0; color:{GRIS}; font-size:.875rem; padding:.15rem .4rem .35rem; }}
-.tb-li.L > .r {{ grid-template-columns:minmax(0,1.5fr) 4rem 5.6rem 5.2rem 11rem minmax(0,1fr) minmax(0,.9fr) minmax(0,.9fr); }}
-.tb-li.R > .r, .tb-li.R > details > .r {{ grid-template-columns:7.4rem minmax(0,1.3fr) 11rem minmax(0,1.1fr) minmax(0,1fr) 1rem; }}
+.tb-li.L > .r {{ grid-template-columns:var(--c); }} .tb-li.corta {{ max-width:38rem; }}
+.tb-li.R > .r, .tb-li.R > details > .r {{ grid-template-columns:minmax(7rem,1fr) minmax(0,1.5fr) minmax(0,1.1fr) minmax(0,1fr) 1rem; }}
 .tb-li b {{ font-weight:600; }} .tb-li .tx {{ display:none; }}
 .tb-so > summary {{ list-style:none; cursor:pointer; }} .tb-so > summary::-webkit-details-marker {{ display:none; }}
 .tb-so > summary:hover, .tb-so[open] > summary {{ background:#F6F9FD; }}
@@ -308,14 +313,12 @@ CSS = f"""<style>
 .tb-av {{ display:inline-flex; width:2rem; height:2rem; border-radius:50%; align-items:center; justify-content:center; background:#E6F0FB;
     color:{AZUL_TEXTO}; font-weight:600; font-size:.8rem; margin-right:.6rem; }}
 @media (max-width:1240px) {{
-  .tb-li.L > .r {{ grid-template-columns:minmax(0,1.4fr) 3.4rem 5.2rem 4.8rem 7.4rem minmax(0,1fr) minmax(0,.9fr); }} .tb-li.L .t8 {{ display:none; }}
-  .tb-li.R > .r, .tb-li.R > details > .r {{ grid-template-columns:7rem minmax(0,1.2fr) 7.6rem minmax(0,1.1fr) minmax(0,1fr) 1rem; }}
 }}
 @media (max-width:780px) {{
   .tb-li .cab {{ display:none; }} .tb-li {{ margin-top:.8rem; }} .tb-so .tb-li {{ padding:0 .3rem; }}
   .tb-li.L > .r, .tb-li.R > .r, .tb-li.R > details > .r {{ grid-template-columns:minmax(0,1fr) auto; text-align:left; gap:.2rem .8rem; padding:.7rem .1rem; }}
   .tb-li .r > .der {{ text-align:right; }} .tb-li .solo-pc {{ display:none; }} .tb-li .tx {{ display:inline; }}
-  .tb-li .tz-mini {{ width:8.6rem; margin:0; }} .tb-li.R .tb-ch {{ display:none; }}
+  .tb-li.R .tb-ch {{ display:none; }}
 }}
 /* La barra de categorías no muestra «Todos»: el total ya sale en los filtros (v6.1) */
 .st-key-tbseg_categorias_ancha div[data-testid="stButtonGroup"] button:first-of-type {{ display:none; }}
@@ -342,8 +345,8 @@ CSS = f"""<style>
   .tb-gE {{ grid-template-columns:9.8rem 7.9rem minmax(0,1fr) 5.6rem 6rem 6rem .9rem; }}
   .tb-gR {{ grid-template-columns:minmax(0,1.5fr) 4.6rem 5.8rem 5.2rem 6.2rem 6.6rem .9rem; }}
   .tb-gO {{ grid-template-columns:6.6rem minmax(0,1.3fr) minmax(0,1fr) 7.6rem minmax(0,1.1fr) 5.8rem .9rem; }}
-  .tb-gD {{ grid-template-columns:6.2rem minmax(0,1.4fr) 3.4rem 5.2rem 4.6rem 7.2rem minmax(5.6rem,1fr) 5.6rem .9rem; }}
-  .tb-gO .tz-mini, .tb-gD .tz-mini, .tb-li .tz-mini {{ width:6.8rem; }}
+  .tb-gD {{ grid-template-columns:var(--dm); }}
+  .tb-gO .tz-mini {{ width:6.8rem; }}
   .tb-dq {{ display:none !important; }}
 }}
 @media (min-width:1241px) {{ .tb-cq {{ display:none !important; }} }}
@@ -512,6 +515,16 @@ def fila_con_acciones(clave: str, html: str, horizontal: bool = True):
         with st.container(key=f"tbd_{clave}", horizontal=horizontal, horizontal_alignment="center",
                           vertical_alignment="bottom" if horizontal else "top"):
             yield
+
+
+def pie_filtros(neutros: dict) -> None:
+    """Cierra una barra de filtros: el «Filtros» que la despliega en teléfono y el borde suave de los que están
+    puestos. `neutros`: {clave del widget: valor que no filtra}. Va después de crear los widgets."""
+    puestos = [k for k, neutro in neutros.items() if str(st.session_state.get(k, neutro) or "").strip() != str(neutro or "").strip()]
+    borde = f"{{box-shadow:inset 0 0 0 1.5px {BORDE_PUESTO};border-radius:12px;background:#F6FAFF}}"
+    css = "".join(f'[class*="st-key-tbflt_"] > .st-key-{re.sub(r"[^a-zA-Z0-9_-]", "-", k.strip())}{borde}' for k in puestos)
+    st.markdown(f'<details class="tb-mas{" puesto" if puestos else ""}"><summary>Filtros</summary></details>'
+                + (f"<style>{css}</style>" if css else ""), unsafe_allow_html=True)
 
 
 def recargar():

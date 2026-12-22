@@ -531,12 +531,20 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **Impuestos y adicionales** dicen pagado o pendiente, nunca montos.
 - **Sin verificar:** Sheets reales y Community Cloud. Al publicar: Reboot (módulo nuevo `flujo_repuesto.py`).
 
+73. **v6.3 (22 dic 2026): menos repetición en Órdenes, «Recibidas» dentro de Tránsito y filtros sin cantidades.** Pedido de Dauris sobre capturas de la v6.2. Modifica #70, #71 y #72. No cambian los Sheets, las escrituras, los permisos ni las reglas.
+- **Tránsito, «Recibidas»:** el contenedor muestra ahí mismo lo archivado en el mes en curso, con los filtros de la pantalla; antes saltaba al Histórico. Es solo consulta: liquidar, corregir o devolver a puerto sigue en el Histórico («Ver en Histórico», debajo de la tabla). En una categoría cuenta solo las de esa categoría (antes, el total). Para el rol compras sigue siendo solo un número: no ve pagos ni liquidación.
+- **Tránsito, sobre la gráfica:** «Marítimo: N» y «Aéreo: N» de lo que está en tránsito, con los filtros puestos. Incluye los embarques sin ETA legible, así que puede sumar más que los puntos de la gráfica.
+- **Filtros sin cantidades:** Tránsito, Puerto/Aeropuerto y País del Histórico. Se conservan en la barra de categorías (también en su versión de teléfono) y en «Mes de vencimiento» de Entrega Provisional.
+- **Filtro puesto:** borde azul suave en el que está recortando la vista, en todas las pantallas (`ui_tablero.pie_filtros`). «Puesto» = distinto de su valor inicial. En teléfono, con los filtros plegados, el borde sale en el botón «Filtros».
+- **Órdenes de compra (sobre el flujo de diez pasos de la decisión anterior):** la ruta pequeña queda solo en la fila de Vista general; el recorrido completo de cada línea se ve al abrirla en Desglose. Dentro de una orden y en Desglose solo salen las columnas que agregan algo: Despachada y Pendiente si algo se despachó o hay backorder; Etapa si las líneas de la orden no están todas en la misma o falta un pago; Consolidador, BL y ETA si alguna línea los trae. Al filtrar una orden en Desglose, manda la posición. «Por responsable» va sin los contenedores, que repetían los de Vista general y las columnas de su tabla. «Sin despachar» lleva debajo solo «órdenes».
+- **`verificar.sh`:** los cinco pasos en verde, también las pruebas de la base.
+- **Al publicar:** Reboot en Community Cloud.
+- **Sin verificar:** Community Cloud, los Sheets reales y un iPhone de verdad.
 
-## Órdenes de compra: carga desde el PDF, Sheet recortado y sin «Por responsable» (22 dic 2026)
+## Órdenes de compra: carga desde el PDF y Sheet recortado (22 dic 2026)
 
 - El PDF de la orden de SAP se carga directo (`carga_pdf.py`, pdfplumber). Si las líneas no suman el «Total net value», no se carga nada de ese PDF.
 - La línea va a la pestaña de quien dice «Solicitado por» (Yokairis primero si aparece con otro). Sin pestaña reconocida se rechaza: nunca se asigna a quien sube el archivo.
 - Se guarda al subir solo si agrega (líneas nuevas o celdas vacías); si cambiaría algo ya escrito, hay vista previa y botón, y en vivo se vuelve a comprobar.
 - Proveedor en limpio (International, Bomag, Hitachi, Agco, Agrator…) al escribir; lo ya escrito en el Sheet no se reescribe al leer.
 - Del Sheet salen FECHA DE SOLICITUD, Solicitante, No. Parte, 2.º ESTATUS y PUERTO / Aeropuerto. El código las sigue leyendo si vuelven, sin avisar si faltan.
-- Se quitan la pestaña «Por responsable» (repetía la Vista general con el filtro Responsable; queda una línea con las órdenes abiertas de cada uno) y el formulario «Actualizar una orden» de «Cargar y actualizar» (repetía el botón de cada fila).

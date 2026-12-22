@@ -593,7 +593,7 @@ def panel_taller(puede_escribir: bool):
         for clave in ("taller_empresa", "taller_estatus", "taller_mes"):
             recordar_filtro(clave)
         st.button("Limpiar", key="taller_limpiar", on_click=_limpiar_filtros)
-        st.markdown('<details class="tb-mas"><summary>Filtros</summary></details>', unsafe_allow_html=True)
+        tb.pie_filtros({"taller_empresa": "Todas", "taller_estatus": _ESTATUS_INICIAL, "taller_mes": "Todos"})
     if mes != "Todos":
         a_sel, m_sel = next((a, m) for a, m in meses if f"{MESES_ES_CORTO[m]} {a}" == mes)
         vista = vista[vista["Solicitud"].apply(

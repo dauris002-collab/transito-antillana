@@ -330,6 +330,9 @@ def main():
     hueco = st.session_state.get("_hueco_seccion", 0)
     if st.session_state.get("_seccion_pintada", seccion) != seccion:
         hueco = 1 - hueco
+        if seccion == "Estatus de Pago":   # al entrar, sus tres pestañas abren en Pendiente (v6.4); ↻ Actualizar no lo toca
+            for clave in ("pago_filtro_estado", "taller_estatus", "taller_estatus_ult", "ep_estatus", "ep_estatus_ult", "ep_vence"):
+                st.session_state.pop(clave, None)
     st.session_state["_hueco_seccion"] = hueco
     st.session_state["_seccion_pintada"] = seccion
     cuerpo = None

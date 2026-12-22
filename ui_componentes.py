@@ -42,7 +42,7 @@ from logica import (
 # ---------------------------------------------------------------------------
 # CONFIGURACIÓN GENERAL
 # ---------------------------------------------------------------------------
-VERSION_APP = "6.3"
+VERSION_APP = "6.4"
 
 
 VISTA_EN_PROCESO_PUERTO = "Puerto/Aeropuerto · Estatus"
@@ -470,7 +470,7 @@ def _tabla_transito(df: pd.DataFrame, tab_key: str, es_admin: bool):
                 if borrando:
                     _confirmar_eliminacion(por_borrar[1:], f"borrar_fila_{tab_key}", clave_f)
                     continue
-                if st.button("Editar o cambiar ETA", key=f"lst_edit_{clave_f}", type="primary"):
+                if st.button("Editar o cambiar ETA", key=f"lst_edit_{clave_f}", type="secondary"):
                     st.session_state["editar_bl"] = bl
                     st.session_state["editar_fila"] = r.get("FilaSheet")
                     st.session_state["seccion"] = "Editar"
@@ -826,7 +826,8 @@ def _vista_puerto(df: pd.DataFrame, rol: str, datos: dict):
     con_dias = dias[dias >= 0]
     filtro = st.session_state.get("filtro_puerto", "todos")
     tocado = tb.contenedores("puerto", [
-        dict(id="todos", titulo="En puerto", valor=len(vista), pie="embarque" if len(vista) == 1 else "embarques", color="teal"),
+        dict(id="todos", titulo="En puerto", valor=len(vista), pie="embarque" if len(vista) == 1 else "embarques", color="teal",
+             activo=filtro == "todos", base=True),
         dict(id="viejos", titulo=f"{DIAS_ROJO_PUERTO} días o más", valor=int((dias >= DIAS_ROJO_PUERTO).sum()), pie="en puerto",
              color="rojo", activo=filtro == "viejos"),
         dict(id="sin_declarar", titulo="Sin declarar", valor=int(sin_declarar.sum()), pie="falta la declaración", color="ambar",
@@ -1087,13 +1088,14 @@ def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas: pd.Da
         if st.button("Limpiar", key=f"limpiar_{tab_key}", on_click=_limpiar_transito, args=(tab_key,)) and tab_key != "Todos":
             st.session_state["ir_a_categoria"] = "Todos"   # la barra no trae «Todos» (v6.1): se vuelve por aquí
             st.rerun()
-        tb.pie_filtros({f"busca_{tab_key}": ""} | {st.session_state[f"{k}_{tab_key}_wk"]: o[0] for k, o in opciones.items()})
+        tb.pie_filtros({f"busca_{tab_key}": "", st.session_state[f"tbfijo_movil_{tab_key}_wk"]: "Todos"} | {st.session_state[f"{k}_{tab_key}_wk"]: o[0] for k, o in opciones.items()})
 
     # -------------------- CONTENEDORES --------------------
     conteo_estado = df["EstadoTexto"].value_counts().to_dict()
     pieza = lambda i, t, v, p, c, **k: dict(id=i, titulo=t, valor=v, pie=p, color=c, activo=i == estado_sel, **k)   # noqa: E731
     tocado = tb.contenedores(clave, [
-        dict(id="Todos", titulo="En tránsito", valor=len(df), pie="embarque" if len(df) == 1 else "embarques", color="teal"),
+        dict(id="Todos", titulo="En tránsito", valor=len(df), pie="embarque" if len(df) == 1 else "embarques", color="teal",
+             activo=estado_sel == "Todos", base=True),
         pieza(EST_PUERTO, "Por confirmar", conteo_estado.get(EST_PUERTO, 0), "", "ambar"),
         pieza(EST_RETRASADO, "Retrasados", conteo_estado.get(EST_RETRASADO, 0), "", "rojo"),
         pieza(EST_PROXIMO, f"Próximos {UMBRAL_PROXIMO} días", conteo_estado.get(EST_PROXIMO, 0), "", "indigo"),

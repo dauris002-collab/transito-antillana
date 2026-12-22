@@ -231,6 +231,15 @@ div[class*="st-key-tzacc_"] [data-testid="stPopover"] button:hover { background:
         flex:1 1 100% !important; }
     div[class*="st-key-tzacc_"] [data-testid="stFormSubmitButton"], div[class*="st-key-tzacc_"] [data-testid="stFormSubmitButton"] button { width:100%; }
 }
+/* Dentro de una fila abierta, la ruta va un punto más pequeña y fina que la tabla (v6.4) */
+.tb-det .tz-ruta .tz-nt { font-size:.875rem; }
+.tb-det .tz-ruta.libre .tz-nt small, .tb-det .tz-ruta.libre .tz-nd.final .tz-nt small { font-size:.94rem; font-weight:500; }
+.tb-det .tz-nd:is(.falta,.amb) small { font-weight:500; }
+.tb-det .tz-cur path { stroke-width:1.5; } .tb-det .tz-nd:is(.falta,.amb) b { box-shadow:0 0 0 3px #F8EEF0; } .tb-det .tz-nd.amb b { box-shadow:0 0 0 3px #FDF6E6; }
+@media (min-width:781px) {
+  .tb-det .tz-nx b { left:-17px; top:-17px; width:34px; height:34px; } .tb-det .tz-nx b::before { width:17px; height:17px; }
+  .tb-det .tz-ruta.libre .tz-nd.up .tz-nt { bottom:23px; } .tb-det .tz-ruta.libre .tz-nd.dn .tz-nt { top:23px; }
+}
 </style>
 """.replace("__ICONOS__", "\n".join(f".tz-ruta > :nth-child({i}) {{ --ic:{mascara(n)}; }}" for i, n in enumerate(_ICONOS_RUTA, 2)) + "\n" + "\n".join(
     f".tz-ruta .tz-nd.ic-{n} {{ --ic:{mascara(n)}; }}" for n in ICONOS))

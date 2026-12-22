@@ -1560,7 +1560,8 @@ def _contenedores(prefijo: str, v: pd.DataFrame) -> pd.DataFrame:
     activo = st.session_state.get(f"{prefijo}_cont", "")
     pieza = lambda i, t, n, p, c: dict(id=i, titulo=t, valor=n, pie=p, color=c, activo=i == activo)   # noqa: E731
     tocado = tb.contenedores(prefijo, [
-        dict(id="todas", titulo="Abiertas", valor=k["abiertas"], pie="orden" if k["abiertas"] == 1 else "órdenes", color="marino"),
+        dict(id="todas", titulo="Abiertas", valor=k["abiertas"], pie="orden" if k["abiertas"] == 1 else "órdenes", color="marino",
+             activo=not activo, base=True),
         pieza("SinDespachar", "Sin despachar", k["sin_despachar"], "orden" if k["sin_despachar"] == 1 else "órdenes", "azul"),
         pieza("Backorder", "Backorder o parcial", k["backorder"], "con línea en espera", "ambar"),
         pieza("Camino", "En camino", k["camino"], "despachadas", "teal"),
@@ -1625,7 +1626,7 @@ def _acciones_orden(d: dict, doc: str) -> None:
     """Actualizar la orden sin salir de su fila: el mismo formulario de «Cargar y actualizar»."""
     abierta = st.session_state.get("oc_editar") == doc
     with st.container(horizontal=True, horizontal_alignment="center"):
-        st.button("Cerrar" if abierta else "Actualizar orden", key=f"oc_act_{_slug(doc)}", type="tertiary" if abierta else "primary",
+        st.button("Cerrar" if abierta else "Actualizar orden", key=f"oc_act_{_slug(doc)}", type="tertiary" if abierta else "secondary",
                   on_click=_alternar_edicion, args=(doc,))
     if abierta:
         with st.container(key=f"tbform_ancho_oc_{_slug(doc)}", border=True):

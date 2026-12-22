@@ -548,3 +548,15 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - Se guarda al subir solo si agrega (líneas nuevas o celdas vacías); si cambiaría algo ya escrito, hay vista previa y botón, y en vivo se vuelve a comprobar.
 - Proveedor en limpio (International, Bomag, Hitachi, Agco, Agrator…) al escribir; lo ya escrito en el Sheet no se reescribe al leer.
 - Del Sheet salen FECHA DE SOLICITUD, Solicitante, No. Parte, 2.º ESTATUS y PUERTO / Aeropuerto. El código las sigue leyendo si vuelven, sin avisar si faltan.
+
+74. **v6.4 (22 dic 2026): marcador más suave, prioridad más visible y Pendiente de entrada.** Pedido de Dauris sobre capturas de la v6.3. No cambian los Sheets, las escrituras, los permisos ni las reglas.
+- **Contenedor vigente:** el mismo borde azul suave de un filtro puesto, en todas las pantallas, también en la vista con la que abre cada una («En tránsito», «Pendientes», «Recibidos», «Abiertas»). Los demás se aclaran apenas (80 %) y solo cuando hay un filtro de verdad. En Entrega Provisional no se marca ninguno al abrir, porque Pendiente reúne «Vencidas» y «Por vencer». En teléfono, también lo lleva el filtro Categoría de Tránsito; en computadora la categoría elegida ya se ve en la barra.
+- **Estatus de Pago abre en Pendiente cada vez que se entra a la sección**, en sus tres pestañas; antes recordaba «Todos» o «Pagado» al volver. ↻ Actualizar conserva lo elegido. En Embarques, tocar «Pendientes» estando ya puesto llevaba a «Todos»: ahora se queda en Pendientes. «Todos» se elige en el filtro Estatus.
+- **Repuesto y Taller, en «Todos»:** la columna es Prioridad y no Estado; que una solicitud ya se pagó se dice junto a los días («Pagado, en 23 días»).
+- **Prioridad** (Embarques y Taller): la 1 va llena en rojo; las demás, con fondo suave y número más grande. No cambia el orden ni desde qué número deja de ser roja.
+- **Abonos de Taller:** debajo del restante dice «Abono RD$ 300,000.00» o «Abono US$ …», con su moneda.
+- **Fila abierta más discreta** en todas las tablas: ruta y datos un punto más pequeños y finos, y el botón que abre un formulario («Registrar abono», «Actualizar orden»…) en azul claro. El que guarda sigue en azul lleno.
+- **Montos centrados** bajo su encabezado en Embarques, Entrega Provisional y Taller. Costo aceptado: los decimales ya no quedan alineados entre filas.
+- **`verificar.sh`, paso 5:** falla `test_abono_parcial_se_suma_se_descuenta_y_queda_en_la_bitacora` de la base, que busca el texto anterior («abonado»). Al entrar a `main` vuelve a verde.
+- **Al publicar:** Reboot en Community Cloud.
+- **Sin verificar:** Community Cloud, los Sheets reales y un iPhone de verdad.

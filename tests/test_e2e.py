@@ -466,7 +466,7 @@ def test_abono_parcial_se_suma_se_descuenta_y_queda_en_la_bitacora(libros):
     html = _html(at)
     assert "Abonado</i><small>RD$ 3,500.00" in html and "Restante</i><small>RD$ 81,500.00" in html
     assert "Monto original</small>RD$ 85,000.00" in html
-    assert html.count(">abonado 3,500.00</small>") == 2 and html.count(">abonado ") == 2, \
+    assert html.count(">Abono RD$ 3,500.00</small>") == 2 and html.count(">Abono ") == 2, \
         "el abono se ve sin abrir la fila (computadora y teléfono), y solo en la que lo tiene"
     total = next(str(b.label) for b in at.button if str(b.key) == "tbktaller_marino_doble_fijo_total")
     assert "RD\\$ 81,500.00" in total, "Total por pagar suma restantes"
@@ -1276,3 +1276,68 @@ def test_filtros_sin_cantidades_y_con_borde_solo_el_que_esta_puesto(libros):
     assert borde() == []
     ir(at, "Histórico")
     assert not [o for o in filtro("País").options if re.search(r", \d+$", o)]
+
+
+# ------------------------------------------------ v6.4: marcador de los contenedores, prioridad y Pendiente de entrada
+def _marcados(at, clave):
+    """Los contenedores de `clave` que llevan el borde de seleccionado."""
+    slug = sio._slug_css(clave) if clave == "Todos" else clave
+    return re.findall(rf"\.st-key-tbk_{slug} \.st-key-tbk{slug}_([\w-]+) button\{{opacity:1;box-shadow", _md(at))
+
+
+def test_el_contenedor_vigente_va_marcado_en_todas_las_pantallas(libros):
+    at = abrir_app("2222", ordenes=True)
+    assert _marcados(at, "Todos") == ["teal_Todos"]
+    assert "opacity:.8" not in _md(at), "la vista con la que abre no apaga a los demás"
+    _tocar(at, f"tbk{sio._slug_css('Todos')}_", "rojo_Retrasado")
+    assert _marcados(at, "Todos") == ["rojo_Retrasado"] and "opacity:.8" in _md(at)
+    ir(at, "Estatus de Pago")
+    assert _marcados(at, "pagos") == ["azul_abiertos"] and _marcados(at, "taller") == ["azul_Pendiente"]
+    ir(at, "Histórico")
+    assert _marcados(at, "hist") == ["teal_todos"]
+    ir(at, "Órdenes de compra")
+    assert _marcados(at, "oc_g") == ["marino_todas"]
+
+
+def test_tocar_pendientes_otra_vez_no_lleva_a_todos(libros):
+    at = abrir_app("2222", "Estatus de Pago")
+    _tocar(at, "tbkpagos_", "_abiertos")
+    assert at.session_state["pago_filtro_estado"] == "abiertos", "antes saltaba a Todos"
+    _tocar(at, "tbkpagos_", "_cerrados")
+    _tocar(at, "tbkpagos_", "_cerrados")
+    assert at.session_state["pago_filtro_estado"] == "abiertos"
+
+
+def test_estatus_de_pago_abre_en_pendiente_cada_vez_que_se_entra(libros):
+    at = _ir_taller("2222")
+    at.selectbox(key="taller_estatus").set_value("Todos").run()
+    at.selectbox(key="ep_estatus").set_value("Todos").run() if [s for s in at.selectbox if s.key == "ep_estatus"] else None
+    at.button(key="refrescar_top").click().run()
+    assert at.selectbox(key="taller_estatus").value == "Todos", "↻ Actualizar conserva lo elegido"
+    ir(at, "Histórico")
+    ir(at, "Estatus de Pago")
+    sin_errores(at)
+    assert at.selectbox(key="taller_estatus").value == "Pendiente"
+
+
+def test_taller_la_columna_es_prioridad_tambien_en_todos(libros):
+    at = _ir_taller("2222")
+    at.selectbox(key="taller_estatus").set_value("Todos").run()
+    sin_errores(at)
+    html = _md(at)
+    cabeza = html[html.index("tb-g tb-enc tb-gR"):].split("</div>")[0]
+    assert "Prioridad" in cabeza and "Estado" not in cabeza
+    assert 'class="tb-prio uno">1<' in html, "la prioridad 1 va llena"
+    pagado = next(f for f in html.split("<details") if "Pagado SA" in f)
+    assert 'class="tb-prio">3<' in pagado and re.search(r'tb-verde">Pagado</span><small>en 15 días', pagado), "que ya se pagó se dice junto a los días"
+
+
+def test_en_el_telefono_la_categoria_elegida_tambien_lleva_borde(libros):
+    at = abrir_app("2222")
+    borde = lambda: re.findall(r'> \.st-key-([\w-]+)\{box-shadow', _md(at))   # noqa: E731
+    assert borde() == []
+    sel = next(s for s in at.selectbox if s.label == "Categoría")
+    sel.set_value(next(o for o in sel.options if o.split(",")[0] not in ("Todos",)).split(",")[0]).run()
+    sin_errores(at)
+    assert [b for b in borde() if b.startswith("tbfijo_movil")] == borde() != []
+    assert 'class="tb-mas"' in _md(at), "la categoría se ve siempre: no marca el botón «Filtros»"

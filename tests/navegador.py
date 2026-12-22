@@ -46,8 +46,13 @@ async def recorrer(pw, ancho, alto, nombre) -> int:
     await pg.fill('input[type="password"]', "1111")
     await pg.keyboard.press("Enter")
     await pg.wait_for_selector("text=Estatus de Cargas", timeout=30000)
+    # Por botón, no por texto: en celular el primer texto que coincide es una ayuda oculta.
+    # Se espera antes de la captura para que no salga con la pantalla a medio cargar.
+    puerto = pg.locator("button", has_text="Puerto/Aeropuerto · Estatus").first
+    await puerto.wait_for(state="visible", timeout=30000)
+    await pg.wait_for_timeout(800)
     await pg.screenshot(path=str(SALIDA / f"{nombre}_1_dashboard.png"))
-    await pg.get_by_text("Puerto/Aeropuerto · Estatus").first.click()
+    await puerto.click()
     await pg.wait_for_selector("text=Confirmar declaración", timeout=30000)
     await pg.wait_for_timeout(800)
     await pg.screenshot(path=str(SALIDA / f"{nombre}_2_puerto.png"), full_page=True)

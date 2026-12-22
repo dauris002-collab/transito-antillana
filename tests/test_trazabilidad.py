@@ -295,48 +295,61 @@ def _hist(pin, flujo=None):
     return at
 
 
+def _botones(at, prefijo):
+    return [b for b in at.button if (b.key or "").startswith(prefijo)]
+
+
 def _confirmar_pendientes(at):
     for c in at.checkbox:
         if (c.key or "").startswith("liq_conf_"):
             c.check().run()
 
 
+def _contenedor(at, titulo):
+    """El número de un contenedor (ui_tablero.contenedores): el segundo renglón de su botón."""
+    return next(str(b.label).split("\n\n")[1] for b in at.button if str(b.label).startswith(titulo + "\n\n"))
+
+
+def _tocar(at, titulo):
+    [b for b in at.button if str(b.label).startswith(titulo + "\n\n")][0].click().run()
+    sin_errores(at)
+
+
 def test_historico_pestana_liquidacion(libros):
     at = _hist("1111", "liq")
-    assert 'Sin liquidar</div><div class="kpi-value">5<' in _md(at)
-    assert "BL seleccionado" in _md(at) and "con cotejo" not in _md(at).split("BL seleccionado")[1]
-    at.button(key="hist_liq_abrir").click().run()
+    assert _contenedor(at, "Sin liquidar") == "5"
+    assert _md(at).count('<details class="tb-f"') == 5 and "con cotejo" not in _md(at)
+    _botones(at, "hliq_")[0].click().run()
     sin_errores(at)
     assert "con cotejo" in _md(at)
-    assert 'Liquidados</div><div class="kpi-value">0<' in _md(at), "abrir el cotejo no escribe"
+    assert _contenedor(at, "Liquidados") == "0", "abrir el cotejo no escribe"
     _confirmar_pendientes(at)
-    [b for b in at.button if (b.key or "").startswith("liq_ok_")][0].click().run()
+    _botones(at, "liq_ok_")[0].click().run()
     sin_errores(at)
-    assert 'Sin liquidar</div><div class="kpi-value">4<' in _md(at)
-    assert 'Liquidados</div><div class="kpi-value">1<' in _md(at)
-    at.radio(key="hist_liq_ver").set_value("Liquidados").run()
+    assert _contenedor(at, "Sin liquidar") == "4" and _contenedor(at, "Liquidados") == "1"
+    _tocar(at, "Liquidados")
+    assert _md(at).count('<details class="tb-f"') == 1 and "tb-verde" in _md(at)
+    _botones(at, "hliq_")[0].click().run()
+    assert any("Liquidado el" in c.value for c in at.caption)
+    _botones(at, "liq_quitar_")[0].click().run()
     sin_errores(at)
-    assert "Liquidado el" in _md(at)
-    at.button(key="hist_liq_abrir").click().run()
-    [b for b in at.button if (b.key or "").startswith("liq_quitar_")][0].click().run()
-    sin_errores(at)
-    assert 'Liquidados</div><div class="kpi-value">0<' in _md(at)
+    assert _contenedor(at, "Liquidados") == "0"
 
 
-def test_bandeja_elegir_otro_embarque_cierra_el_cotejo(libros):
+def test_liquidacion_abrir_otro_embarque_cierra_el_cotejo(libros):
     at = _hist("1111", "liq")
-    lista = [b for b in at.button if (b.key or "").startswith("hist_liq") is False and (b.key or "").startswith("hbdjb_")]
-    assert len(lista) == 5
-    at.button(key="hist_liq_abrir").click().run()
-    [b for b in at.button if (b.key or "").startswith("hbdjb_")][1].click().run()
+    assert len(_botones(at, "hliq_")) == 5
+    _botones(at, "hliq_")[0].click().run()
+    assert len(_botones(at, "liq_cancelar_")) == 1
+    _botones(at, "hliq_")[1].click().run()
     sin_errores(at)
-    assert not [b for b in at.button if (b.key or "").startswith("liq_ok_")]
-    at.button(key="hist_liq_fechas").click().run()
+    assert len(_botones(at, "liq_cancelar_")) == 1, "un solo cotejo abierto a la vez"
+    _botones(at, "hed_")[1].click().run()
     sin_errores(at)
-    assert "Fecha de recibido de" in _md(at)
+    assert "Fecha de recibido de" in _md(at) and not _botones(at, "liq_ok_")
     at.text_input(key="hist_liq_busca").set_value("zzz-no-existe").run()
     sin_errores(at)
-    assert any("No hay embarques" in i.value for i in at.info)
+    assert "No hay embarques" in _md(at)
 
 
 def test_bandeja_primer_paso_que_falta():
@@ -353,8 +366,8 @@ def test_bandeja_primer_paso_que_falta():
 
 def test_historico_viewer_ve_sin_marcar(libros):
     at = _hist("2222", "liq")
-    assert "Sin liquidar" in _md(at) and "BL seleccionado" in _md(at)
-    assert not [b for b in at.button if (b.key or "") in ("hist_liq_abrir", "hist_liq_fechas")]
+    assert "Sin liquidar" in _md(at) and _md(at).count('<details class="tb-f"') == 5
+    assert not _botones(at, "hliq_") and not _botones(at, "hed_") and not _botones(at, "hrev_")
 
 
 # ------------------------------------------------------------ Estatus de Pago
@@ -402,17 +415,25 @@ def test_historico_promedio_no_mediana():
 
 def test_historico_fila_sin_dato_queda_vacia():
     fila = {"BL": "SZES1", "Descripcion": "Generadores", "Pais_Origen": "", "CLIENTE / STOCK": "STOCK-XYZ"}
-    h = uh.html_fila(fila, "Sin empresa", date(2026, 12, 7), None, None)
-    assert "sin dato" not in h.lower() and "STOCK-XYZ" not in h and "Sin liquidar" in h
-    h = uh.html_fila(fila, "Tecnicaribe", date(2026, 12, 7), date(2026, 12, 8), 8)
-    assert "emp-tec" in h and "Liquidado 08/12" in h and "8 d" in h and "07/12/2026" in h
+    sin_fechas = (None, None, None)
+    h = uh.html_fila_recibido(fila, "Sin empresa", date(2026, 12, 7), None, None, None, sin_fechas)
+    renglon, abierta = h.split("</summary>")
+    assert "sin dato" not in h.lower() and "Sin empresa" not in h and "Sin liquidar" in renglon
+    assert "STOCK-XYZ" not in renglon and "STOCK-XYZ" in abierta, "el cliente solo se ve al abrir la fila"
+    h = uh.html_fila_recibido(fila, "Tecnicaribe", date(2026, 12, 7), date(2026, 12, 8), 8, None, sin_fechas)
+    assert "Tecnicaribe" in h and "08 dic 2026" in h and '<b class="tb-n">8</b>' in h and "07 dic 2026" in h
+    assert "&lt;i&gt;" in uh.html_fila_recibido({"BL": "<i>"}, "", None, None, None, None, sin_fechas), "todo se escapa"
 
 
-def test_historico_meses_y_paises():
-    h = uh.html_meses({7: 12, 9: 22, 12: 5}, 2026, 12)
-    assert "<span>Jul</span>" in h and "<span>Dic</span>" in h
-    assert h.count('class="hi-mes"') == 6, "de julio a diciembre, agosto en cero incluido"
-    assert "Por país de origen" in uh.html_paises(["China", "India", "China", ""])
+def test_historico_meses_de_la_curva():
+    import pandas as pd
+    import vistas_admin as va
+    hoy = date(2027, 2, 10)
+    df = pd.DataFrame({"Anio": [2025, 2026, 2027], "Mes": [12, 7, 1]})
+    assert va._meses_de_la_curva(df, 2027, hoy) == [(2026, m) for m in range(3, 13)] + [(2027, 1), (2027, 2)], "doce meses"
+    assert va._meses_de_la_curva(df, 2026, hoy) == [(2026, m) for m in range(1, 13)], "un año pasado, completo"
+    corto = pd.DataFrame({"Anio": [2027], "Mes": [2]})
+    assert va._meses_de_la_curva(corto, 2027, hoy) == [(2027, 1), (2027, 2)], "nunca un solo punto"
 
 
 def _periodo_anio(at, sfx=""):
@@ -427,10 +448,24 @@ def test_historico_encabezado_kpis_y_lista(libros):
     _periodo_anio(at)
     html = _md(at)
     assert "Histórico de Cargas" in html and "eh-ruta" in html, "encabezado de Tránsito con logos"
-    for t in ("Puerto → almacén · promedio", "Llegada → declaración · promedio", "Liquidados", "Recibidos por mes", "Por país de origen"):
-        assert t in html, t
-    assert "mediana" not in html.lower() and 'class="hi-enc admin"' in html
-    assert "Archivado HIS-1" in html and "Cliente" not in html.split('class="hi-enc')[1]
+    for t in ("Recibidos", "Sin liquidar", "Liquidados", "Puerto a almacén", "Llegada a declaración"):
+        assert _contenedor(at, t), t
+    assert "Recibidos por mes" in html and "mediana" not in html.lower()
+    encabezado = html.split('class="tb-g tb-enc tb-gH"')[1].split("</div>")[0]
+    assert "Archivado HIS-1" in html and "Cliente" not in encabezado
+
+
+def test_historico_tocar_un_mes_de_la_curva_cambia_el_periodo(libros):
+    at = _hist("1111")
+    n = len(at.selectbox(key="hist_periodo").options)
+    curva = [g for g in at.segmented_control if (g.key or "").startswith("tbtoque_hist")][0]
+    meses = [i for i, o in enumerate(curva.options) if not o.endswith(": 0 recibidos")]
+    at.session_state["hist_periodo"] = at.selectbox(key="hist_periodo").value
+    curva.set_value(meses[0]).run()
+    sin_errores(at)
+    elegido = at.session_state["hist_periodo"]
+    assert elegido[0] == "mes" and curva.options[meses[0]].startswith(sio.MESES_ES[elegido[2]])
+    assert len(at.selectbox(key="hist_periodo").options) == n
 
 
 def test_historico_filtro_por_bl(libros):

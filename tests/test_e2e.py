@@ -756,32 +756,49 @@ def test_editar_se_queda_en_el_mismo_embarque(libros, campo, valor):
 
 
 # ----------------------------------------------------------------- analítica
+def _html_analitica(at):
+    return " ".join(m.value for m in at.markdown)
+
+
 def test_analitica_con_historia_dibuja_lineas_y_barras(libros):
     import datos
     libros.LIBRO = datos.libro_analitica()
     at = abrir_app("2222", "Analítica")
     sin_errores(at)
-    graficas = at.get("plotly_chart")
-    import json
-    tipos = [{t["type"] for t in json.loads(g.proto.spec)["data"]} for g in graficas]
-    assert sum("scatter" in t for t in tipos) >= 2, "líneas: llegadas por mes y días por mes"
-    assert sum("bar" in t for t in tipos) >= 5
-    assert not any("pie" in t for t in tipos), "sin donas"
-    textos = " ".join(m.value for m in at.markdown)
-    assert "Indicadores clave de importación" in textos and "kpi-celda" in textos
-    for titulo in ("Llegadas a puerto y aeropuerto por mes", "Llegadas por vía", "Embarques por categoría",
-                   "Días de puerto a almacén, por mes"):
-        assert titulo in textos
+    assert not at.get("plotly_chart"), "v6.0: dibujo propio, el teléfono no descarga Plotly"
+    html = _html_analitica(at)
+    assert "Llegadas a puerto y aeropuerto por mes" in html and "Con lo que viene en camino" in html
+    assert html.count('class="tb-ba"') >= 8 and "Cuánto tarda cada tramo" in html
+    assert "Qué categoría viene de qué país" in html and "Los 10 productos más importados" in html
+    contenedores = [str(b.label).split("\n\n")[0] for b in at.button if "\n\n" in str(b.label)]
+    assert contenedores == ["Recibidos", "Promedio mensual", "Puerto a almacén", "Por mar", "Por aire", "Sin declarar"]
+    for curva, titulo in (("recibidos", "Recibidos por mes"), ("dias", "Días de puerto a almacén, por mes")):
+        at.session_state["an_curva"] = curva
+        at.run()
+        sin_errores(at)
+        assert titulo in _html_analitica(at)
+        toque = [g for g in at.segmented_control if (g.key or "") == f"tbtoque_an_{curva}"][0]
+        toque.set_value(1).run()
+        sin_errores(at)
+        assert str(toque.options[1]) in _html_analitica(at), "tocar un mes muestra su detalle"
 
 
-def test_analitica_clic_en_categoria_filtra(libros):
+def test_analitica_tocar_una_categoria_filtra_todo(libros):
     import datos
     libros.LIBRO = datos.libro_analitica()
     at = abrir_app("2222", "Analítica")
-    at.session_state["an_categorias"] = {"selection": {"points": [{"y": "Generadores", "x": 23}]}}
+    recibidos = lambda: int([b for b in at.button if str(b.label).startswith("Recibidos")][0].label.split("\n\n")[1])   # noqa: E731
+    total = recibidos()
+    at.session_state["an_f_cat"] = "Generadores"
     at.run()
     sin_errores(at)
-    assert any("Clic en categoría" in m.value and "Generadores" in m.value for m in at.markdown)
+    assert 0 < recibidos() < total
+    html = _html_analitica(at)
+    assert html.count('class="tb-ba on"') == 1 and html.count('class="tb-ba no"') >= 3, "las demás categorías siguen a la vista"
+    assert at.session_state["tbtoque_an_cat"] == "Generadores", "la barra sigue al filtro"
+    at.button(key="an_limpiar_todo").click().run()
+    sin_errores(at)
+    assert recibidos() == total and at.session_state["tbtoque_an_cat"] is None
 
 
 # ------------------------------------------- revisión del 30 nov 2026 (v5.41)
@@ -906,7 +923,7 @@ def test_tarjetas_de_pagos_se_dibujan_de_20_en_20_con_el_mismo_orden(libros):
     _libro_con_pagos(libros, 45)
     at = abrir_app("2222", "Estatus de Pago")
     sin_errores(at)
-    total = 45 + 7          # 45 nuevos + los 7 del libro base que tienen montos
+    total = 45 + 5          # v6.0: abre en Pendiente. 45 nuevos + los 5 pendientes del libro base con montos
     assert _tarjetas_pago(at) == 20
     assert any(f"Mostrando 20 de {total}" in c.value for c in at.caption)
     primeras = [m.value for m in at.markdown if "pago-tarjeta" in m.value]
@@ -919,6 +936,10 @@ def test_tarjetas_de_pagos_se_dibujan_de_20_en_20_con_el_mismo_orden(libros):
     assert _tarjetas_pago(at) == total and not [b for b in at.button if "Mostrar todos" in str(b.label)]
     todas = next(m.value for m in at.markdown if "pago-tarjeta" in m.value)
     assert todas.startswith(primeras[0]), "las primeras 20 son las mismas y en el mismo orden"
+    at.session_state["pago_filtro_estado"] = "todos"
+    at.run()
+    sin_errores(at)
+    assert any(f"Mostrando 20 de {total + 2}" in c.value for c in at.caption), "Todos suma los 2 pagados"
 
 
 def test_cambiar_un_filtro_vuelve_a_la_primera_pagina(libros):
@@ -1059,11 +1080,15 @@ def test_se_pueden_confirmar_mas_de_12_llegadas_pendientes(libros):
     hoja.append_rows([[f"GEN-V{i:02d}", "Generador", "1", "India", d(-3 - i), "", "", "Marítimo", "", "", ""] for i in range(15)])
     at = abrir_app("1111")
     at.segmented_control(key="categoria_activa").set_value("Generadores").run()
-    si = lambda: [b for b in at.button if str(b.label).startswith("Sí, llegó")]   # noqa: E731
-    assert len(si()) == 12
-    boton(at, "Mostrar los 3 restantes").click().run()
-    sin_errores(at)
-    assert len(si()) == 15
+    vistos = []
+    while True:                       # v6.0: la franja muestra uno a la vez y «›» pasa al siguiente
+        vistos.append(boton(at, "Sí, llegó").key)
+        siguiente = [b for b in at.button if (b.key or "").startswith("franja_sig_")][0]
+        if siguiente.disabled:
+            break
+        siguiente.click().run()
+        sin_errores(at)
+    assert len(vistos) == len(set(vistos)) == 15, "se llega a los 15, sin saltarse ninguno"
 
 
 def test_taller_paga_un_renglon_cuya_fecha_se_ve_en_pantalla(libros):
@@ -1082,8 +1107,8 @@ def test_entrega_provisional_no_repite_la_limpieza_en_cada_sesion(libros):
     assert n == 1 and len(llamadas) == 1
 
 
-def test_ningun_selector_multiple_queda_en_ingles(libros):
-    # Streamlit pone «Choose options» si no se le da un texto; en Analítica se veía así.
-    at = abrir_app("1111", "Analítica")
-    textos = [m.proto.placeholder for m in at.multiselect]
-    assert textos and all(t and "Choose" not in t for t in textos), textos
+def test_ningun_selector_queda_en_ingles(libros):
+    # Streamlit pone «Choose options» si no se le da un texto; en Analítica (v5.62) se veía así.
+    for seccion in ("Analítica", "Estatus de Pago"):
+        at = abrir_app("1111", seccion)
+        assert all(m.proto.placeholder and "Choose" not in m.proto.placeholder for m in at.multiselect), seccion

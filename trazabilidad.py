@@ -32,6 +32,7 @@ from sheets_io import (
 )
 from logica import clave_bl, conceptos_cotejados
 from ui_encabezado import avisar_tras_recarga
+from ui_tablero import ICONOS, mascara
 
 COL_FECHA_LIQUIDADO = "Fecha_Liquidado"
 CONCEPTO_IMPUESTOS = "ADUANAS"      # los demás conceptos de Pagos son «Adicionales»
@@ -151,18 +152,13 @@ def pendientes_de(cargo) -> list:
 # ---------------------------------------------------------------------------
 # PRESENTACIÓN
 # ---------------------------------------------------------------------------
+# Íconos de los seis pasos, en orden (el número de cada <b> queda para lectores de pantalla y para copiar).
+_ICONOS_RUTA = ("barco", "documento", "aduana", "dinero", "almacen", "listo")
 CSS = """
 <style>
-div[class*="st-key-tzcard_"] { background:#fff; border-radius:18px !important; border-color:#E2E8F0 !important;
-    padding:0 !important; gap:0 !important; }
-div[class*="st-key-tzcard_"] [data-testid="stMarkdownContainer"] { overflow:visible; margin-bottom:0 !important; }
-.tz-cuerpo { padding:15px 22px 14px; }
-.tz-bl { font-size:0.98rem; font-weight:800; color:#0F172A; overflow-wrap:anywhere; line-height:1.4; }
-.tz-sub { font-size:0.83rem; font-weight:500; color:#64748B; }
-.tz-sub .ojo { color:#92400E; font-weight:800; } .tz-sub .mal { color:#B42318; font-weight:800; }
-.tz-ruta { position:relative; height:166px; margin-top:6px; }
+.tz-ruta { position:relative; height:166px; margin:16px auto 0; max-width:1180px; }
 .tz-cur { position:absolute; left:0; top:0; width:100%; height:166px; overflow:visible; }
-.tz-cur path { fill:none; stroke-width:3; stroke:#CBD5E1; stroke-dasharray:7 6; vector-effect:non-scaling-stroke; }
+.tz-cur path { fill:none; stroke-width:2; stroke:#C7CDD6; stroke-dasharray:7 6; vector-effect:non-scaling-stroke; }
 .tz-cur path.h { stroke:#86C9A4; stroke-dasharray:none; }
 .tz-nd { position:absolute; width:0; height:0; z-index:2; }
 .tz-nd[open] { z-index:40; }
@@ -170,84 +166,72 @@ div[class*="st-key-tzcard_"] [data-testid="stMarkdownContainer"] { overflow:visi
 .tz-nx { display:block; list-style:none; cursor:default; }
 details.tz-nd > summary.tz-nx { cursor:pointer; user-select:none; }
 details.tz-nd > summary.tz-nx::-webkit-details-marker { display:none; }
-.tz-nx b { position:absolute; left:-17px; top:-17px; box-sizing:border-box; width:34px; height:34px; border-radius:50%;
-    display:flex; align-items:center; justify-content:center; border:2.4px solid #CBD5E1; background:#fff; color:#94A3B8;
-    font-size:0.9rem; font-weight:800; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
-.tz-nt { position:absolute; left:0; transform:translateX(-50%); text-align:center; white-space:nowrap; font-size:0.8rem;
-    font-weight:700; line-height:1.3; color:#94A3B8; }
-.tz-nd.up .tz-nt { bottom:22px; } .tz-nd.dn .tz-nt { top:22px; }
+.tz-nx b { position:absolute; left:-20px; top:-20px; box-sizing:border-box; width:40px; height:40px; border-radius:50%;
+    display:flex; align-items:center; justify-content:center; border:1.5px solid #C9D3DE; background:#fff; color:#94A1B0;
+    font-size:0 !important; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+.tz-nx b::before { content:""; width:20px; height:20px; background:currentColor; -webkit-mask:var(--ic) center/contain no-repeat;
+    mask:var(--ic) center/contain no-repeat; }
+__ICONOS__
+.tz-nt { position:absolute; left:0; transform:translateX(-50%); text-align:center; white-space:nowrap; font-size:0.94rem;
+    font-weight:600; line-height:1.25; color:#5B6675; }
+.tz-nd.up .tz-nt { bottom:27px; } .tz-nd.dn .tz-nt { top:27px; }
+.tz-nd.up:has(.tz-sg) .tz-nt { bottom:46px; }
 .tz-nt i { font-style:normal; display:block; }
-.tz-nt small { display:block; font-size:0.72rem; font-weight:500; color:#64748B; min-height:1em; }
-.tz-nt .tz-fl { display:inline-block; font-size:0.7rem; transition:transform .15s; }
+.tz-nt small { display:block; font-size:0.875rem; font-weight:400; color:#5B6675; min-height:1em; }
+.tz-nt .tz-fl { display:inline-block; font-size:0.8rem; transition:transform .15s; }
 .tz-nd[open] .tz-fl { transform:rotate(180deg); }
-.tz-nd.ok b { background:#2E9B63; border-color:#2E9B63; color:#fff; } .tz-nd.ok .tz-nt { color:#1F7A4D; }
-.tz-nd.falta b { background:#FEF3F2; border-color:#C0261B; color:#C0261B; } .tz-nd.falta .tz-nt { color:#B42318; }
-.tz-nd.amb b { background:#FFFAEB; border-color:#F2A93B; color:#92400E; } .tz-nd.amb .tz-nt { color:#92400E; }
-.tz-nd.fin b { border-style:dashed; border-color:#F0A9A2; color:#B42318; } .tz-nd.fin .tz-nt { color:#B42318; }
-.tz-sg { position:absolute; left:-32px; width:64px; box-sizing:border-box; text-align:center; background:#2F80E0; color:#fff;
-    border-radius:6px; padding:1px 0; font-size:0.62rem; font-weight:800; text-decoration:none; white-space:nowrap;
-    -webkit-print-color-adjust:exact; print-color-adjust:exact; }
-.tz-nd.dn .tz-sg { top:-40px; } .tz-nd.up .tz-sg { top:24px; }
-.tz-pop { position:absolute; z-index:30; top:26px; left:0; transform:translateX(-50%); width:max-content; min-width:250px;
+.tz-nd.ok .tz-nt, .tz-nd.falta .tz-nt, .tz-nd.amb .tz-nt { color:#0F1B2D; }
+.tz-nd.ok b { background:#E4F3EA; border-color:#E4F3EA; color:#1F7A4D; }
+.tz-nd.falta b { border-color:#C22A40; color:#B4233A; box-shadow:0 0 0 5px #FBE4E7; }
+.tz-nd.amb b { border-color:#D9A521; color:#8A5A00; box-shadow:0 0 0 5px #FDF3DC; }
+.tz-nd.pend b { border-color:#BFD3EA; color:#1F5FA8; }
+.tz-ruta.libre .tz-nt { font-weight:400; } .tz-ruta.libre .tz-nt small { font-size:1rem; font-weight:600; color:#0F1B2D; font-variant-numeric:tabular-nums; }
+.tz-nd.falta small { color:#B4233A; font-weight:600; } .tz-nd.amb small { color:#8A5A00; font-weight:600; }
+.tz-sg { position:absolute; left:-40px; width:80px; box-sizing:border-box; text-align:center; color:#5B6675;
+    font-size:0.875rem; text-decoration:none; white-space:nowrap; }
+.tz-nd.dn .tz-sg { top:46px; } .tz-nd.up .tz-sg { bottom:27px; }
+.tz-pop { position:absolute; z-index:30; top:30px; left:0; transform:translateX(-50%); width:max-content; min-width:250px;
     max-width:86vw; background:#fff; border:1px solid #E2E8F0; border-radius:12px; padding:11px 14px;
     box-shadow:0 10px 28px rgba(15,23,42,0.16); }
-.tz-pt { font-size:0.66rem; font-weight:800; letter-spacing:0.09em; text-transform:uppercase; color:#94A3B8; margin-bottom:7px; }
-.tz-pl { display:grid; grid-template-columns:1fr 1fr; gap:5px 20px; font-size:0.8rem; font-weight:700; }
-.tz-pl span { white-space:nowrap; } .tz-pl .ok { color:#1F7A4D; } .tz-pl .falta { color:#B42318; }
-.tz-aviso { font-size:0.82rem; font-weight:600; color:#991B1B; margin:8px 0 0; }
-div[class*="st-key-tzacc_"], div[class*="st-key-tzpie_"] { border-top:1px solid #EEF2F6; padding:10px 18px 14px; }
-/* Fila de acciones del admin: una franja suave y controles pequeños; el botón es un tinte, no un bloque azul */
-div[class*="st-key-tzacc_"] { background:#F8FAFC; border-radius:0 0 17px 17px; padding:8px 18px 10px; }
-div[class*="st-key-tzacc_"] [data-testid="stWidgetLabel"] p { font-size:0.7rem; font-weight:600; color:#94A3B8; }
-div[class*="st-key-tzacc_"] [data-baseweb="input"], div[class*="st-key-tzacc_"] [data-testid="stSelectbox"] div:has(> input) {
-    min-height:34px !important; background:#fff !important; border:1px solid #E2E8F0 !important; border-radius:8px !important;
-    font-size:0.85rem; }
-div[class*="st-key-tzacc_"] input { font-size:0.85rem; padding-top:0; padding-bottom:0; }
-div[class*="st-key-tzacc_"] [data-testid="stSelectbox"] div:has(> input) { height:34px; }
-div[class*="st-key-tzacc_"] [data-testid="stSelectbox"] input, div[class*="st-key-tzacc_"] [data-testid="stSelectbox"] button { height:32px; }
-div[class*="st-key-tzacc_"] button[data-testid="stBaseButton-primaryFormSubmit"] {
-    min-height:34px; padding:0 14px; background:#fff !important; color:#1D6FC4 !important; border:1px solid #BFD8F3 !important;
-    border-radius:8px; font-size:0.85rem; font-weight:600; box-shadow:none; }
-div[class*="st-key-tzacc_"] button[data-testid="stBaseButton-primaryFormSubmit"]:hover {
-    background:#EEF5FD !important; border-color:#8FBBEA !important; color:#1D6FC4 !important; }
-div[class*="st-key-tzacc_"] [data-testid="stPopover"] button { min-height:34px; background:transparent; border:1px solid transparent;
-    color:#64748B; font-size:0.85rem; font-weight:600; box-shadow:none; }
-div[class*="st-key-tzacc_"] [data-testid="stPopover"] button:hover { background:#EEF2F6; color:#334155; }
-@media (max-width:760px) {
-    .tz-cuerpo { padding:12px 14px 14px; }
-    .tz-ruta { height:auto; display:flex; flex-direction:column; margin-top:12px; }
+.tz-pt { font-size:0.875rem; font-weight:600; color:#5B6675; margin-bottom:6px; }
+.tz-pl { display:grid; grid-template-columns:1fr 1fr; gap:5px 20px; font-size:0.94rem; font-weight:600; }
+.tz-pl span { white-space:nowrap; } .tz-pl .ok { color:#1F7A4D; } .tz-pl .falta { color:#B4233A; }
+.tz-mini { width:11rem; height:2.1rem; display:block; margin:0 auto; overflow:visible; }
+div[class*="st-key-tzacc_"] [data-testid="stForm"] { padding:0; border:0; }
+div[class*="st-key-tzacc_"] [data-testid="stWidgetLabel"] p { font-size:0.875rem; color:#5B6675; font-weight:400; }
+div[class*="st-key-tzacc_"] [data-testid="stPopover"] button { min-height:2.75rem; background:transparent; border:0; color:#1C69BE;
+    font-weight:600; box-shadow:none; }
+div[class*="st-key-tzacc_"] [data-testid="stPopover"] button:hover { background:#F1F6FC; }
+@media (max-width:780px) {
+    .tz-ruta { height:auto; display:flex; flex-direction:column; margin-top:10px; }
     .tz-cur { display:none; }
     .tz-nd { position:relative; left:auto !important; top:auto !important; width:auto; height:auto; margin-bottom:16px; z-index:auto; }
     .tz-nd[open] { z-index:40; }
     .tz-nd:last-child { margin-bottom:0; }
-    .tz-nd + .tz-nd::before { display:block; content:""; position:absolute; left:15.5px; top:-16px; height:16px;
-        border-left:3px solid #CBD5E1; }
-    .tz-nd.h::before { border-color:#86C9A4; }
-    .tz-nx { display:flex; align-items:center; gap:12px; min-height:34px; }
-    .tz-nx b { position:static; flex:none; }
-    .tz-nt { position:static !important; transform:none; text-align:left; display:flex; align-items:baseline; gap:8px;
-        white-space:normal; }
-    .tz-nt i, .tz-nt small { display:inline; min-height:0; }
-    .tz-sg { position:static !important; margin-left:auto; width:auto; padding:1px 8px; }
+    .tz-nd + .tz-nd::before { display:block; content:""; position:absolute; left:18px; top:-16px; height:16px;
+        border-left:2px dashed #C7CDD6; }
+    .tz-nd.h::before { border-color:#86C9A4; border-left-style:solid !important; }
+    .tz-nx { display:flex; align-items:center; gap:14px; min-height:38px; }
+    .tz-nx b { position:static; flex:none; width:38px; height:38px; }
+    .tz-nt { position:static !important; transform:none; text-align:left; display:flex; align-items:baseline; gap:8px; flex:1;
+        justify-content:space-between; white-space:normal; font-size:1rem; }
+    .tz-nt i, .tz-nt small { display:inline; min-height:0; } .tz-nt small { font-size:0.94rem; }
+    .tz-sg { position:static !important; margin-left:auto; width:auto; }
     .tz-pop { left:46px; right:0; top:calc(100% + 2px); transform:none; width:auto; min-width:0; max-width:none; }
 }
 @media (max-width:640px) {
-    /* fecha | destino en un renglón; confirmar | «Más» en el siguiente */
-    div[class*="st-key-tzacc_"] { position:relative; }
-    div[class*="st-key-tzacc_"] [data-testid="stForm"] [data-testid="stHorizontalBlock"] { flex-direction:row; flex-wrap:wrap; gap:8px;
-        align-items:flex-end; }
-    div[class*="st-key-tzacc_"] [data-testid="stForm"] [data-testid="stColumn"] { min-width:0 !important; flex:1 1 100% !important; }
-    div[class*="st-key-tzacc_"] [data-testid="stForm"] [data-testid="stColumn"]:has([data-testid="stDateInput"]):has(+ [data-testid="stColumn"] [data-testid="stSelectbox"]) {
-        flex:1 1 calc(42% - 8px) !important; }
-    div[class*="st-key-tzacc_"] [data-testid="stForm"] [data-testid="stColumn"]:has([data-testid="stSelectbox"]) {
-        flex:1 1 calc(58% - 8px) !important; }
-    div[class*="st-key-tzacc_"] [data-testid="stForm"] [data-testid="stColumn"]:has([data-testid="stFormSubmitButton"]) {
-        flex:0 0 calc(68% - 8px) !important; }
-    div[class*="st-key-tzacc_"] [data-testid="stColumn"]:has([data-testid="stPopover"]) {
-        position:absolute; right:18px; bottom:14px; width:30% !important; min-width:0 !important; flex:none !important; }
+    /* fecha | destino en un renglón; confirmar y «Más» debajo */
+    div[class*="st-key-tzacc_"], div[class*="st-key-tzacc_"] > div, div[class*="st-key-tzacc_"] [data-testid="stForm"] { width:100% !important; }
+    div[class*="st-key-tzacc_"] [data-testid="stForm"] [data-testid="stElementContainer"]:has([data-testid="stDateInput"]),
+    div[class*="st-key-tzacc_"] [data-testid="stForm"] [data-testid="stElementContainer"]:has([data-testid="stSelectbox"]) {
+        flex:1 1 calc(50% - 8px) !important; width:auto !important; min-width:0; }
+    div[class*="st-key-tzacc_"] [data-testid="stForm"] [data-testid="stElementContainer"]:has([data-testid="stFormSubmitButton"]) {
+        flex:1 1 100% !important; }
+    div[class*="st-key-tzacc_"] [data-testid="stFormSubmitButton"], div[class*="st-key-tzacc_"] [data-testid="stFormSubmitButton"] button { width:100%; }
 }
 </style>
-"""
+""".replace("__ICONOS__", "\n".join(f".tz-ruta > :nth-child({i}) {{ --ic:{mascara(n)}; }}" for i, n in enumerate(_ICONOS_RUTA, 2)) + "\n" + "\n".join(
+    f".tz-ruta .tz-nd.ic-{n} {{ --ic:{mascara(n)}; }}" for n in ICONOS))
 
 NOMBRES_CONCEPTO = {
     "TRANSPORTE": "Transporte", "FLETE": "Flete", "GESTION ADUANAL": "Gestión aduanal",
@@ -301,10 +285,8 @@ def _paso_adicionales(conceptos) -> tuple:
     return estado, cuenta, f'<div class="tz-pop"><div class="tz-pt">Adicionales · {cuenta}</div><div class="tz-pl">{lista}</div></div>'
 
 
-def html_cinta(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "", fecha_liquidado=None,
-               siguiente: str = "") -> str:
-    """La ruta del embarque: Llegada → Declaración → Impuestos (o Entrega Provisional) → Adicionales → Almacén →
-    Liquidado / Sin liquidar. `siguiente` ("Declaración" o "Almacén") marca el paso que el administrador puede dar."""
+def pasos_ruta(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "", fecha_liquidado=None) -> list:
+    """Los seis pasos de un embarque: [(nombre, estado, valor, título)]. estado: ok, falta, amb, no o fin."""
     cargo = cargo or {"impuestos": None, "adicionales": []}
     if cargo.get("ep"):                 # entrega provisional: verde sin texto de pago (puede no estar pagada)
         impuestos = ("Entrega Provisional", "ok", "", "")
@@ -314,15 +296,39 @@ def html_cinta(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "", f
         impuestos = ("Impuestos", "ok", "Pagado", "")
     else:
         impuestos = ("Impuestos", "falta", "", "")
-    est_ad, val_ad, detalle = _paso_adicionales(cargo["adicionales"])
+    est_ad, val_ad, _ = _paso_adicionales(cargo["adicionales"])
     tipo = _texto_celda(tipo_recepcion)
     if _hay(fecha_liquidado):
         final = ("Liquidado", "ok", f"{fecha_liquidado:%d/%m/%Y}", "")
     else:
         final = ("Sin liquidar", "fin", "", "")
-    pasos = [("Llegada", *_paso_fecha("Llegada", llegada)), ("Declaración", *_paso_fecha("Declaración", declaracion)),
-             (impuestos[0], impuestos[1], impuestos[2], impuestos[3]), ("Adicionales", est_ad, val_ad, ""),
-             ("Almacén", *_paso_fecha("Almacén", almacen, tipo, "No entró a almacén propio")), final]
+    return [("Llegada", *_paso_fecha("Llegada", llegada)), ("Declaración", *_paso_fecha("Declaración", declaracion)),
+            impuestos, ("Adicionales", est_ad, val_ad, ""),
+            ("Almacén", *_paso_fecha("Almacén", almacen, tipo, "No entró a almacén propio")), final]
+
+
+_COLOR_MINI = {"ok": ("#3E9A68", "#3E9A68"), "falta": ("#fff", "#C22A40"), "amb": ("#fff", "#D9A521")}
+
+
+def html_mini(pasos: list) -> str:
+    """La misma ruta en pequeño para la columna «Ruta» de la tabla: un punto por paso, con el mismo color."""
+    x, y = [14 + 33 * i for i in range(6)], [24, 10] * 3
+    lineas = "".join(f'<path d="M{x[i - 1]},{y[i - 1]} C{x[i - 1] + 16},{y[i - 1]} {x[i] - 16},{y[i]} {x[i]},{y[i]}" fill="none" '
+                     f'stroke="{"#A9D6BC" if pasos[i - 1][1] == "ok" else "#DCE3EB"}" stroke-width="1.6"/>' for i in range(1, 6))
+    puntos = "".join('<circle cx="{}" cy="{}" r="{}" fill="{}" stroke="{}" stroke-width="{}"/>'.format(
+        x[i], y[i], 4.2 if p[1] in ("falta", "amb") else 5, *_COLOR_MINI.get(p[1], ("#D3DBE5", "#D3DBE5")),
+        2 if p[1] in ("falta", "amb") else 0) for i, p in enumerate(pasos))
+    dicho = ", ".join(f'{escape(n)}{f" <b>{escape(v)}</b>" if v else ""}' for n, _, v, _ in pasos)
+    return (f'<svg class="tz-mini" viewBox="0 0 193 34" aria-hidden="true">{lineas}{puntos}</svg>'
+            f'<span class="tb-sr">{dicho}</span>')
+
+
+def html_cinta(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "", fecha_liquidado=None,
+               siguiente: str = "") -> str:
+    """La ruta del embarque: Llegada → Declaración → Impuestos (o Entrega Provisional) → Adicionales → Almacén →
+    Liquidado / Sin liquidar. `siguiente` ("Declaración" o "Almacén") marca el paso que el administrador puede dar."""
+    pasos = pasos_ruta(llegada, declaracion, almacen, cargo, tipo_recepcion, fecha_liquidado)
+    detalle = _paso_adicionales((cargo or {"adicionales": []})["adicionales"])[2]
     curvas, nodos = [], []
     for i, (nombre, estado, valor, titulo) in enumerate(pasos):
         previo_ok = i > 0 and pasos[i - 1][1] == "ok"
@@ -336,6 +342,25 @@ def html_cinta(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "", f
                            detalle=detalle if nombre == "Adicionales" else "", previo_ok=previo_ok))
     return (f'<div class="tz-ruta"><svg class="tz-cur" viewBox="0 0 1000 {RUTA_ALTO}" preserveAspectRatio="none" '
             f'aria-hidden="true">{"".join(curvas)}</svg>{"".join(nodos)}</div>')
+
+
+def html_ruta_libre(pasos: list) -> str:
+    """La misma ruta para una lista cualquiera de pasos: [(nombre, valor, estado, ícono de ui_tablero)].
+    estado: ok, pend (azul, por hacer), falta, amb o no. La usa Pagos con los conceptos de cada expediente."""
+    n = len(pasos)
+    x = [50.0] if n == 1 else [9 + i * 82 / (n - 1) for i in range(n)]
+    curvas, nodos = "", ""
+    for i, (nombre, valor, estado, icono) in enumerate(pasos):
+        previo_ok = i > 0 and pasos[i - 1][2] == "ok"
+        if i:
+            x0, x1, y0, y1 = x[i - 1] * 10, x[i] * 10, RUTA_Y[(i - 1) % 2], RUTA_Y[i % 2]
+            clase, xm = ' class="h"' if previo_ok else "", (x0 + x1) / 2
+            curvas += f'<path{clase} d="M{x0:g},{y0} C{xm:g},{y0} {xm:g},{y1} {x1:g},{y1}"/>'
+        nodos += (f'<div class="tz-nd {"dn" if i % 2 == 0 else "up"} {estado}{" h" if previo_ok else ""} ic-{icono}" '
+                  f'style="left:{x[i]:g}%;top:{RUTA_Y[i % 2]}px"><div class="tz-nx"><b>{i + 1}</b><span class="tz-nt">'
+                  f'<i class="tz-ti">{escape(nombre)}</i>{f"<small>{escape(valor)}</small>" if valor else ""}</span></div></div>')
+    return (f'<div class="tz-ruta libre"><svg class="tz-cur" viewBox="0 0 1000 {RUTA_ALTO}" preserveAspectRatio="none" '
+            f'aria-hidden="true">{curvas}</svg>{nodos}</div>')
 
 
 def html_tarjeta(bl: str, detalles, fecha_liquidado, llegada, declaracion, almacen, cargo,

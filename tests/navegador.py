@@ -46,18 +46,20 @@ async def recorrer(pw, ancho, alto, nombre) -> int:
     await pg.fill('input[type="password"]', "1111")
     await pg.keyboard.press("Enter")
     await pg.wait_for_selector("text=Estatus de Cargas", timeout=30000)
-    # Por botón, no por texto: en celular el primer texto que coincide es una ayuda oculta.
+    # En computadora es la última categoría de la barra; en celular, el botón «En puerto» (v6.0).
     # Se espera antes de la captura para que no salga con la pantalla a medio cargar.
-    puerto = pg.locator("button", has_text="Puerto/Aeropuerto · Estatus").first
+    puerto = pg.locator("button:visible", has_text="Puerto/Aeropuerto · Estatus" if ancho > 1240 else "En puerto").first
     await puerto.wait_for(state="visible", timeout=30000)
     await pg.wait_for_timeout(800)
     await pg.screenshot(path=str(SALIDA / f"{nombre}_1_dashboard.png"))
     await puerto.click()
-    await pg.wait_for_selector("text=Confirmar declaración", timeout=30000)
+    fila = pg.locator(".tb-f > summary:visible", has_text="Declarar").first
+    await fila.wait_for(state="visible", timeout=30000)
     await pg.wait_for_timeout(800)
+    await fila.click()   # desde la v6.0 los botones salen al abrir la fila
     await pg.screenshot(path=str(SALIDA / f"{nombre}_2_puerto.png"), full_page=True)
-    antes = await pg.get_by_role("button", name="Confirmar declaración").count()
-    await pg.get_by_role("button", name="Confirmar declaración").first.click()
+    antes = await pg.locator("button", has_text="Confirmar declaración").count()
+    await pg.locator("button:visible", has_text="Confirmar declaración").first.click()
     await pg.wait_for_function(
         "n => [...document.querySelectorAll('button')].filter(b => b.innerText.includes('Confirmar declaración')).length == n",
         arg=antes - 1, timeout=30000)
@@ -66,14 +68,27 @@ async def recorrer(pw, ancho, alto, nombre) -> int:
         await pg.get_by_text(seccion, exact=True).first.click()
         await pg.wait_for_timeout(2500)
         n = await _errores(pg)
+        # El menú se desliza en celular: un toque que se pierde deja activa la sección anterior.
+        activa = await pg.locator('.st-key-seccion_actual button[aria-checked="true"]').inner_text()
+        n += activa.strip() != seccion
         fallos += n
-        print(f"{nombre:10} {seccion:16} excepciones en pantalla: {n}")
+        print(f"{nombre:10} {seccion:16} fallos: {n} (activa: {activa.strip()})")
         await pg.screenshot(path=str(SALIDA / f"{nombre}_3_{seccion.replace(' ', '_')}.png"),
                             full_page=seccion == "Analítica")
+    # v6.0: el menú se desliza en celular. Al entrar a él desde otro control, el navegador llevaba la fila
+    # hasta la sección activa a mitad del toque y el toque se perdía (se quedaba en la misma pantalla).
+    if ancho < 1240:
+        for paso in ("Estatus de Pago", "Tránsito", "En puerto", "Histórico"):
+            await pg.locator("button:visible", has_text=paso).first.click()
+            await pg.wait_for_timeout(2000)
+        activa = await pg.locator('.st-key-seccion_actual button[aria-checked="true"]').inner_text()
+        n = int(activa.strip() != "Histórico")
+        fallos += n
+        print(f"{nombre:10} {'Toques del menú':16} fallos: {n} (activa: {activa.strip()})")
     # Repuesto y Taller (otro Sheet): pestaña dentro de Estatus de Pago (desde v5.18 ya no hay
     # desplegable «Origen»; este paso lo seguía buscando y el recorrido se caía aquí).
     await pg.get_by_text("Estatus de Pago", exact=True).first.click()
-    await pg.wait_for_timeout(2000)
+    await pg.wait_for_selector('[role="tab"]', timeout=30000)
     await pg.get_by_role("tab", name="Repuesto y Taller").first.click()
     await pg.wait_for_selector("text=Repuesto y Taller", timeout=30000)
     await pg.wait_for_timeout(3000)

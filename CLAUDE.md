@@ -7,7 +7,8 @@ Antes de diagnosticar lee CONTEXT.md (arquitectura, hojas, despliegue). DECISION
 ## Verificar (sin red ni credenciales; el Sheet es un falso en memoria)
 
 - `bash scripts/check.sh`: ~20 s. Corre tras cada cambio. Compila, contratos de imports, propiedades y diferencial contra `origin/main`.
-- `bash scripts/check.sh --full`: lo mismo que CI, ~3,5 min. Corre antes de dar algo por terminado.
+- `bash scripts/check.sh --full`: lo mismo que CI, ~3,5 min. Corre antes de entregar si el cambio toca escrituras al Sheet, pagos, fechas, acceso o reglas de negocio. En la duda, corre esta.
+- Cambio solo visual: basta `check.sh`, más capturas de escritorio y celular (`tests/navegador.py`). La completa corre en el CI del PR, y ningún cambio entra a `main` antes de que termine.
 - Un fallo corregido lleva una prueba que falla antes del cambio y pasa después.
 - Primera vez: `python3 -m venv .venv && . .venv/bin/activate && pip install -r tests/requirements-dev.txt`.
 

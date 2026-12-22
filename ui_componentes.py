@@ -20,7 +20,7 @@ import ui_tablero as tb
 
 from sheets_io import (
     CACHE_TTL, CATEGORIAS, COL_ACTUALIZACION, COL_ACTUALIZADO_POR, COL_BL, COL_CANT,
-    COL_CLIENTE_STOCK, COL_DESC, COL_EE, COL_EMPRESA_EMBARQUE, COL_ETA, COL_LLEGO, COL_MODELO,
+    COL_CLIENTE_STOCK, COL_DESC, COL_EE, COL_ETA, COL_LLEGO, COL_MODELO,
     COL_OC, COL_PAIS, COL_VIA, ETAPAS_PUERTO, INDICE_ETAPA, MESES_ES,
     MESES_ES_CORTO, VIA_MARITIMA, EMPRESAS_PAGO,
     _norm, _slug_css, avanzar_estado_puerto, columnas_extra, confirmar_llegada,
@@ -32,7 +32,7 @@ from logica import (
     CATEGORIAS_CON_OC_EE, EMPRESA_SIN_ASIGNAR, EST_PROXIMO,
     EST_PUERTO, EST_RETRASADO, EST_SIN_FECHA, EST_TRANSITO, ICONO_ALMACEN, ICONO_ETAPA, UMBRAL_PROXIMO,
     _en_proceso, _etiquetas_desambiguadas, _etiqueta_mes_eta, _lleno,
-    clave_bl, clave_fila, contar_recibidas_mes, empresa_de_embarque, enriquecer, es_aereo,
+    clave_bl, clave_fila, contar_recibidas_mes, enriquecer, es_aereo,
     esc, fechas_flujo_de_fila, formato_corto, ordenar_vista, texto_dias, texto_estado,
 )
 
@@ -40,7 +40,7 @@ from logica import (
 # ---------------------------------------------------------------------------
 # CONFIGURACIÓN GENERAL
 # ---------------------------------------------------------------------------
-VERSION_APP = "6.0"
+VERSION_APP = "6.1"
 
 
 VISTA_EN_PROCESO_PUERTO = "Puerto/Aeropuerto · Estatus"
@@ -316,8 +316,7 @@ def html_flujo(fechas: dict, etapa_actual: str, es_aerea: bool = False) -> str:
 # TABLA DE TRÁNSITO
 # ---------------------------------------------------------------------------
 TOPE_LISTA = 10             # filas a la vista antes de «Ver los N restantes»
-SEMANAS_RECIBIDO, SEMANAS_POR_LLEGAR = 8, 10   # ancho de la gráfica «Recibido y por llegar»
-FILTRO_PASADOS = "__pasados__"                 # contenedor «Pasados de tiempo»: no es un estado, es tener alerta
+SEMANAS_POR_LLEGAR = 10     # ancho de la gráfica «Por llegar»
 
 # Estado en pantalla: (texto, clase de color de ui_tablero)
 ESTADO_EN_TABLA = {
@@ -504,28 +503,8 @@ def _confirmar_eliminacion(pendiente, clave_estado: str, clave: str):
 
 
 # ---------------------------------------------------------------------------
-# GRÁFICA «RECIBIDO Y POR LLEGAR»
+# GRÁFICA «POR LLEGAR»
 # ---------------------------------------------------------------------------
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
-def _recibidos_recientes(historico: pd.DataFrame, hoy) -> pd.DataFrame:
-    """Lo recibido en las últimas SEMANAS_RECIBIDO semanas, con lo que necesitan los filtros de Tránsito.
-    Semana 0 = la más vieja; la última termina hoy."""
-    filas = []
-    for r in historico.to_dict("records"):
-        f = parsear_fecha(r.get("Fecha_Recibido", ""))
-        dias = (hoy - f).days if f else -1
-        if not 0 <= dias < SEMANAS_RECIBIDO * 7:
-            continue
-        categoria = str(r.get("Categoria_Origen", "") or "").strip()
-        filas.append({
-            "Semana": SEMANAS_RECIBIDO - 1 - max(dias - 1, 0) // 7, COL_DESC: str(r.get(COL_DESC, "") or "").strip(),
-            COL_PAIS: str(r.get(COL_PAIS, "") or "").strip(),
-            "EmpresaTransito": empresa_de_embarque(categoria, r.get(COL_EMPRESA_EMBARQUE, "")),
-            "Buscar": _norm(" ".join(str(r.get(c, "") or "") for c in (COL_BL, COL_DESC, COL_MODELO, COL_PAIS, COL_CLIENTE_STOCK))),
-        })
-    return pd.DataFrame(filas, columns=["Semana", COL_DESC, COL_PAIS, "EmpresaTransito", "Buscar"])
-
-
 def _semana_por_llegar(f, hoy):
     """0 = de hoy a dentro de 6 días. La última semana junta todo lo que llega después. None si ya venció."""
     if f is None or pd.isna(f) or f < hoy:
@@ -533,52 +512,35 @@ def _semana_por_llegar(f, hoy):
     return min((f - hoy).days // 7, SEMANAS_POR_LLEGAR - 1)
 
 
-def _grafica_semanas(recibidos: pd.DataFrame, por_llegar: pd.DataFrame, clave: str, elegida):
-    """Curva de lo recibido (verde) y lo que viene (azul), por semana. Devuelve la semana tocada."""
+def _grafica_semanas(por_llegar: pd.DataFrame, clave: str, elegida):
+    """Curva de lo que viene, por semana de 7 días desde hoy. Devuelve la semana tocada."""
     hoy = hoy_rd()
-    n_total = SEMANAS_RECIBIDO + SEMANAS_POR_LLEGAR
     semanas = [_semana_por_llegar(f, hoy) for f in por_llegar["ETAFecha"]]
-    futuras = [s for s in semanas if s is not None]
-    conteo = [int((recibidos["Semana"] == i).sum()) for i in range(SEMANAS_RECIBIDO)]
-    conteo += [futuras.count(i) for i in range(SEMANAS_POR_LLEGAR)]
+    conteo = [semanas.count(i) for i in range(SEMANAS_POR_LLEGAR)]
     if sum(conteo) < 2:
         return None
-    # Las semanas pasadas terminan ayer (la última incluye hoy); las que vienen empiezan hoy.
-    inicio = [hoy + timedelta(days=7 * (i - SEMANAS_RECIBIDO)) for i in range(n_total)]
+    inicio = [hoy + timedelta(days=7 * i) for i in range(SEMANAS_POR_LLEGAR)]
     limite = hoy + timedelta(days=7 * SEMANAS_POR_LLEGAR)
     hay_despues = any(f is not None and not pd.isna(f) and f >= limite for f in por_llegar["ETAFecha"])
+    ultima = SEMANAS_POR_LLEGAR - 1
     puntos = []
     for i, f in enumerate(inicio):
         nuevo_mes = i == 0 or f.month != inicio[i - 1].month
-        puntos.append({"n": conteo[i], "eje": f"{f.day}+" if hay_despues and i == n_total - 1 else f.day,
+        puntos.append({"n": conteo[i], "eje": f"{f.day}+" if hay_despues and i == ultima else f.day,
                        "sub": MESES_ES_CORTO[f.month] if nuevo_mes else ""})
 
     cuantos = lambda n: f"{n} embarque{'' if n == 1 else 's'}"   # noqa: E731
-    if elegida is None:
-        aire = sum(1 for s, v in zip(semanas, por_llegar.get(COL_VIA, [""] * len(por_llegar))) if s is not None and es_aereo(v))
-        detalle = f"Por semana. Lo que viene: {len(futuras) - aire} por mar y {aire} por aire"
-    else:
+    encabezado_ = ""   # sin título (v6.1); al tocar una semana, qué llega en ella
+    if elegida is not None:
         f = inicio[elegida]
-        desde = f"Desde el {f.day} {MESES_ES_CORTO[f.month]}" if hay_despues and elegida == n_total - 1 \
-            else f"Semana del {f.day} {MESES_ES_CORTO[f.month]}"
-        if elegida < SEMANAS_RECIBIDO:
-            nombres = list(dict.fromkeys(recibidos.loc[recibidos["Semana"] == elegida, COL_DESC]))
-            verbo = "recibido" if conteo[elegida] == 1 else "recibidos"
-        else:
-            nombres = list(dict.fromkeys(d for d, s in zip(por_llegar[COL_DESC], semanas) if s == elegida - SEMANAS_RECIBIDO))
-            verbo = "por llegar"
+        desde = f"{'Desde el' if hay_despues and elegida == ultima else 'Semana del'} {f.day} {MESES_ES_CORTO[f.month]}"
+        nombres = list(dict.fromkeys(d for d, s in zip(por_llegar[COL_DESC], semanas) if s == elegida))
         lista = ", ".join(nombres[:3]) + (f" y {len(nombres) - 3} más" if len(nombres) > 3 else "")
-        detalle = f"{desde}, {cuantos(conteo[elegida])} {verbo}" + (f": {lista}" if lista else "")
+        encabezado_ = f'<div class="tb-h2"><span>{esc(f"{desde}, {cuantos(conteo[elegida])}" + (f": {lista}" if lista else ""))}</span></div>'
 
-    corte = SEMANAS_RECIBIDO / n_total * 100
-    n_rec = sum(conteo[:SEMANAS_RECIBIDO])
-    extra = (tb.zona(f"Recibido {n_rec}", tb.VERDE_LINEA, 0, corte)
-             + tb.zona(f"Por llegar {len(futuras)}", tb.AZUL, corte, 100 - corte) + tb.marca_hoy(corte))
-    html = tb.html_curva(clave, puntos, [(0, SEMANAS_RECIBIDO, tb.VERDE_LINEA, tb.VERDE_LINEA),
-                                         (SEMANAS_RECIBIDO, n_total, tb.AZUL, tb.TURQUESA)], elegida, extra)
-    return tb.curva(clave, tb.titulo("Recibido y por llegar", detalle), html, list(range(n_total)),
-                    lambda i: (f"Semana del {inicio[i].day} {MESES_ES_CORTO[inicio[i].month]}: {cuantos(conteo[i])} "
-                               + ("recibidos" if i < SEMANAS_RECIBIDO else "por llegar")))
+    html = tb.html_curva(clave, puntos, [(0, SEMANAS_POR_LLEGAR, tb.AZUL, tb.TURQUESA)], elegida)
+    return tb.curva(clave, encabezado_, html, list(range(SEMANAS_POR_LLEGAR)),
+                    lambda i: f"Semana del {inicio[i].day} {MESES_ES_CORTO[inicio[i].month]}: {cuantos(conteo[i])} por llegar")
 
 
 # ---------------------------------------------------------------------------
@@ -844,6 +806,9 @@ def _vista_puerto(df: pd.DataFrame, rol: str, datos: dict):
         cat_sel = selectbox_sincronizado("Categoría", opciones_cat, "puerto_categoria",
                                          lambda c: f"{c}, {len(de_la_empresa) if c == 'Todas' else conteo_cat.get(c, 0)}", cat)
         if st.button("Limpiar", key="limpiar_puerto"):
+            if (emp_sel, cat_sel, st.session_state.get("filtro_puerto", "todos")) == ("Todas", "Todas", "todos"):
+                st.session_state["ir_a_categoria"] = "Todos"   # nada que limpiar: vuelve a Tránsito (v6.1)
+                st.rerun()
             limpiar_filtro("puerto_empresa")
             limpiar_filtro("puerto_categoria")
             st.session_state.pop("filtro_puerto", None)
@@ -1034,8 +999,7 @@ def _limpiar_transito(tab_key: str):
 
 
 @st.fragment
-def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas_mes: int, historico: pd.DataFrame,
-                      conteo_categorias: dict):
+def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas_mes: int, conteo_categorias: dict):
     es_admin = rol == "admin"
     clave = _slug_css(tab_key)
     hoy = hoy_rd()
@@ -1066,12 +1030,10 @@ def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas_mes: i
         if buscado:
             d = d[d["Buscar"].str.contains(buscado, regex=False, na=False)]
         if con_estado and "EstadoTexto" in d.columns:
-            if estado_sel == FILTRO_PASADOS:
-                d = d[d["Alerta"].astype(str).str.strip() != ""]
-            elif estado_sel != "Todos":
+            if estado_sel != "Todos":
                 d = d[d["EstadoTexto"] == estado_sel]
-            if semana is not None and semana >= SEMANAS_RECIBIDO:
-                d = d[[_semana_por_llegar(f, hoy) == semana - SEMANAS_RECIBIDO for f in d["ETAFecha"]]]
+            if semana is not None:
+                d = d[[_semana_por_llegar(f, hoy) == semana for f in d["ETAFecha"]]]
         return d
 
     rotulos = {"pais": "País", "mes_eta": "Llegada por mes", "empresa": "Empresa"}
@@ -1091,7 +1053,9 @@ def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas_mes: i
                 lambda v, k=k, o=o, base=base, conteo=conteo:
                     f"{_etiqueta_mes_eta(v) if k == 'mes_eta' and v != o[0] else v}, {len(base) if v == o[0] else conteo.get(v, 0)}",
                 vigente[k])
-        st.button("Limpiar", key=f"limpiar_{tab_key}", on_click=_limpiar_transito, args=(tab_key,))
+        if st.button("Limpiar", key=f"limpiar_{tab_key}", on_click=_limpiar_transito, args=(tab_key,)) and tab_key != "Todos":
+            st.session_state["ir_a_categoria"] = "Todos"   # la barra no trae «Todos» (v6.1): se vuelve por aquí
+            st.rerun()
         st.markdown('<details class="tb-mas"><summary>Filtros</summary></details>', unsafe_allow_html=True)
 
     # -------------------- CONTENEDORES --------------------
@@ -1099,10 +1063,9 @@ def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas_mes: i
     pieza = lambda i, t, v, p, c, **k: dict(id=i, titulo=t, valor=v, pie=p, color=c, activo=i == estado_sel, **k)   # noqa: E731
     tocado = tb.contenedores(clave, [
         dict(id="Todos", titulo="En tránsito", valor=len(df), pie="embarque" if len(df) == 1 else "embarques", color="teal"),
-        pieza(EST_PUERTO, "Por confirmar", conteo_estado.get(EST_PUERTO, 0), "ya venció su ETA", "ambar"),
-        pieza(EST_RETRASADO, "Retrasados", conteo_estado.get(EST_RETRASADO, 0), "sin ETA nuevo", "rojo"),
-        pieza(EST_PROXIMO, f"Próximos {UMBRAL_PROXIMO} días", conteo_estado.get(EST_PROXIMO, 0), "por llegar", "indigo"),
-        pieza(FILTRO_PASADOS, "Pasados de tiempo", int((df["Alerta"].astype(str).str.strip() != "").sum()), "con aviso", "pizarra"),
+        pieza(EST_PUERTO, "Por confirmar", conteo_estado.get(EST_PUERTO, 0), "", "ambar"),
+        pieza(EST_RETRASADO, "Retrasados", conteo_estado.get(EST_RETRASADO, 0), "", "rojo"),
+        pieza(EST_PROXIMO, f"Próximos {UMBRAL_PROXIMO} días", conteo_estado.get(EST_PROXIMO, 0), "", "indigo"),
         dict(id="__historico__", titulo="Recibidas", valor=recibidas_mes, pie=f"en {MESES_ES[hoy.month].lower()}", color="verde"),
     ])
     if tocado == "__historico__":
@@ -1129,9 +1092,9 @@ def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas_mes: i
                 "los conteos por fecha. Revísalos en Herramientas → Normalizar fechas."
             )
 
-    # -------------------- LO RECIBIDO Y LO QUE VIENE --------------------
+    # -------------------- LO QUE VIENE --------------------
     if tab_key == "Todos":
-        _grafica_semanas(_recortar(_recibidos_recientes(historico, hoy)), _recortar(df, con_estado=False), f"sem_{clave}", semana)
+        _grafica_semanas(_recortar(df, con_estado=False), f"sem_{clave}", semana)
 
     # -------------------- TABLA --------------------
     filtrado = ordenar_vista(_recortar(df), "ETA más próximo")
@@ -1290,4 +1253,4 @@ def mostrar_dashboard(datos: dict):
         if sub.empty:
             st.info("No hay embarques en tránsito en esta categoría.")
             return
-        _render_categoria(sub, rol, seleccion, recibidas_mes, datos["historico"], conteos)
+        _render_categoria(sub, rol, seleccion, recibidas_mes, conteos)

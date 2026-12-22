@@ -26,7 +26,7 @@ import streamlit as st
 
 TINTA, GRIS, LINEA, PUNTEADO = "#0F1B2D", "#5B6675", "#E8EDF3", "#C7CDD6"
 AZUL, TURQUESA, AZUL_TEXTO, MARINO = "#1C69BE", "#0F7F91", "#1F5FA8", "#0C3F72"
-VERDE, VERDE_LINEA, ROJO, AMBAR, INDIGO, NARANJA = "#1F7A4D", "#1F8A5B", "#B4233A", "#8A5A00", "#4C5AAF", "#C2560C"
+VERDE, ROJO, AMBAR, INDIGO, NARANJA = "#1F7A4D", "#B4233A", "#8A5A00", "#4C5AAF", "#C2560C"
 DEGRADADO = f"linear-gradient(90deg,{AZUL},{TURQUESA})"
 
 # Color de cada contenedor. La palabra va en la clave del botón y el CSS la busca ahí.
@@ -277,6 +277,14 @@ CSS = f"""<style>
 .tb-dl > span {{ text-align:center; font-weight:600; color:{TINTA}; }}
 .tb-dl > span > small {{ font-weight:400; }}
 .tb-dl .tb-solo-m {{ display:none; }}
+@media (min-width:781px) {{
+  .tb-dl.amplia {{ flex-wrap:nowrap; gap:0; max-width:56rem; margin:1.9rem auto .9rem; }}
+  .tb-dl.amplia > span {{ flex:0 1 15rem; min-width:0; padding:.15rem 1rem; }}
+  .tb-dl.amplia > span > small {{ margin-bottom:.35rem; }}
+}}
+@media (max-width:780px) {{ .tb-det .tb-dl.amplia {{ margin:1.5rem 0 .7rem; row-gap:1rem; }} }}
+/* La barra de categorías no muestra «Todos»: el total ya sale en los filtros (v6.1) */
+.st-key-tbseg_categorias_ancha div[data-testid="stButtonGroup"] button:first-of-type {{ display:none; }}
 .tb-ficha > summary {{ list-style:none; cursor:pointer; text-align:center; color:{AZUL}; font-weight:600; padding:.7rem 0 .55rem; }}
 .tb-ficha > summary::-webkit-details-marker {{ display:none; }}
 .tb-ficha > summary:hover {{ text-decoration:underline; text-underline-offset:4px; }}
@@ -352,11 +360,6 @@ CSS = f"""<style>
 .tb-cv .p.on {{ width:1rem; height:1rem; background:var(--c); border:3px solid #fff; }}
 .tb-cv .e {{ position:absolute; left:-.6rem; right:-.6rem; top:12.65rem; text-align:center; font-size:.94rem; line-height:1.15; white-space:nowrap; font-weight:600; }}
 .tb-cv .e small {{ display:block; font-size:.875rem; font-weight:400; color:{GRIS}; min-height:1.1em; }}
-.tb-cv .z {{ display:flex; align-items:center; justify-content:center; gap:.5rem; font-size:.94rem; font-weight:600; bottom:auto; top:.25rem; white-space:nowrap; }}
-.tb-cv .z i {{ width:1.1rem; height:4px; border-radius:2px; background:var(--c); }}
-.tb-cv .hoy {{ top:2.1rem; bottom:auto; height:9.8rem; border-left:2px dashed {PUNTEADO}; }}
-.tb-cv .hoy i {{ position:absolute; top:-.3rem; left:-1px; transform:translateX(-50%); background:#fff; padding:0 6px; font-style:normal; font-size:.875rem;
-    font-weight:600; line-height:1.2; color:{GRIS}; }}
 .tb-leyenda {{ display:flex; flex-wrap:wrap; justify-content:center; gap:.2rem 1.4rem; margin-top:.5rem; font-size:.94rem; color:{GRIS}; }}
 .tb-leyenda i {{ display:inline-block; width:1.15rem; height:0; border-top:3px solid var(--c); vertical-align:middle; margin-right:.5rem; }}
 .tb-leyenda i.pt {{ border-top-style:dashed; border-top-width:2px; }}
@@ -417,7 +420,8 @@ def contenedores(clave: str, piezas: list):
     with st.container(key=f"tbk_{clave}", horizontal=True):
         for p in piezas:
             llave = f"tbk{clave}_{p['color']}_{'doble_' if p.get('doble') else ''}{'fijo_' if p.get('fijo') else ''}{p['id']}"
-            if st.button(f"{p['titulo']}\n\n{p['valor']}\n\n{p['pie']}", key=llave, width="stretch"):
+            # sin pie queda un renglón en blanco: los números de la fila siguen a la misma altura
+            if st.button(f"{p['titulo']}\n\n{p['valor']}\n\n{p['pie'] or '&nbsp;'}", key=llave, width="stretch"):
                 tocado = p["id"]
             if p.get("activo"):   # por CSS y no en la clave: si la clave cambiara, el botón perdería el foco del teclado
                 resalte = (f".st-key-tbk_{clave} button{{opacity:.5}} .st-key-tbk_{clave} .st-key-{llave} button{{opacity:1;"
@@ -451,9 +455,10 @@ def html_fila(rejilla: str, celdas: list, movil: list, detalle: str = "", abiert
             f'<span class="tb-ch"></span></span><span class="tb-m">{corto}</span></summary>{detalle}</details>')
 
 
-def datos_fila(pares: list) -> str:
-    """Datos de la fila abierta: [(rótulo, valor[, solo_en_teléfono])]. Escapa aquí; lo vacío no se muestra."""
-    return '<div class="tb-dl">' + "".join(
+def datos_fila(pares: list, amplia: bool = False) -> str:
+    """Datos de la fila abierta: [(rótulo, valor[, solo_en_teléfono])]. Escapa aquí; lo vacío no se muestra.
+    `amplia`: repartidos a lo ancho y separados de lo de arriba (debajo de una ruta)."""
+    return f'<div class="tb-dl{" amplia" if amplia else ""}">' + "".join(
         f'<span{" class=" + chr(34) + "tb-solo-m" + chr(34) if len(p) > 2 and p[2] else ""}><small>{escape(p[0])}</small>'
         f'{escape(str(p[1]))}</span>' for p in pares if str(p[1] or "").strip()) + "</div>"
 
@@ -497,7 +502,7 @@ def _suave(puntos: list) -> str:
     return trazo
 
 
-def html_curva(clave: str, puntos: list, tramos: list, elegido=None, extra: str = "", promedio=None) -> str:
+def html_curva(clave: str, puntos: list, tramos: list, elegido=None, promedio=None) -> str:
     """puntos: [dict(n, eje, sub="", texto=None)] a distancias iguales; tramos: [(desde, hasta, color, color final)]
     (hasta sin incluir). `elegido`: índice resaltado. `promedio`: valor de la línea de guiones."""
     n = len(puntos)
@@ -539,16 +544,7 @@ def html_curva(clave: str, puntos: list, tramos: list, elegido=None, extra: str 
                      f'<span class="e{" im" if n > 13 and i % 2 else ""}">{escape(str(p["eje"]))}<small>{escape(str(p.get("sub", "")))}</small></span></span>')
     return (f'<div class="tb-cv" style="--h:15.2rem"><svg aria-hidden="true" viewBox="0 0 1000 {_ALTO}" preserveAspectRatio="none">'
             f'<defs>{defs}</defs><path d="M0 {_BASE}H1000" stroke="#E3E9F0" stroke-width="1" vector-effect="non-scaling-stroke"/>'
-            f'{trazos}</svg>{extra}{columnas}</div>')
-
-
-def zona(texto: str, color: str, desde: float, ancho: float) -> str:
-    """Rótulo de un tramo de la curva (en % del ancho)."""
-    return f'<span class="z" style="left:{desde:.2f}%;width:{ancho:.2f}%;--c:{color}"><i></i>{escape(texto)}</span>'
-
-
-def marca_hoy(posicion: float) -> str:
-    return f'<span class="hoy" aria-hidden="true" style="left:{posicion:.2f}%"><i>Hoy</i></span>'
+            f'{trazos}</svg>{columnas}</div>')
 
 
 def curva(clave: str, encabezado: str, html: str, opciones: list, rotulo, al_tocar=None, args=()) -> object:

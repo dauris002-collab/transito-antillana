@@ -7,6 +7,7 @@ import pytest
 from openpyxl import Workbook
 
 import ordenes as oc
+import carga_pdf as cp
 import flujo_repuesto as fr
 import sheets_io as sio
 from conftest import abrir_app, ir, sin_errores
@@ -380,13 +381,13 @@ def _clic(at, clave):
     sin_errores(at)
 
 
-def test_por_responsable_trae_sus_ordenes_con_lineas_y_comentarios(libros):
+def test_vista_general_trae_las_ordenes_con_lineas_y_comentarios(libros):
     at = _seccion()
-    md = _md(at.tabs[1])
+    md = _md(at.tabs[0])
     assert "4300000455" in md and "Bomba" in md and "sin fecha del fabricante" in md
 
 
-def test_por_responsable_salen_todos_los_de_listas_aunque_tengan_cero(libros):
+def test_ya_no_hay_pestana_por_responsable_y_salen_todos_los_de_listas_aunque_tengan_cero(libros):
     import datos
     libros.ORDENES = datos.libro_ordenes_resp()
     h = libros.ORDENES.hoja("Juan de Dios")
@@ -394,12 +395,12 @@ def test_por_responsable_salen_todos_los_de_listas_aunque_tengan_cero(libros):
         del h.celdas[(f, c)]                       # tiene pestaña en Listas, pero ninguna orden
     oc._leer_remoto.clear()
     at = _seccion()
-    md = _md(at.tabs[1])
-    equipo = [n for n in oc._leer_valores(libros.ORDENES)["resp"].values() if n]
-    assert "Juan de Dios" in equipo and len(equipo) > 1
-    assert all(f"<b>{n}</b>" in md for n in equipo) and "Sin órdenes abiertas." in md
-    csv = [str(b.key) for b in at.tabs[1].get("download_button")]
-    assert csv and not [k for k in csv if oc._slug("Juan de Dios") in k], "sin órdenes no hay nada que descargar"
+    assert [t.label for t in at.tabs] == ["Vista general", "Desglose", "Cargar y actualizar"]
+    linea = next(c.value for c in at.tabs[0].caption if c.value.startswith("Órdenes abiertas por responsable"))
+    for n in (n for n in oc._leer_valores(libros.ORDENES)["resp"].values() if n):
+        assert f"{n} " in linea
+    assert "Juan de Dios 0" in linea
+    assert "Juan de Dios" in next(s for s in at.tabs[0].selectbox if s.key == "oc_g_resp").options
 
 
 def test_la_tabla_general_no_trae_recepcion_lineas_ni_actualizado(libros):
@@ -781,9 +782,114 @@ def test_datos_de_un_embarque_se_aplican_a_todas_las_lineas(libros):
     _con_flujo(libros, bl="")
     at = abrir_app("1111", ordenes=True)
     ir(at, "Órdenes de compra")
-    next(s for s in at.selectbox if s.key == "oc_e_doc").set_value("4100003641").run()
-    next(t for t in at.text_input if str(t.key).startswith("oc_lb_4100003641")).input("AIR-1")
-    next(c for c in at.checkbox if str(c.key).startswith("oc_lt_4100003641")).check()
+    next(b for b in at.button if str(b.label) == "Actualizar orden" and "4100003641" in str(b.key)).click().run()
+    next(t for t in at.text_input if str(t.key).startswith("oc_lbfila_4100003641")).input("AIR-1")
+    next(c for c in at.checkbox if str(c.key).startswith("oc_ltfila_4100003641")).check()
     next(b for b in at.button if b.label == "Guardar cambios").click().run()
     sin_errores(at)
     assert [f[-1] for f in libros.ORDENES.hoja("Daniel Mojica").get_all_values()[1:3]] == ["AIR-1", "AIR-1"]
+
+
+# ------------------------------------------------------------ carga desde el PDF de SAP (datos inventados)
+def _pdf(renglones: list) -> bytes:
+    """PDF mínimo de una página. `renglones` = [[(x, texto), …], …], de arriba abajo."""
+    esc = lambda t: t.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")   # noqa: E731
+    ops = "".join(f"BT /F1 7 Tf 1 0 0 1 {x} {800 - 14 * n} Tm ({esc(t)}) Tj ET\n"
+                  for n, renglon in enumerate(renglones) for x, t in renglon).encode("cp1252")
+    objetos = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+               b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+               b"<< /Length %d >>\nstream\n%s\nendstream" % (len(ops), ops),
+               b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"]
+    salida, posiciones = bytearray(b"%PDF-1.4\n"), []
+    for n, cuerpo in enumerate(objetos, start=1):
+        posiciones.append(len(salida))
+        salida += b"%d 0 obj\n%s\nendobj\n" % (n, cuerpo)
+    xref = len(salida)
+    salida += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objetos) + 1)
+    salida += b"".join(b"%010d 00000 n \n" % p for p in posiciones)
+    salida += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF" % (len(objetos) + 1, xref)
+    return bytes(salida)
+
+
+def _oc_pdf(doc="4100009999", solicita="SOLICITADO POR: YOKAIRA MARTES SOLICITADO PARA: CLIENTE DE PRUEBA VIA: AEREO",
+            total="1,250.50", fecha="11/18/2026") -> bytes:
+    def item(pos, mat, antiguo, texto, cant, precio, importe):
+        return [(24, pos), (45, mat), (94, antiguo), (159, texto), (388, cant), (422, "UN"), (460, precio), (520, importe)]
+    return _pdf([
+        [(52, "Purchase order")],
+        [(18, "Empresa Document")],
+        [(18, "INTERNATIONAL TRUCK & ENG.CORP."), (306, f"number : {doc}")],
+        [(18, "4201 CALLE INVENTADA"), (306, f"Document date : {fecha}")],
+        [(306, "Consigned To : La Antillana Comercial, S.A.")],
+        [(17, "Comments")],
+        [(22, solicita)],
+        [(21, "The supplier must send his invoice.")],
+        [(22, "Item"), (44, "Material"), (94, "Mat. antigüo"), (159, "Description"), (377, "Quantity"), (499, "Net amount")],
+        item("10", "100001", "ABC123456789", "FILTRO DE PRUEBA", "10.00", "100.00", "1,000.00"),
+        [(94, "X")],
+        item("20", "100002", "", "CONDENSADOR DE PRUEBA CON DESCRIPCION MUY LARGA 123", "2.00", "125.25", "250.50"),
+        [(463, "_______________")],
+        [(220, "Total net value excl. tax"), (503, total)],
+    ])
+
+
+def test_pdf_de_sap_se_lee_completo():
+    r = cp.leer_oc(_oc_pdf())
+    assert (r["doc"], r["proveedor"], r["solicitante"], r["cliente"]) == \
+        ("4100009999", "International", "YOKAIRA MARTES", "CLIENTE DE PRUEBA")
+    assert r["fdoc"].isoformat() == "2026-11-18"
+    a, b = r["lineas"]
+    assert (a["pos"], a["mat"], a["matant"], a["texto"], a["pedida"]) == ("10", "100001", "ABC123456789X",
+                                                                          "FILTRO DE PRUEBA", 10.0)
+    assert b["pedida"] == 2.0 and b["texto"].endswith("MUY LARGA 123") and b["matant"] == ""
+    assert cp.leer_oc(_oc_pdf(fecha="05.11.2026"))["fdoc"].isoformat() == "2026-11-05"
+
+
+def test_pdf_que_no_cuadra_con_su_total_no_se_carga():
+    with pytest.raises(ValueError, match="suman 1,250.50"):
+        cp.leer_oc(_oc_pdf(total="1,999.00"))
+    with pytest.raises(ValueError):
+        cp.leer_oc(b"esto no es un pdf")
+
+
+def test_solicitante_del_pdf_a_su_pestana():
+    equipo = ["Daniel Mojica", "Yokairis Martes", "David Tejeda", "Gabriel Cruz"]
+    assert cp.responsable_de("DAVID TEJADA", equipo) == "David Tejeda"
+    assert cp.responsable_de("Gabriel Cruz / Yokaira Martes", equipo) == "Yokairis Martes"
+    assert cp.responsable_de("David Ventura", equipo) is None and cp.responsable_de("", equipo) is None
+    assert cp.proveedor_limpio("HITACHI CONSTRUCTION MACHINERY AMERICAS INC.") == "Hitachi"
+    assert cp.proveedor_limpio("Otro Suplidor SRL") == "Otro Suplidor SRL"
+
+
+def test_subir_el_pdf_llena_el_sheet_en_la_pestana_de_quien_solicito(ses2):
+    tabs = [h for h, i in _t(ses2)["hojas"].items() if i["resp"]]
+    leido = oc.leer_pdfs([("oc.pdf", _oc_pdf())], tabs)
+    plan = oc.planificar(leido["lineas"], _t(ses2), "Otra Persona", "compras")
+    assert not leido["rechazos"] and not plan["sin_destino"] and oc.solo_agrega(plan)
+    ok, msg = oc.aplicar_carga(leido["lineas"], "oc.pdf", solo_agregar=True)
+    assert ok, msg
+    t = _t(ses2)
+    ln = t["idx_d"][("4100009999", "10")]
+    assert ln["hoja"] == "Yokairis Martes" and ln["cliente"] == "CLIENTE DE PRUEBA" and ln["pedida"] == 10
+    assert ln["matant"] == "ABC123456789X" and ln["estatus"] == "COLOCADA"
+    o = t["idx_o"]["4100009999"]
+    assert o["prov"] == "International" and o["emp"] == "Antillana Comercial" and o["resp"] == "Yokairis Martes"
+    otra = oc.planificar(leido["lineas"], t, "Otra Persona", "compras")
+    assert not otra["hay_cambios"], "subirlo dos veces no duplica"
+
+
+def test_pdf_de_alguien_sin_pestana_no_se_le_asigna_a_quien_lo_sube(ses2):
+    tabs = [h for h, i in _t(ses2)["hojas"].items() if i["resp"]]
+    leido = oc.leer_pdfs([("oc.pdf", _oc_pdf(solicita="SOLICITADO POR: PERSONA NUEVA VIA: AEREO"))], tabs)
+    plan = oc.planificar(leido["lineas"], _t(ses2), "Daniel Mojica", "compras")
+    assert not plan["nuevas"] and len(plan["sin_destino"]) == 2 and "PERSONA NUEVA" in plan["sin_destino"][0][3]
+
+
+def test_guardado_automatico_no_pisa_lo_ya_escrito(ses2):
+    tabs = [h for h, i in _t(ses2)["hojas"].items() if i["resp"]]
+    lineas = oc.leer_pdfs([("oc.pdf", _oc_pdf())], tabs)["lineas"]
+    assert oc.aplicar_carga(lineas, "oc.pdf")[0]
+    lineas[0]["pedida"] = 7.0
+    assert not oc.solo_agrega(oc.planificar(lineas, _t(ses2), "Admin", "admin"))
+    ok, _ = oc.aplicar_carga(lineas, "oc.pdf", solo_agregar=True)
+    assert not ok and _t(ses2)["idx_d"][("4100009999", "10")]["pedida"] == 10

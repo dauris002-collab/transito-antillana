@@ -531,3 +531,12 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **Impuestos y adicionales** dicen pagado o pendiente, nunca montos.
 - **Sin verificar:** Sheets reales y Community Cloud. Al publicar: Reboot (módulo nuevo `flujo_repuesto.py`).
 
+
+## Órdenes de compra: carga desde el PDF, Sheet recortado y sin «Por responsable» (22 dic 2026)
+
+- El PDF de la orden de SAP se carga directo (`carga_pdf.py`, pdfplumber). Si las líneas no suman el «Total net value», no se carga nada de ese PDF.
+- La línea va a la pestaña de quien dice «Solicitado por» (Yokairis primero si aparece con otro). Sin pestaña reconocida se rechaza: nunca se asigna a quien sube el archivo.
+- Se guarda al subir solo si agrega (líneas nuevas o celdas vacías); si cambiaría algo ya escrito, hay vista previa y botón, y en vivo se vuelve a comprobar.
+- Proveedor en limpio (International, Bomag, Hitachi, Agco, Agrator…) al escribir; lo ya escrito en el Sheet no se reescribe al leer.
+- Del Sheet salen FECHA DE SOLICITUD, Solicitante, No. Parte, 2.º ESTATUS y PUERTO / Aeropuerto. El código las sigue leyendo si vuelven, sin avisar si faltan.
+- Se quitan la pestaña «Por responsable» (repetía la Vista general con el filtro Responsable; queda una línea con las órdenes abiertas de cada uno) y el formulario «Actualizar una orden» de «Cargar y actualizar» (repetía el botón de cada fila).

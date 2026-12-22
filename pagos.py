@@ -281,14 +281,14 @@ def _html_expediente(r: dict, filtro: str) -> str:
     n_conceptos = sum(1 for c in CONCEPTOS_PAGO if a_numero(r.get(c, "")) is not None)
     n_cotejados = n_conceptos if pagado else len([c for c in (r.get("ConceptosPagados") or [])
                                                   if a_numero(r.get(c, "")) is not None])
-    detalle = ('<div class="tb-det">' + _html_ruta_conceptos(r, pagado) + '<div style="height:.8rem"></div>'
+    detalle = ('<div class="tb-det">' + _html_ruta_conceptos(r, pagado)
                + tb.datos_fila([
                    ("Empresa", empresa, True), ("Cantidad", cant),
                    ("Conceptos pagados", f"{n_cotejados} de {n_conceptos}"),
                    ("Fecha saludable", texto(COL_FECHA_SIN_MORA) or "sin fijar"),
                    ("Pagado el", pagado_el if pagado and filtro != "cerrados" else ""),
                    ("Prioridad", int(prio) if prioridad and pagado else ""),
-               ]) + (f'<div class="tb-aviso">{esc(diferencia)}</div>' if diferencia else "") + "</div>")
+               ], amplia=True) + (f'<div class="tb-aviso">{esc(diferencia)}</div>' if diferencia else "") + "</div>")
     llego = esc(formato_eta(llegada)) if llegada else ""
     monto = lambda v: f"{v:,.2f}" if v else ""   # noqa: E731
     celdas = [
@@ -352,18 +352,13 @@ def _tabla_antiguedad_pendientes(con_montos: pd.DataFrame, enriquecido: pd.DataF
         st.session_state["pago_tarjetas_n"] = TARJETAS_POR_PAGINA
     n = max(TARJETAS_POR_PAGINA, int(st.session_state.get("pago_tarjetas_n", TARJETAS_POR_PAGINA)))
 
-    con_prio = sum(1 for r in filas if r.get("EstadoEfectivo") != ESTADO_PAGO_PAGADO and r.get("PrioridadPago") is not None
-                   and not pd.isna(r.get("PrioridadPago")))
     titulo = {"abiertos": "Pendientes por antigüedad", "cerrados": "Pagados", "todos": "Todos los expedientes"}[filtro]
-    cuantos = f"{len(filas)} expediente{'' if len(filas) == 1 else 's'}"
-    detalle = (f"{cuantos}, primero {'el que tiene' if con_prio == 1 else f'los {con_prio} con'} prioridad" if filtro != "cerrados" and con_prio
-               else f"{cuantos}, primero lo último pagado" if filtro == "cerrados" else cuantos)
     pendiente = "pagado" if filtro == "cerrados" else "pendiente" if filtro == "abiertos" else ""
     columnas = ["BL", ("Empresa", "tb-dq"), "Pagado el" if filtro == "cerrados" else "Prioridad", "Descripción", "Llegada",
                 "Tardó" if filtro == "cerrados" else "Días sin pagar",
                 (f"US$ {pendiente}", "tb-d"), (f"RD$ {pendiente}", "tb-d")]
     with st.container(key="tbl_pagos", gap=None):
-        cabeza = tb.encabezado_tabla("tb-gG", columnas, tb.titulo(titulo, detalle))
+        cabeza = tb.encabezado_tabla("tb-gG", columnas, tb.titulo(titulo))
         if not filas:
             st.markdown(cabeza + '<div class="tb-vacio">Ningún expediente coincide con este filtro.</div>', unsafe_allow_html=True)
             return
@@ -672,9 +667,8 @@ def mostrar_dashboard_pagos(enriquecido: pd.DataFrame, es_admin: bool = False):
     with st.container(key="tbflt_pagos", horizontal=True):
         st.selectbox("Empresa", ["Todas"] + EMPRESAS_PAGO, key="pago_filtro_empresa")
         recordar_filtro("pago_filtro_empresa")
-        conteo = {"abiertos": resumen["n_abiertos"], "cerrados": resumen["n_pagados"], "todos": len(con_montos)}
         estatus = selectbox_sincronizado("Estatus", list(ESTADO_DISPLAY), f"pago_filtro_estatus_{filtro}",
-                                         lambda k: f"{ESTADO_DISPLAY[k]}, {conteo[k]}", filtro)
+                                         ESTADO_DISPLAY.get, filtro)
         if estatus != filtro:
             st.session_state["pago_filtro_estado"] = estatus
             rerun_fragmento()

@@ -1112,3 +1112,16 @@ def test_ningun_selector_queda_en_ingles(libros):
     for seccion in ("Analítica", "Estatus de Pago"):
         at = abrir_app("1111", seccion)
         assert all(m.proto.placeholder and "Choose" not in m.proto.placeholder for m in at.multiselect), seccion
+
+
+def test_limpiar_vuelve_a_todos_desde_una_categoria_y_desde_puerto(libros):
+    # v6.1: la barra de categorías no muestra «Todos»; sin esto no habría cómo volver al total en computadora.
+    at = abrir_app("1111")
+    ir(at, "Dashboard")
+    limpiar = lambda: next(b for b in at.button if b.label == "Limpiar").click().run()   # noqa: E731
+    for categoria in ("Generadores", "Puerto/Aeropuerto · Estatus"):
+        at.segmented_control(key="categoria_activa").set_value(categoria).run()
+        assert at.session_state["categoria_activa"] == categoria
+        limpiar()
+        assert at.session_state["categoria_activa"] == "Todos", categoria
+        assert not at.exception

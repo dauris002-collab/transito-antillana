@@ -116,7 +116,7 @@ def _detalle(fila: dict, pasos: tuple, extra: list) -> str:
     """La fila abierta: la ruta completa y lo que no cabe en la tabla."""
     modelo, cliente, cantidad = (texto_plano(fila.get(c)) for c in (COL_MODELO, COL_CLIENTE_STOCK, COL_CANT))
     datos = extra + [("Modelo o serie", modelo), ("Cliente", cliente), ("Cantidad", cantidad)]
-    return (f'<div class="tb-det">{tz.html_cinta(*pasos)}<div style="height:.9rem"></div>{tb.datos_fila(datos)}</div>')
+    return (f'<div class="tb-det">{tz.html_cinta(*pasos)}{tb.datos_fila(datos, amplia=True)}</div>')
 
 
 def texto_plano(valor) -> str:

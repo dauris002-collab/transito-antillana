@@ -529,11 +529,13 @@ def fila_con_acciones(clave: str, html: str, horizontal: bool = True):
 
 def pie_filtros(neutros: dict) -> None:
     """Cierra una barra de filtros: el «Filtros» que la despliega en teléfono y el borde suave de los que están
-    puestos. `neutros`: {clave del widget: valor que no filtra}. Va después de crear los widgets."""
+    puestos. `neutros`: {clave del widget: valor que no filtra}. Va después de crear los widgets.
+    Los `tbfijo…` y el de buscar se ven siempre en el teléfono: llevan su borde, pero no marcan el botón «Filtros»."""
     puestos = [k for k, neutro in neutros.items() if str(st.session_state.get(k, neutro) or "").strip() != str(neutro or "").strip()]
     borde = f"{{box-shadow:inset 0 0 0 1.5px {BORDE_PUESTO};border-radius:12px;background:#F6FAFF}}"
     css = "".join(f'[class*="st-key-tbflt_"] > .st-key-{re.sub(r"[^a-zA-Z0-9_-]", "-", k.strip())}{borde}' for k in puestos)
-    st.markdown(f'<details class="tb-mas{" puesto" if puestos else ""}"><summary>Filtros</summary></details>'
+    plegados = [k for k in puestos if not k.startswith(("tbfijo", "busca", "hist_busca", "oc_g_q", "oc_r_q", "oc_d_q"))]
+    st.markdown(f'<details class="tb-mas{" puesto" if plegados else ""}"><summary>Filtros</summary></details>'
                 + (f"<style>{css}</style>" if css else ""), unsafe_allow_html=True)
 
 

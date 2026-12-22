@@ -1330,3 +1330,14 @@ def test_taller_la_columna_es_prioridad_tambien_en_todos(libros):
     assert 'class="tb-prio uno">1<' in html, "la prioridad 1 va llena"
     pagado = next(f for f in html.split("<details") if "Pagado SA" in f)
     assert 'class="tb-prio">3<' in pagado and re.search(r'tb-verde">Pagado</span><small>en 15 días', pagado), "que ya se pagó se dice junto a los días"
+
+
+def test_en_el_telefono_la_categoria_elegida_tambien_lleva_borde(libros):
+    at = abrir_app("2222")
+    borde = lambda: re.findall(r'> \.st-key-([\w-]+)\{box-shadow', _md(at))   # noqa: E731
+    assert borde() == []
+    sel = next(s for s in at.selectbox if s.label == "Categoría")
+    sel.set_value(next(o for o in sel.options if o.split(",")[0] not in ("Todos",)).split(",")[0]).run()
+    sin_errores(at)
+    assert [b for b in borde() if b.startswith("tbfijo_movil")] == borde() != []
+    assert 'class="tb-mas"' in _md(at), "la categoría se ve siempre: no marca el botón «Filtros»"

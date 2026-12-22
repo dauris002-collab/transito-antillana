@@ -1088,7 +1088,7 @@ def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas: pd.Da
         if st.button("Limpiar", key=f"limpiar_{tab_key}", on_click=_limpiar_transito, args=(tab_key,)) and tab_key != "Todos":
             st.session_state["ir_a_categoria"] = "Todos"   # la barra no trae «Todos» (v6.1): se vuelve por aquí
             st.rerun()
-        tb.pie_filtros({f"busca_{tab_key}": ""} | {st.session_state[f"{k}_{tab_key}_wk"]: o[0] for k, o in opciones.items()})
+        tb.pie_filtros({f"busca_{tab_key}": "", st.session_state[f"tbfijo_movil_{tab_key}_wk"]: "Todos"} | {st.session_state[f"{k}_{tab_key}_wk"]: o[0] for k, o in opciones.items()})
 
     # -------------------- CONTENEDORES --------------------
     conteo_estado = df["EstadoTexto"].value_counts().to_dict()

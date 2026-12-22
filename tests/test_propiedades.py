@@ -541,8 +541,14 @@ def test_fecha_con_hora_se_lee(texto):
 
 def test_las_conexiones_a_google_tienen_tope_de_espera(monkeypatch):
     # Sin tope, una conexión sin respuesta dejaba la lectura colgada para todos.
+    import importlib.util
+    import pathlib
     import types
-    import ordenes
+    # Copia propia del módulo: otras pruebas del mismo proceso reemplazan get_spreadsheet_ordenes por un falso.
+    ruta = pathlib.Path(sio.__file__).with_name("ordenes.py")
+    spec = importlib.util.spec_from_file_location("ordenes_original", ruta)
+    ordenes = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ordenes)
     vistos = []
 
     class Cliente:
@@ -559,7 +565,6 @@ def test_las_conexiones_a_google_tienen_tope_de_espera(monkeypatch):
     ordenes.get_spreadsheet_ordenes()
     ordenes.get_spreadsheet_ordenes.clear()
     assert vistos == [sio.ESPERA_GOOGLE]
-    import pathlib
     fuente = pathlib.Path(sio.__file__).read_text(encoding="utf-8")
     assert fuente.count("client.set_timeout(ESPERA_GOOGLE)") == fuente.count("gspread.authorize(") == 2
 

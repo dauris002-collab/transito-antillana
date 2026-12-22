@@ -43,7 +43,7 @@ from logica import (
 # ---------------------------------------------------------------------------
 # CONFIGURACIÓN GENERAL
 # ---------------------------------------------------------------------------
-VERSION_APP = "5.62"
+VERSION_APP = "5.63"
 
 
 VISTA_EN_PROCESO_PUERTO = "Puerto/Aeropuerto · Estatus"
@@ -246,7 +246,8 @@ html { -webkit-text-size-adjust: 100%; }
          box-shadow:0 2px 12px rgba(15,23,42,0.07); background:#fff; }
 .fila-head, .fila {
     display:grid;
-    grid-template-columns: 1.15fr 1.1fr 1.35fr 1.25fr 0.6fr 0.85fr 0.85fr 1.1fr;
+    /* minmax(0,…): cada fila es su propia cuadrícula; sin eso, un aviso largo ensanchaba su columna y corría las demás */
+    grid-template-columns: minmax(0,1.15fr) minmax(0,1.1fr) minmax(0,1.35fr) minmax(0,1.25fr) minmax(0,0.6fr) minmax(0,0.85fr) minmax(0,0.85fr) minmax(0,1.1fr);
     gap:10px; align-items:center;
 }
 .fila-head { padding:12px 18px; font-size:0.69rem; text-transform:uppercase; letter-spacing:0.05em;
@@ -275,6 +276,7 @@ html { -webkit-text-size-adjust: 100%; }
            letter-spacing:0.05em; margin-right:3px; }
 .badge { display:inline-block; padding:3px 11px; border-radius:999px;
          font-size:0.73rem; font-weight:700; color:#fff; white-space:nowrap; }
+.fila .badge { white-space:normal; border-radius:12px; margin:1px 0; }   /* un aviso largo baja de línea, no invade la columna vecina */
 .badge.linea { background:#fff !important; color:#4B5563; border:1px solid var(--ant-borde); }
 
 /* Ficha completa de un embarque */
@@ -1083,7 +1085,8 @@ def _paso_almacen(fila, clave: str, bl: str, categoria: str, compacto: bool = Fa
         enviado = destino == "Enviado al Cliente"
         ok, mensaje = marcar_como_recibido(bl, categoria, fila_sugerida=fila.get("FilaSheet"),
                                            fecha_almacen=None if (venta_cif or enviado) else fecha,
-                                           venta_cif=venta_cif, enviado_cliente=enviado)
+                                           venta_cif=venta_cif, enviado_cliente=enviado,
+                                           sello_esperado=fila.get(COL_ACTUALIZACION))
         if ok:
             registrar_log("Recibido", bl, categoria,
                           "Venta CIF" if venta_cif else "Enviado al Cliente" if enviado
@@ -1327,6 +1330,10 @@ def _panel_confirmacion(df: pd.DataFrame, tab_key: str):
         return
 
     TOPE = 12
+    # v5.63: con más de 12 pendientes, el resto no tenía forma de confirmarse desde aquí: el aviso mandaba a
+    # filtrar por estado, pero ese filtro recorta la lista de abajo, no este panel.
+    clave_todos = f"conf_todos_{_slug_css(tab_key)}"
+    tope_pend = len(pendientes) if st.session_state.get(clave_todos) else TOPE
     if not pendientes.empty:
         st.markdown(
             f'<div class="conf-titulo">¿Llegó a Puerto/Aeropuerto? · {len(pendientes)} '
@@ -1385,10 +1392,14 @@ def _panel_confirmacion(df: pd.DataFrame, tab_key: str):
                           f"'{categoria}' del Sheet, o actualizando los datos y repitiendo la "
                           "acción aquí en la aplicación.")
 
-    for _, r in pendientes.head(TOPE).iterrows():
+    for _, r in pendientes.head(tope_pend).iterrows():
         _fila_confirmacion(r, False)
     if len(pendientes) > TOPE:
-        st.caption(f"…y {len(pendientes) - TOPE} más. Filtra por estado 'Por confirmar llegada' para verlos todos.")
+        abierto = tope_pend > TOPE
+        if st.button(f"Mostrar solo {TOPE}" if abierto else f"Mostrar los {len(pendientes) - TOPE} restantes",
+                     key=f"btn_{clave_todos}", width="stretch"):
+            st.session_state[clave_todos] = not abierto
+            rerun_fragmento()
 
     if not retrasados.empty:
         st.markdown(
@@ -1781,18 +1792,18 @@ def _panel_acciones(df: pd.DataFrame, tab_key: str):
         st.session_state["seccion"] = "Editar"
         st.rerun()
     if c3.button("Eliminar", key=f"del_{clave}", width="stretch"):
-        st.session_state[f"confirmar_del_{tab_key}"] = (bl, categoria, n_fila)
+        st.session_state[f"confirmar_del_{tab_key}"] = (bl, categoria, n_fila, fila.get(COL_ACTUALIZACION))
         rerun_fragmento()
 
     pendiente = st.session_state.get(f"confirmar_del_{tab_key}")
     if pendiente:
-        bl_pend, cat_pend, fila_pend = pendiente
+        bl_pend, cat_pend, fila_pend, sello_pend = pendiente
         st.warning(f"¿Eliminar definitivamente el BL {bl_pend} (fila {fila_pend} de {cat_pend})? "
                    "No se puede deshacer. Si el embarque llegó, confirma la recepción en almacén para "
                    "conservarlo en el histórico.")
         d1, d2, _ = st.columns([1, 1, 3])
         if d1.button("Sí, eliminar", key=f"si_del_{tab_key}", type="primary"):
-            ok, mensaje = eliminar_embarque(bl_pend, cat_pend, fila_sugerida=fila_pend)
+            ok, mensaje = eliminar_embarque(bl_pend, cat_pend, fila_sugerida=fila_pend, sello_esperado=sello_pend)
             st.session_state.pop(f"confirmar_del_{tab_key}", None)
             if ok:
                 registrar_log("Eliminado", bl_pend, cat_pend, f"fila {fila_pend}")

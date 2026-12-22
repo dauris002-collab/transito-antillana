@@ -358,7 +358,10 @@ def html_tarjeta(bl: str, detalles, fecha_liquidado, llegada, declaracion, almac
 # ---------------------------------------------------------------------------
 # ESCRITURA
 # ---------------------------------------------------------------------------
+# getattr: tras un push, Community Cloud puede conservar la versión vieja de sheets_io (CONTEXT.md, 17 nov).
 @sio._con_manejo_apierror
+@getattr(sio, "_sin_repetir", lambda f: f)
+@getattr(sio, "_escritura", lambda f: f)
 def fijar_liquidacion(bl: str, hoja: str, fecha, fila_sugerida=None, sello_esperado=None):
     """Escribe (o borra, con fecha=None) Fecha_Liquidado en la fila del embarque. `hoja` es la
     pestaña de categoría o 'Recibido (Mes)'. Solo toca esa celda y los dos sellos."""
@@ -370,7 +373,7 @@ def fijar_liquidacion(bl: str, hoja: str, fecha, fila_sugerida=None, sello_esper
     fila, error = sio._localizar_fila(ws, bl, fila_sugerida)
     if error:
         return False, error
-    headers = sio._headers(ws.title)
+    headers = getattr(sio, "_encabezados", lambda w: sio._headers(w.title))(ws)
     actual = {sio._norm_encabezado(k): v for k, v in sio._leer_fila(ws, fila, headers).items()}
     conflicto = sio._conflicto_sello(actual, sello_esperado)
     if conflicto:

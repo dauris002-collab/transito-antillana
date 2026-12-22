@@ -1013,8 +1013,8 @@ def _revertir_recepcion(fila: dict, sfx: str, llave: str):
     c1.button("Cancelar", key=f"btn_rev_cancelar{sfx}", width="stretch",
               on_click=lambda: st.session_state.update({llave: None}))
     if c2.button("Revertir recepción", key=f"btn_revertir{sfx}", type="primary", width="stretch"):
-        ok, mensaje = quitar_de_recibido(bl, categoria_manual=categoria,
-                                         fila_sugerida=fila.get("FilaSheet"))
+        ok, mensaje = quitar_de_recibido(bl, categoria_manual=categoria, fila_sugerida=fila.get("FilaSheet"),
+                                         sello_esperado=str(fila.get(COL_ACTUALIZACION, "") or "").strip())
         if ok:
             registrar_log("Reversa de recibido", bl, categoria)
             st.session_state[llave] = None
@@ -1453,7 +1453,9 @@ def archivar_bitacora():
                 ya = {_fila(f) for f in (_con_reintento(lambda: destino.get_all_values()) or [])[1:]}
                 faltan = [list(_fila(f)) for f in lista if _fila(f) not in ya]
                 if faltan:
-                    _con_reintento(lambda: destino.append_rows(faltan, value_input_option="RAW"))
+                    # intentos=1 aquí y al borrar: repetir a ciegas tras un 5xx ya aplicado duplicaría la copia
+                    # o borraría registros del año en curso. Volver a pulsar el botón sí es seguro.
+                    _con_reintento(lambda: destino.append_rows(faltan, value_input_option="RAW"), intentos=1)
                 copiadas = {_fila(f) for f in (_con_reintento(lambda: destino.get_all_values()) or [])[1:]}
                 if any(_fila(f) not in copiadas for f in lista):
                     return False, (f"No se pudo comprobar la copia en '{titulo}'. No se borró nada de 'Log'; "
@@ -1463,7 +1465,7 @@ def archivar_bitacora():
             if [_fila(f) for f in vigente[1:k + 1]] != [_fila(f) for f in bloque]:
                 return False, ("La bitácora cambió mientras se archivaba. La copia quedó hecha y no se borró nada "
                                "de 'Log'; actualiza y repite la acción (no duplica).")
-            _con_reintento(lambda: ws.delete_rows(2, k + 1))
+            _con_reintento(lambda: ws.delete_rows(2, k + 1), intentos=1)
     except gspread.exceptions.APIError as e:
         if _codigo_api(e) == 403:
             return False, ("Google rechazó la operación (403): la pestaña 'Log' está protegida y la cuenta de "

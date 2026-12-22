@@ -393,6 +393,177 @@ def test_localizar_fila_nunca_devuelve_otro_bl(bls, objetivo, sugerida):
         assert error and (not coincidencias or len(coincidencias) > 1)
 
 
+# ------------------------------------------- v5.63: escrituras seguras y lectura parcial
+def _aplica_y_falla(hoja, metodo, error, veces=1):
+    """Google aplica la operación pero la respuesta es un error (5xx o corte de red)."""
+    original, n = getattr(hoja, metodo), [0]
+
+    def f(*a, **k):
+        r = original(*a, **k)
+        n[0] += 1
+        if n[0] <= veces:
+            raise error
+        return r
+    setattr(hoja, metodo, f)
+
+
+def _errores_ambiguos():
+    import requests
+    return [fake_gspread.api_error(503), fake_gspread.api_error(500), requests.exceptions.ReadTimeout("falso")]
+
+
+@pytest.mark.parametrize("i", range(3))
+@pytest.mark.parametrize("accion", ["eliminar", "archivar"])
+def test_un_borrado_ya_aplicado_no_se_lleva_otro_embarque(accion, i):
+    # v5.62: el reintento borraba la fila que había subido a ese número, y devolvía «todo bien».
+    libro = _libro()
+    m = libro.hoja("Montacargas")
+    antes = _bls(m)
+    _aplica_y_falla(m, "delete_rows", _errores_ambiguos()[i])
+    bl, fila = ("MON-TRANSITO", 2) if accion == "eliminar" else ("MON-DECL", 7)
+    ok, msg = (sio.eliminar_embarque(bl, "Montacargas", fila_sugerida=fila) if accion == "eliminar" else
+               sio.marcar_como_recibido(bl, "Montacargas", fila_sugerida=fila, fecha_almacen=sio.hoy_rd()))
+    assert ok, msg
+    antes.remove(bl.lower())
+    assert _bls(m) == antes
+
+
+@pytest.mark.parametrize("i", range(3))
+def test_un_alta_ya_aplicada_no_se_duplica(i):
+    libro = _libro()
+    _aplica_y_falla(libro.hoja("General"), "append_row", _errores_ambiguos()[i])
+    assert sio.append_row({"BL": "NUEVO-1", "Descripcion": "x", sio.COL_ETA: "2026-12-30"}, "General")[0]
+    assert _bls(libro.hoja("General")).count("nuevo-1") == 1
+    rec = libro.hoja("Recibido (Mes)")
+    _aplica_y_falla(rec, "append_row", _errores_ambiguos()[i])
+    assert sio.marcar_como_recibido("MON-DECL", "Montacargas", fila_sugerida=7, fecha_almacen=sio.hoy_rd())[0]
+    assert _bls(rec).count("mon-decl") == 1
+
+
+def test_dos_personas_borrando_a_la_vez_no_se_llevan_otra_fila():
+    import threading
+    import time
+    libro = _libro()
+    m = libro.hoja("Montacargas")
+    antes, borrar = _bls(m), m.delete_rows
+
+    def lento(fila, *a):
+        time.sleep(0.05 if fila == 2 else 0.3)          # la de arriba se borra primero y corre las demás
+        return borrar(fila, *a)
+    m.delete_rows = lento
+    hilos = [threading.Thread(target=sio.eliminar_embarque, args=(b, "Montacargas", f))
+             for b, f in (("MON-NOLLEGO", 5), ("MON-TRANSITO", 2))]
+    [h.start() for h in hilos]
+    [h.join() for h in hilos]
+    assert sorted(set(antes) - set(_bls(m))) == ["mon-nollego", "mon-transito"]
+
+
+def test_una_lectura_que_se_cruza_con_un_guardado_no_deja_el_dato_viejo():
+    import threading
+    libro = _libro()
+    original, empezo, sigue, n = libro.values_batch_get, threading.Event(), threading.Event(), [0]
+
+    def lenta(rangos, params=None):
+        r = original(rangos, params)
+        n[0] += 1
+        if n[0] == 1:
+            empezo.set()
+            sigue.wait(5)
+        return r
+    libro.values_batch_get = lenta
+    a = threading.Thread(target=sio.cargar_todo)
+    a.start()
+    empezo.wait(5)
+    assert sio.actualizar_embarque("GEN-1", "Generadores", {"Cantidad": "99"}, fila_sugerida=2, forzar=True)[0]
+    sio.invalidar_caches()
+    sigue.set()
+    a.join()
+    d = sio.cargar_todo()["activos"]
+    assert d.loc[d["BL"] == "GEN-1", "Cantidad"].iloc[0] == "99"
+
+
+def test_archivar_o_eliminar_con_pantalla_vieja_se_rechaza():
+    libro = _libro()
+    foto = dict(libro.hoja("Montacargas").celdas)
+    for r in (sio.marcar_como_recibido("MON-DECL", "Montacargas", 7, fecha_almacen=sio.hoy_rd(), sello_esperado="viejo"),
+              sio.eliminar_embarque("MON-DECL", "Montacargas", 7, sello_esperado="viejo"),
+              sio.quitar_de_recibido("HIS-1", fila_sugerida=2, sello_esperado="viejo")):
+        assert not r[0] and "modificó este" in r[1]
+    assert dict(libro.hoja("Montacargas").celdas) == foto
+
+
+@LENTO
+@given(st.lists(st.tuples(ACCIONES, st.integers(0, 30), st.integers(-10, 0)), min_size=1, max_size=6))
+def test_la_lectura_parcial_da_lo_mismo_que_la_completa(pasos):
+    """Tras cualquier secuencia de guardados, releer solo las pestañas escritas deja los mismos datos que
+    releer el libro entero."""
+    _libro()
+    for accion, cual, delta in pasos:
+        activos = sio.cargar_todo()["activos"]
+        if activos.empty:
+            break
+        f = activos.iloc[cual % len(activos)]
+        cat, bl, n, fecha = f["Categoria"], f[sio.COL_BL], int(f["FilaSheet"]), sio.hoy_rd() + timedelta(days=delta)
+        {"si": lambda: sio.confirmar_llegada(bl, cat, n), "no": lambda: sio.marcar_no_llego(bl, cat, n),
+         "declarar": lambda: sio.fijar_fecha_declaracion(bl, cat, fecha=fecha, fila_sugerida=n, sobrescribir=True),
+         "quitar_decl": lambda: sio.avanzar_estado_puerto(bl, cat, sio.ETAPA_LLEGADA, fila_sugerida=n),
+         "editar": lambda: sio.actualizar_embarque(bl, cat, {sio.COL_CANT: str(delta)}, fila_sugerida=n, forzar=True),
+         "archivar": lambda: sio.marcar_como_recibido(bl, cat, n, fecha_almacen=fecha),
+         "eliminar": lambda: sio.eliminar_embarque(bl, cat, n)}[accion]()
+        sio.invalidar_caches()
+        parcial = sio.cargar_todo()
+        sio.invalidar_caches()                  # sin haber guardado: relee todo
+        completa = sio.cargar_todo()
+        for k in ("activos", "historico", "pagos"):
+            pd.testing.assert_frame_equal(parcial[k], completa[k])
+
+
+def test_tras_guardar_solo_se_relee_la_pestana_escrita():
+    libro = _libro()
+    sio.cargar_todo()
+    pedidos, original = [], libro.values_batch_get
+    libro.values_batch_get = lambda r, params=None: (pedidos.append(r), original(r, params))[1]
+    assert sio.actualizar_embarque("GEN-1", "Generadores", {"Cantidad": "7"}, fila_sugerida=2, forzar=True)[0]
+    sio.invalidar_caches()
+    sio.cargar_todo()
+    assert len(pedidos) == 1 and len(pedidos[0]) == 1 and "Generadores" in pedidos[0][0]
+    sio.invalidar_caches()                      # ↻ Actualizar: el libro entero
+    sio.cargar_todo()
+    assert len(pedidos[1]) == 11
+
+
+@pytest.mark.parametrize("texto", ["25/8/2026 0:00:00", "25/08/2026 14:30", "25 ago 2026, 2:30 p. m.", "2026-08-25T14:30:00"])
+def test_fecha_con_hora_se_lee(texto):
+    # Sheets muestra así una celda de fecha y hora; v5.62 la daba por ilegible.
+    from datetime import date
+    assert sio.parsear_fecha(texto) == date(2026, 8, 25)
+
+
+def test_las_conexiones_a_google_tienen_tope_de_espera(monkeypatch):
+    # Sin tope, una conexión sin respuesta dejaba la lectura colgada para todos.
+    import types
+    import ordenes
+    vistos = []
+
+    class Cliente:
+        def set_timeout(self, t):
+            vistos.append(t)
+
+        def open_by_key(self, _):
+            assert vistos, "el tope se pone antes de abrir"
+            return self
+    monkeypatch.setattr(ordenes.gspread, "authorize", lambda c: Cliente())
+    monkeypatch.setattr(ordenes, "Credentials", types.SimpleNamespace(from_service_account_info=lambda *a, **k: None))
+    monkeypatch.setattr(ordenes.st, "secrets", {"gcp_service_account": {}, "ORDENES_SHEET_ID": "x"})
+    ordenes.get_spreadsheet_ordenes.clear()
+    ordenes.get_spreadsheet_ordenes()
+    ordenes.get_spreadsheet_ordenes.clear()
+    assert vistos == [sio.ESPERA_GOOGLE]
+    import pathlib
+    fuente = pathlib.Path(sio.__file__).read_text(encoding="utf-8")
+    assert fuente.count("client.set_timeout(ESPERA_GOOGLE)") == fuente.count("gspread.authorize(") == 2
+
+
 # ---------------------------------------------------------------- analítica
 @LENTO
 @given(st.lists(fila_transito, max_size=12), st.integers(0, 40))

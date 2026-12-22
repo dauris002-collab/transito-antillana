@@ -1157,10 +1157,10 @@ def panel_analitica(datos: dict):
         anios_sel = st.segmented_control("Año", anios_disp, selection_mode="multi",
                                          default=[], key="an_f_anio") or []
     with f2:
-        paises_sel_menu = st.multiselect("País de origen", paises_disp, default=[], key="an_f_pais",
+        paises_sel_menu = st.multiselect("País de origen", paises_disp, default=[], key="an_f_pais", placeholder="Todos los países",
                                          help="Vacío = todos los países")
     with f3:
-        cats_sel_menu = st.multiselect("Categoría", cats_disp, default=[], key="an_f_cat",
+        cats_sel_menu = st.multiselect("Categoría", cats_disp, default=[], key="an_f_cat", placeholder="Todas las categorías",
                                        help="Vacío = todas. Incluye Aéreos, aunque los gráficos de "
                                             "'qué se importa' no la usen como categoría de producto.")
     paises_sel = sorted(set(paises_sel_menu) | set(paises_click))

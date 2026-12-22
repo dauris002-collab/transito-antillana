@@ -197,6 +197,12 @@ def enriquecer_taller(df: pd.DataFrame, hoy):
     return out, avisos
 
 
+@st.cache_data(max_entries=4, show_spinner=False)
+def _enriquecer_leido(llave: str, _df, hoy):
+    """enriquecer_taller una vez por lectura (`llave` la identifica) y no en cada clic (v5.63)."""
+    return enriquecer_taller(_df, hoy)
+
+
 def ordenar_taller(df: pd.DataFrame) -> pd.DataFrame:
     """Prioridad primero (1 arriba, sin prioridad al final); dentro de cada nivel,
     más días sin pagar primero; sin contador de días después."""
@@ -621,7 +627,8 @@ def panel_taller(puede_escribir: bool):
     with st.spinner("Leyendo Repuesto y Taller…"):
         datos = cargar_taller()
     _encabezado(datos["hora"] if datos["hora"] else ahora_rd())
-    df, avisos = enriquecer_taller(datos["df"], hoy_rd()) if not datos["error"] else (pd.DataFrame(), [])
+    df, avisos = (_enriquecer_leido(datos["hora"].isoformat(), datos["df"], hoy_rd()) if not datos["error"]
+                  else (pd.DataFrame(), []))
     c1, c2, c3 = st.columns(3)
     if datos["error"]:
         st.error(datos["error"])

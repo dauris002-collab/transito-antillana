@@ -989,6 +989,7 @@ def form_registrar_conceptos(enriquecido: pd.DataFrame, activos: pd.DataFrame, h
     conceptos_aplican = st.multiselect(
         "Conceptos que aplican a este expediente (deja fuera los que no apliquen — vacío no es cero)",
         CONCEPTOS_PAGO, default=seleccionados_previos, key=f"pago_conceptos_sel_{bl}__{huella}",
+        placeholder="Elige uno o varios…",
     )
 
     montos = {}

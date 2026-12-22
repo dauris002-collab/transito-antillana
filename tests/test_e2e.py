@@ -1023,3 +1023,67 @@ def test_respaldo_incluye_pestanas_de_mas_de_20000_filas(libros, monkeypatch):
     assert not error
     wb = openpyxl.load_workbook(io.BytesIO(contenido), read_only=True)
     assert wb["Log"].max_row == 20_006
+
+
+# ------------------------------------------- v5.63 (revisión del 21 dic 2026)
+def test_doble_clic_al_guardar_no_repite_ni_dice_que_fallo(libros, monkeypatch):
+    # v5.62: un segundo clic durante el guardado corría la misma acción en paralelo y dejaba «El BL ya no está…».
+    import threading
+    import time
+    import types
+    monkeypatch.setattr(sio, "_contexto_sesion", lambda: types.SimpleNamespace(
+        session_id="s1", session_state=types.SimpleNamespace(filtered_state={"usuario": "Dauris"})))
+    monkeypatch.setattr(sio, "get_spreadsheet", lambda: libros.LIBRO)
+    m, rec, log = (libros.LIBRO.hoja(h) for h in ("Montacargas", "Recibido (Mes)", "Log"))
+    borrar, salidas = m.delete_rows, []
+    m.delete_rows = lambda *a: (time.sleep(0.3), borrar(*a))[1]
+
+    def clic():
+        r = sio.marcar_como_recibido("MON-DECL", "Montacargas", fila_sugerida=7, fecha_almacen=HOY())
+        sio.registrar_log("Recibido", "MON-DECL", "Montacargas")
+        salidas.append(r)
+    n = len(log.matriz())
+    hilos = [threading.Thread(target=clic) for _ in range(2)]
+    hilos[0].start()
+    time.sleep(0.1)
+    hilos[1].start()
+    [h.join() for h in hilos]
+    assert [r[0] for r in salidas] == [True, True], salidas
+    assert len(filas_con(rec, "MON-DECL")) == 1 and not filas_con(m, "MON-DECL")
+    assert len(log.matriz()) == n + 1 and log.matriz()[-1][1] == "Dauris", "una sola línea en la bitácora"
+
+
+def test_se_pueden_confirmar_mas_de_12_llegadas_pendientes(libros):
+    from datos import d
+    hoja = libros.LIBRO.hoja("Generadores")
+    hoja.append_rows([[f"GEN-V{i:02d}", "Generador", "1", "India", d(-3 - i), "", "", "Marítimo", "", "", ""] for i in range(15)])
+    at = abrir_app("1111")
+    at.segmented_control(key="categoria_activa").set_value("Generadores").run()
+    si = lambda: [b for b in at.button if str(b.label).startswith("Sí, llegó")]   # noqa: E731
+    assert len(si()) == 12
+    boton(at, "Mostrar los 3 restantes").click().run()
+    sin_errores(at)
+    assert len(si()) == 15
+
+
+def test_taller_paga_un_renglon_cuya_fecha_se_ve_en_pantalla(libros):
+    # La vista entendía «miércoles 14 de octubre de 2026» y al pagarlo se rechazaba por fecha no válida.
+    assert sio._fecha_taller("miércoles 14 de octubre de 2026").isoformat() == "2026-10-14"
+
+
+def test_entrega_provisional_no_repite_la_limpieza_en_cada_sesion(libros):
+    import entrega_provisional as ep
+    libros.LIBRO.agregar(ep.NOMBRE_EP, [ep.COLUMNAS_EP, ["", "D-1", "BL-1", "X", 1, "", "26/11/2026", 100, ""]])
+    llamadas, original = [], libros.LIBRO.batch_update
+    libros.LIBRO.batch_update = lambda b: (llamadas.append(b), original(b))[1]
+    abrir_app("1111", "Estatus de Pago")
+    n = len(llamadas)
+    abrir_app("1111", "Estatus de Pago")
+    assert n == 1 and len(llamadas) == 1
+
+
+def test_ningun_selector_multiple_queda_en_ingles(libros):
+    # Streamlit pone «Choose options» si no se le da un texto; en Analítica se veía así.
+    at = abrir_app("1111", "Analítica")
+    textos = [m.proto.placeholder for m in at.multiselect]
+    assert textos and all(t and "Choose" not in t for t in textos), textos

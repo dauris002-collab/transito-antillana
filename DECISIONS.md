@@ -474,3 +474,14 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 - **Costo:** leer cargos (Pagos y Entrega Provisional) solo ocurre al abrir la franja, no al dibujar la lista.
 - **Pruebas:** `test_trazabilidad.py` (html del cotejo, liquidar y quitar con escritura al Sheet, pendientes que exigen confirmar y quedan en el log, viewer sin el botón).
 - **Sin verificar:** el Sheet real y Community Cloud.
+
+69. **v5.63 (21 dic 2026): guardados que no se pierden ni se repiten, y menos espera.** Pedido de Dauris («mejora los bugs, optimiza lo máximo posible el rendimiento»). No cambia el diseño, las columnas ni las pestañas del Sheet.
+- **Borrar y agregar sin repetir a ciegas:** si Google aplicaba la operación y respondía 500/502/503, el reintento borraba el embarque que había subido a esa fila, o duplicaba el alta, y la app decía que todo salió bien. Ahora se mira la hoja antes de repetir. Ante un corte de red sin confirmación, el mensaje dice que no se sabe si quedó guardado.
+- **Doble clic:** un segundo clic durante un guardado corría la misma acción en paralelo; el embarque quedaba archivado pero la pantalla decía que no, y faltaba la línea en la bitácora. La misma llamada, de la misma sesión, dentro de 3 s devuelve el resultado de la primera.
+- **Candado de escritura:** es por servidor (hay uno solo en Community Cloud). No protege de alguien que edita el Google Sheet a mano en ese mismo instante; para eso sigue el sello de actualización, que ahora también se revisa al archivar, eliminar y revertir.
+- **Lectura parcial tras guardar:** se releen solo las pestañas escritas. Costo aceptado: lo que otra persona cambió a mano en otra pestaña tarda un poco más en verse; `↻ Actualizar` lo trae al momento.
+- **Bitácora en hilo aparte:** el usuario no espera por esa línea. Costo aceptado: si el servidor se apaga en ese instante, la línea se pierde (el dato no).
+- **Otros:** tope de espera a Google; fechas con hora («25/8/2026 0:00:00») legibles; el panel de llegadas muestra las que pasan de 12; Taller acepta al pagar las mismas fechas que muestra; Entrega Provisional limpia la validación una vez por arranque y no por sesión.
+- **Dos defectos visuales:** en la lista de Tránsito un aviso largo corría las columnas de su fila; y los filtros de Analítica decían «Choose options».
+- **Al publicar:** requiere Reboot en Community Cloud (cambia `sheets_io.py`).
+- **Sin verificar:** el Sheet real, sus cuotas y errores reales, y Community Cloud.

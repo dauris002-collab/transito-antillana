@@ -502,8 +502,8 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 - **Sin verificar:** Community Cloud, el Sheet real y un iPhone de verdad (se probó con Chrome a 390, 844 y 1280 px).
 
 71. **v6.1 (22 dic 2026): menos texto en Tránsito y Estatus de Pago.** Pedido de Dauris sobre capturas de la v6.0. Modifica #70.
-- **Tránsito:** sale el contenedor «Pasados de tiempo» (el aviso de cada embarque sigue en su fila); «Por confirmar», «Retrasados» y «Próximos 3 días» van sin texto debajo. La curva muestra solo lo que viene («Por llegar»); lo recibido se ve en Histórico.
+- **Tránsito:** sale el contenedor «Pasados de tiempo» (el aviso de cada embarque sigue en su fila); «Por confirmar», «Retrasados» y «Próximos 3 días» van sin texto debajo. La curva muestra solo lo que viene, sin título; al tocar una semana dice qué llega en ella. Lo recibido se ve en Histórico.
 - **Barra de categorías sin «Todos»:** la opción sigue existiendo y es la inicial, pero el CSS no la muestra. Desde una categoría se vuelve al total con «Limpiar»; en Puerto/Aeropuerto, «Limpiar» quita los filtros y, si no hay ninguno, vuelve a Tránsito. El selector sigue con `required=True` (tocar la categoría activa no la quita).
-- **Estatus de Pago:** el filtro Estatus va sin cantidades y la tabla sin la línea de resumen bajo el título.
+- **Estatus de Pago:** el filtro Estatus va sin cantidades y la tabla sin la línea de resumen bajo el título. Orden de los contenedores: Pendientes, Promedio de pago, Pagados y Total por pagar. En la ruta de conceptos, «Pagado» sale en verde lleno con su fecha solo si el expediente se pagó.
 - **Datos bajo la ruta** (Estatus de Pago e Histórico): repartidos a lo ancho y separados de la ruta (`datos_fila(..., amplia=True)`).
 - **Prueba del tope de espera a Google:** fallaba en `main` al correr en el mismo proceso que las demás (paso 5 de `verificar.sh`); ahora usa su propia copia del módulo. En el PR de este cambio el paso 5 falla todavía en `test_las_conexiones_a_google_tienen_tope_de_espera`, porque corre la versión de `main`.

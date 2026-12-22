@@ -1,6 +1,6 @@
 """Pruebas de punta a punta: la app completa (login → secciones → escrituras)
 contra un Google Sheet falso en memoria. No tocan la red ni el Sheet real."""
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 
@@ -1125,3 +1125,21 @@ def test_limpiar_vuelve_a_todos_desde_una_categoria_y_desde_puerto(libros):
         limpiar()
         assert at.session_state["categoria_activa"] == "Todos", categoria
         assert not at.exception
+
+
+def test_ruta_de_pagos_pagado_en_verde_solo_si_se_pago():
+    import pagos
+    r = {"ADUANAS": "100", "ConceptosPagados": ["ADUANAS"], "FechaPagoRealParsed": date(2026, 12, 20)}
+    assert "final" in pagos._html_ruta_conceptos(r, True) and "20 dic 2026" in pagos._html_ruta_conceptos(r, True)
+    assert "final" not in pagos._html_ruta_conceptos(r, False), "con todo cotejado pero sin pagar no va en verde"
+    # «Pagado» caía solo a un segundo renglón cuando el expediente tenía seis conceptos.
+    todos = {c: "100" for c in pagos.CONCEPTOS_PAGO}
+    renglones = pagos._html_ruta_conceptos({**r, **todos}, True).split('class="tz-ruta libre"')[1:]
+    assert all(x.count("tz-nx") > 2 for x in renglones)
+
+
+def test_contenedores_de_pagos_en_el_orden_pedido(libros):
+    at = abrir_app("1111")
+    ir(at, "Estatus de Pago")
+    titulos = [b.label.split("\n")[0] for b in at.button if "\n\n" in b.label]
+    assert titulos[:4] == ["Pendientes", "Promedio de pago", "Pagados", "Total por pagar"]

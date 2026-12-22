@@ -195,6 +195,8 @@ __ICONOS__
     box-shadow:0 10px 28px rgba(15,23,42,0.16); }
 .tz-pt { font-size:0.875rem; font-weight:600; color:#5B6675; margin-bottom:6px; }
 .tz-pl { display:grid; grid-template-columns:1fr 1fr; gap:5px 20px; font-size:0.94rem; font-weight:600; }
+.tz-nd.final b { background:#1F7A4D; border-color:#1F7A4D; color:#fff; }
+.tz-ruta.libre .tz-nd.final .tz-nt, .tz-ruta.libre .tz-nd.final .tz-nt small { color:#1F7A4D; font-weight:600; }
 .tz-pl span { white-space:nowrap; } .tz-pl .ok { color:#1F7A4D; } .tz-pl .falta { color:#B4233A; }
 .tz-mini { width:11rem; height:2.1rem; display:block; margin:0 auto; overflow:visible; }
 div[class*="st-key-tzacc_"] [data-testid="stForm"] { padding:0; border:0; }
@@ -346,7 +348,7 @@ def html_cinta(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "", f
 
 def html_ruta_libre(pasos: list) -> str:
     """La misma ruta para una lista cualquiera de pasos: [(nombre, valor, estado, ícono de ui_tablero)].
-    estado: ok, pend (azul, por hacer), falta, amb o no. La usa Pagos con los conceptos de cada expediente."""
+    estado: ok, «ok final» (verde lleno), pend (azul, por hacer), falta, amb o no. La usa Pagos con los conceptos de cada expediente."""
     n = len(pasos)
     x = [50.0] if n == 1 else [9 + i * 82 / (n - 1) for i in range(n)]
     curvas, nodos = "", ""

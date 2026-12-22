@@ -194,14 +194,14 @@ def _contenedores_pagos(resumen: dict, filtro_activo: str) -> None:
     total, prom = resumen["total_por_pagar"], resumen["dias_pago_promedio"]
     uno = lambda n: "expediente" if n == 1 else "expedientes"   # noqa: E731
     tocado = tb.contenedores("pagos", [
-        dict(id="total", titulo="Total por pagar", valor=dinero(total.get("DOP", 0.0), "DOP"),
-             pie=dinero(total.get("USD", 0.0), "USD"), color="marino", doble=True, fijo=True),
         dict(id="abiertos", titulo="Pendientes", valor=resumen["n_abiertos"], pie=uno(resumen["n_abiertos"]), color="azul",
              activo=False),   # es el Estatus con el que abre la sección: resaltarlo apagaría los otros tres
-        dict(id="cerrados", titulo="Pagados", valor=resumen["n_pagados"], pie=uno(resumen["n_pagados"]), color="verde",
-             activo=filtro_activo == "cerrados"),
         dict(id="promedio", titulo="Promedio de pago", valor=f"{prom:.0f}" if prom is not None else "—", pie="días",
              color="indigo", fijo=True),
+        dict(id="cerrados", titulo="Pagados", valor=resumen["n_pagados"], pie=uno(resumen["n_pagados"]), color="verde",
+             activo=filtro_activo == "cerrados"),
+        dict(id="total", titulo="Total por pagar", valor=dinero(total.get("DOP", 0.0), "DOP"),
+             pie=dinero(total.get("USD", 0.0), "USD"), color="marino", doble=True, fijo=True),
     ])
     if tocado in ("abiertos", "cerrados"):
         st.session_state["pago_filtro_estado"] = "todos" if tocado == filtro_activo else tocado
@@ -212,12 +212,12 @@ def _contenedores_pagos(resumen: dict, filtro_activo: str) -> None:
 ICONO_CONCEPTO = {"ADUANAS": "aduana", "DPH": "grua", "DPW": "grua", "HIT": "grua", "SAN SOUCI": "grua",
                   "TRANSPORTE": "camion", "FLETE": "barco", "ALMACENAJE": "almacen", "VECONINTER": "almacen",
                   "PORTCOLLECT": "dinero", "CARGOS LOCALES": "dinero"}
-PASOS_POR_RENGLON = 6   # más conceptos que esto pasan a un segundo renglón de la ruta
+PASOS_POR_RENGLON = 9   # con más, la ruta se parte en renglones parejos
 
 
 def _html_ruta_conceptos(r: dict, pagado: bool) -> str:
     """Los conceptos con monto del expediente como pasos de una ruta: verde el ya cotejado
-    (Conceptos_Pagados) y azul el que falta; al final, «Pagado». Un concepto vacío no sale."""
+    (Conceptos_Pagados) y azul el que falta; al final, «Pagado», en verde lleno solo si el expediente se pagó. Un concepto vacío no sale."""
     cotejados = set(r.get("ConceptosPagados") or [])
     pasos = []
     for concepto in CONCEPTOS_PAGO:
@@ -229,8 +229,10 @@ def _html_ruta_conceptos(r: dict, pagado: bool) -> str:
                       _fmt(valor, MONEDA_CONCEPTO[concepto]), "ok" if listo else "pend",
                       ICONO_CONCEPTO.get(concepto, "documento")))
     fecha = r.get("FechaPagoRealParsed")
-    pasos.append(("Pagado", formato_eta(fecha) if pagado and fecha else "", "ok" if pagado else "no", "dinero"))
-    return "".join(tz.html_ruta_libre(pasos[i:i + PASOS_POR_RENGLON]) for i in range(0, len(pasos), PASOS_POR_RENGLON))
+    pasos.append(("Pagado", formato_eta(fecha) if pagado and fecha else "", "ok final" if pagado else "no", "dinero"))
+    renglones = -(-len(pasos) // PASOS_POR_RENGLON)
+    cada = -(-len(pasos) // renglones)     # parejos: «Pagado» no se queda solo en el último
+    return "".join(tz.html_ruta_libre(pasos[i:i + cada]) for i in range(0, len(pasos), cada))
 
 
 def _html_expediente(r: dict, filtro: str) -> str:

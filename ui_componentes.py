@@ -517,8 +517,7 @@ def _grafica_semanas(por_llegar: pd.DataFrame, clave: str, elegida):
     hoy = hoy_rd()
     semanas = [_semana_por_llegar(f, hoy) for f in por_llegar["ETAFecha"]]
     conteo = [semanas.count(i) for i in range(SEMANAS_POR_LLEGAR)]
-    total = sum(conteo)
-    if total < 2:
+    if sum(conteo) < 2:
         return None
     inicio = [hoy + timedelta(days=7 * i) for i in range(SEMANAS_POR_LLEGAR)]
     limite = hoy + timedelta(days=7 * SEMANAS_POR_LLEGAR)
@@ -531,18 +530,16 @@ def _grafica_semanas(por_llegar: pd.DataFrame, clave: str, elegida):
                        "sub": MESES_ES_CORTO[f.month] if nuevo_mes else ""})
 
     cuantos = lambda n: f"{n} embarque{'' if n == 1 else 's'}"   # noqa: E731
-    if elegida is None:
-        aire = sum(1 for s, v in zip(semanas, por_llegar.get(COL_VIA, [""] * len(por_llegar))) if s is not None and es_aereo(v))
-        detalle = f"Por semana: {total - aire} por mar y {aire} por aire"
-    else:
+    encabezado_ = ""   # sin título (v6.1); al tocar una semana, qué llega en ella
+    if elegida is not None:
         f = inicio[elegida]
         desde = f"{'Desde el' if hay_despues and elegida == ultima else 'Semana del'} {f.day} {MESES_ES_CORTO[f.month]}"
         nombres = list(dict.fromkeys(d for d, s in zip(por_llegar[COL_DESC], semanas) if s == elegida))
         lista = ", ".join(nombres[:3]) + (f" y {len(nombres) - 3} más" if len(nombres) > 3 else "")
-        detalle = f"{desde}, {cuantos(conteo[elegida])}" + (f": {lista}" if lista else "")
+        encabezado_ = f'<div class="tb-h2"><span>{esc(f"{desde}, {cuantos(conteo[elegida])}" + (f": {lista}" if lista else ""))}</span></div>'
 
     html = tb.html_curva(clave, puntos, [(0, SEMANAS_POR_LLEGAR, tb.AZUL, tb.TURQUESA)], elegida)
-    return tb.curva(clave, tb.titulo("Por llegar", detalle), html, list(range(SEMANAS_POR_LLEGAR)),
+    return tb.curva(clave, encabezado_, html, list(range(SEMANAS_POR_LLEGAR)),
                     lambda i: f"Semana del {inicio[i].day} {MESES_ES_CORTO[inicio[i].month]}: {cuantos(conteo[i])} por llegar")
 
 

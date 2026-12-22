@@ -60,12 +60,14 @@ from sheets_io import (
 )
 from ui_encabezado import avisar_tras_recarga, encabezado_html, recordar_filtro, restaurar_filtro
 import trazabilidad as tz
+import flujo_repuesto as fr
 import ui_tablero as tb
 
 NOMBRE_SECCION = "Órdenes de compra"
 PESTANA_ORDENES = "Órdenes"
 PESTANA_DESGLOSE = "Desglose"   # LEGADO: si existe, se sigue leyendo (sin responsable propio)
 PESTANA_CARGA = "Carga"          # nombre de la hoja de la plantilla de carga masiva
+PESTANA_EMBARQUES = "Embarques"   # una fila por BL que NO está en la plataforma de Cargas (aéreos)
 PESTANA_LISTAS = "Listas"       # su columna RESPONSABLE dice qué pestañas de responsable hay
 ROLES_ESCRITURA = ("admin", "compras")
 CATEGORIA_LOG = "Órdenes de compra"
@@ -103,13 +105,16 @@ COLUMNAS_D = [
     ("estatus2", "ESTATUS", ()),
     # «ALMACÉN» (1.º) = el courier/consolidador a donde va la mercancía (INTRANS, LOCCITEC…).
     ("transp", "ALMACÉN", ("TRANSPORTISTA", "Courier", "Via")),
+    ("salfab", "FECHA SALIDA DE FÁBRICA", ("Salida de fábrica", "Fecha salida fábrica")),
+    ("consol", "FECHA EN CONSOLIDADOR", ("Llegada a consolidador", "Fecha llegada consolidador")),
     ("embarque", "FECHA DE EMBARQUE", ("Fecha Embarque",)),
+    ("bl", "BL / GUÍA", ("BL", "Guía", "AWB", "BL / AWB")),
     ("eta", "FECHA DE LLEGADA - ETA", ("ETA", "Fecha de llegada", "Fecha Llegada")),
     ("puerto", "PUERTO / Aeropuerto", ("PUERTO", "Aeropuerto")),
     ("almacen", "ALMACÉN NUESTRO", ("Almacen nuestro", "Almacén", "Almacen")),
     ("coment", "COMENTARIOS", ("COMENTARIO", "Observaciones")),
 ]
-OPCIONALES_D = {"nparte", "estatus2"}   # si el Sheet no las trae no se avisa (solo falla si se intenta escribirlas)
+OPCIONALES_D = {"nparte", "estatus2", "salfab", "consol", "bl"}   # si el Sheet no las trae no se avisa (solo falla si se intenta escribirlas)
 ESTATUS_DESPACHO = ["DESPACHADO", "COMPLETA", "PARCIAL"]
 COLUMNAS_O = [
     ("doc", "DOCUMENTO COMPRAS", ("Documento compras", "Orden de Compras", "No. Orden", "Orden", "Documento")),
@@ -121,13 +126,24 @@ COLUMNAS_O = [
     ("fecha", "FECHA ACTUALIZACIÓN", ("Fecha Actualizacion", "Actualizado")),
     ("por", "ACTUALIZADO POR", ("Actualizado_Por",)),
 ]
+COLUMNAS_E = [
+    ("bl", "BL / GUÍA", ("BL", "Guía", "AWB", "BL / AWB")),
+    ("via", "VÍA", ()),
+    ("llegada", "FECHA LLEGADA A PUERTO", ("Fecha de llegada", "Llegada")),
+    ("decl", "DECLARACIÓN", ("Fecha declaración",)),
+    ("imp", "IMPUESTOS PAGADOS", ("Impuestos",)),
+    ("adic", "ADICIONALES PAGADOS", ("Adicionales",)),
+    ("alm", "FECHA EN ALMACÉN", ("Fecha almacén",)),
+    ("liq", "FECHA DE LIQUIDACIÓN", ("Liquidación",)),
+    ("coment", "COMENTARIOS", ("Comentario",)),
+]
 # Columnas del ARCHIVO de carga masiva: el Desglose, más los datos de la orden que puede traer.
 _EXTRA_ARCHIVO = [("prov", "PROVEEDOR", ("Suplidor", "Nombre del proveedor", "Proveedor/Centro suministrador")),
                   ("resp", "RESPONSABLE", ("Analista", "Analista de compras")),
                   ("emp", "EMPRESA", ())]
 COLUMNAS_ARCHIVO = COLUMNAS_D + _EXTRA_ARCHIVO
 
-CLAVES_FECHA = {"sol", "fdoc", "embarque", "eta"}
+CLAVES_FECHA = {"sol", "fdoc", "salfab", "consol", "embarque", "eta"}
 CLAVES_NUM = {"pedida", "desp"}
 ESCRIBIBLES_D = [k for k, _, _ in COLUMNAS_D if k not in ("doc", "pos", "pend")]
 # Lo llena Repuesto: si el Sheet ya tiene el dato, la carga masiva no lo pisa.
@@ -352,7 +368,7 @@ def _mensaje_error(e: Exception) -> str:
     return str(e)
 
 
-RESERVADAS = {"instrucciones", "ordenes", "listas"}   # pestañas que NO son de responsable (comparadas con _norm)
+RESERVADAS = {"instrucciones", "ordenes", "listas", "embarques"}   # pestañas que NO son de responsable (comparadas con _norm)
 
 
 def _nombres_responsables(valores_listas: list) -> list:
@@ -413,14 +429,16 @@ def _leer_valores(ss) -> dict:
     t_leg = titulos.get(_norm(PESTANA_DESGLOSE))
     candidatas = [t for n, t in titulos.items() if n not in RESERVADAS]
     if t_o is None:
-        return {"o": [], "t_o": None, "d": {}, "resp": {}, "sin_hoja": [], "hay_listas": t_l is not None}
+        return {"o": [], "t_o": None, "d": {}, "resp": {}, "sin_hoja": [], "hay_listas": t_l is not None, "e": []}
+    t_e = titulos.get(_norm(PESTANA_EMBARQUES))
     rangos = [_rango_a1(t_o, "Z", MAX_FILAS)] + ([_rango_a1(t_l, "J", 300)] if t_l else []) \
-        + [_rango_a1(t, "Z", MAX_FILAS) for t in candidatas]
+        + [_rango_a1(t, "AZ", MAX_FILAS) for t in candidatas] + ([_rango_a1(t_e, "Z", MAX_FILAS)] if t_e else [])
     params = {"valueRenderOption": "UNFORMATTED_VALUE", "dateTimeRenderOption": "SERIAL_NUMBER"}
     rv = _con_reintento(lambda: ss.values_batch_get(rangos, params=params)).get("valueRanges", [])
     vals = [(r.get("values", []) if r else []) for r in rv] + [[]] * (len(rangos) - len(rv))
     vo, resto = vals[0], vals[1:]
     vl = resto.pop(0) if t_l else []
+    ve = resto.pop() if t_e else []
     por_titulo = dict(zip(candidatas, resto))
     nombres = _nombres_responsables(vl)
     asignadas, sin_hoja = _asignar_hojas(candidatas, nombres)
@@ -430,7 +448,8 @@ def _leer_valores(ss) -> dict:
             d[t], resp[t] = por_titulo[t], asignadas[t]
     if t_leg:
         d[t_leg], resp[t_leg] = por_titulo.get(t_leg, []), None
-    return {"o": vo, "t_o": t_o, "d": d, "resp": resp, "sin_hoja": sin_hoja, "hay_listas": t_l is not None}
+    return {"o": vo, "t_o": t_o, "d": d, "resp": resp, "sin_hoja": sin_hoja, "hay_listas": t_l is not None,
+            "e": ve}
 
 
 @st.cache_data(ttl=TTL, show_spinner=False, refresh_mode="background")   # v5.43: ver calentador.py
@@ -495,7 +514,22 @@ def _registros(valores: list, defs: list, datos: list):
     return pos, filas, ultima
 
 
-def tablas(valores_o: list, hojas_d, resp_hojas: dict | None = None) -> dict:
+def _embarques(valores: list, avisos: list) -> list:
+    """Filas de «Embarques» con las fechas ya leídas en `f_<clave>`. Una que no se entiende se avisa."""
+    _, regs, _ = _registros(valores, COLUMNAS_E, ["bl"])
+    for r in regs:
+        r["bl"] = _texto(r.get("bl"))
+        for k in ("llegada", "decl", "imp", "adic", "alm", "liq"):
+            try:
+                r[f"f_{k}"] = _fecha(r.get(k))
+            except ValueError:
+                r[f"f_{k}"] = None
+                if not (k == "decl" and _norm(_texto(r.get(k))) in ("no aplica", "n/a", "na")):
+                    avisos.append(f"{PESTANA_EMBARQUES} fila {r['Fila']}: '{_texto(r.get(k))}' no es una fecha.")
+    return [r for r in regs if r["bl"]]
+
+
+def tablas(valores_o: list, hojas_d, resp_hojas: dict | None = None, valores_e: list | None = None) -> dict:
     """Todo lo que se sabe del Sheet, sin interpretar: posiciones de columnas, índices por llave y avisos
     de datos. Lo usan la vista (con datos cacheados) y la escritura (con datos en vivo).
     `hojas_d` = {título de pestaña: matriz}; `resp_hojas` = {título: responsable o None}. Una matriz suelta
@@ -571,7 +605,8 @@ def tablas(valores_o: list, hojas_d, resp_hojas: dict | None = None) -> dict:
             lineas.append(reg)
             hoja_de_doc.setdefault(doc, titulo)
     return {"pos_o": pos_o, "hojas": hojas, "ordenes": ordenes, "lineas": lineas, "idx_o": idx_o, "idx_d": idx_d,
-            "ultima_o": ult_o, "hoja_de_doc": hoja_de_doc, "avisos": avisos, "faltan_duro": faltan_duro}
+            "ultima_o": ult_o, "hoja_de_doc": hoja_de_doc, "avisos": avisos, "faltan_duro": faltan_duro,
+            "embarques": _embarques(valores_e or [], avisos)}
 
 
 # ---------------------------------------------------------------------------
@@ -602,10 +637,29 @@ def estatus_derivado(ests: list, total_lineas: int, parcial: bool = False) -> st
     return etiqueta
 
 
-def construir(t: dict, hoy: date) -> dict:
-    """Órdenes y líneas ABIERTAS, listas para mostrar. {'ordenes': DataFrame, 'lineas': DataFrame,
-    'cerradas': n, 'completas_abiertas': [docs], 'avisos': [...]}."""
+def derivado_flujo(tramos: list) -> str:
+    """Estatus de la ORDEN a partir de sus tramos abiertos: [(rango, estatus de la línea, es_saldo)]."""
+    if any(est == "BACKORDER" for _, est, _ in tramos):
+        return "Backorder"
+    rangos = {r for r, _, _ in tramos}
+    if rangos == {0}:
+        confirmadas = sum(1 for _, est, _ in tramos if est == "CONFIRMADA")
+        return "Confirmada" if confirmadas == len(tramos) else "Confirmada parcial" if confirmadas else "Colocada"
+    if 0 in rangos:
+        return "Despacho parcial"
+    if len(rangos) == 1:
+        return fr.ETIQUETAS[next(iter(rangos))]
+    return "En almacén" if min(rangos) >= fr.ALMACEN else "En camino"
+
+
+def construir(t: dict, hoy: date, cargas: dict | None = None) -> dict:
+    """`cargas` = índice por BL de la plataforma de Cargas (`flujo_repuesto.indice_cargas`)."""
+    # Órdenes y líneas ABIERTAS, listas para mostrar. {'ordenes': DataFrame, 'lineas': DataFrame,
+    # 'cerradas': n, 'completas_abiertas': [docs], 'avisos': [...]}.
     avisos = list(t["avisos"])
+    cargas = cargas or {}
+    embarques = fr.indice_embarques(t.get("embarques", []))
+    sin_bl: dict = {}
     por_doc: dict = {}
     for ln in t["lineas"]:
         por_doc.setdefault(ln["doc"], []).append(ln)
@@ -631,7 +685,7 @@ def construir(t: dict, hoy: date) -> dict:
             avisos.append(f"La orden {doc}: Órdenes dice responsable «{o['resp']}» pero sus líneas están en la "
                           f"pestaña {tabs[0]}; se usa {tabs[0]}.")
         abiertas = [ln for ln in todas if (ln.get("estatus") or "") not in CERRADOS_LINEA]
-        ests = [ln.get("estatus") or SIN_ESTATUS for ln in abiertas]
+        tramos, etas, infos = [], [], {}
         pend_u, parcial, backorder = 0.0, False, False
         for ln in abiertas:
             ped, desp = ln.get("pedida"), ln.get("desp")
@@ -655,18 +709,33 @@ def construir(t: dict, hoy: date) -> dict:
                               "pero ya se despachó todo.")
         if todas and not abiertas and o["est"] not in CERRADOS_ORDEN:
             completas_abiertas.append(doc)
+        for ln in abiertas:
+            info, perdidos = fr.info_de(ln.get("bl") or "", cargas, embarques)
+            for b in perdidos:
+                sin_bl.setdefault(b, doc)
+            rango = fr.rango_linea(ln, info)
+            est = ln.get("estatus") or ""
+            saldo = (ln.get("desp") or 0) > 0 and (ln.get("pend") or 0) > 0
+            if saldo:
+                tramos += [(rango, "" if est == "BACKORDER" else est, False), (0, est if est == "BACKORDER" else "", True)]
+                backorder = parcial = True
+            else:
+                tramos.append((rango, est, False))
+            eta = (info or {}).get("eta") or ln.get("eta")
+            if eta:
+                etas.append(eta)
+            infos[ln["pos"]] = (info, rango, eta)
         refs = [ln.get("fdoc") for ln in todas if ln.get("fdoc")] or [ln.get("sol") for ln in todas if ln.get("sol")]
         ref = o["fecha"] or (min(refs) if refs else None)
-        etas = [ln["eta"] for ln in abiertas if ln.get("eta")]
         facturas = sorted({ln["fact"] for ln in todas if ln.get("fact")})
         solicitantes = sorted({ln["solicitante"] for ln in todas if ln.get("solicitante")})
         clientes = sorted({ln["cliente"] for ln in todas if ln.get("cliente")})
         # Comentarios de las líneas abiertas (los mismos que ve el Desglose); la Vista general los junta aquí.
         coms = list(dict.fromkeys(ln["coment"] for ln in abiertas if ln.get("coment")))
         coms_txt = _resumen_comentarios(coms)
-        derivado = estatus_derivado(ests, len(todas), parcial)
+        derivado = "Sin líneas" if not todas else "Por cerrar" if not abiertas else derivado_flujo(tramos)
         haystack = _norm(" ".join([doc, o["prov"], resp, *facturas, *solicitantes, *clientes]
-                                  + [str(ln.get(k) or "") for ln in todas for k in ("mat", "matant", "nparte", "texto", "nosol")]))
+                                  + [str(ln.get(k) or "") for ln in todas for k in ("mat", "matant", "nparte", "texto", "nosol", "bl")]))
         filas_o.append({
             "Doc": doc, "Proveedor": o["prov"], "Responsable": resp or SIN_ASIGNAR, "Empresa": o["emp"],
             "EstatusOrden": o["est"], "Comentario": o["coment"], "ComentLineas": coms_txt, "Actualizado": o["fecha"], "Por": o["por"],
@@ -676,18 +745,22 @@ def construir(t: dict, hoy: date) -> dict:
                                                                       default=None),
             "Colocacion": min([ln["fdoc"] for ln in todas if ln.get("fdoc")], default=None),
             "SinSello": o["fecha"] is None, "Dias": (hoy - ref).days if ref else None,
-            "Backorder": backorder, "Camino": any(e in AVANZADOS for e in ests),
-            "SinDespachar": bool(abiertas) and not any(e in AVANZADOS for e in ests), "Haystack": haystack,
+            "Backorder": backorder, "Camino": any(0 < r < fr.ALMACEN for r, _, _ in tramos),
+            "SinDespachar": bool(abiertas) and not any(r for r, _, _ in tramos), "Haystack": haystack,
             "PorPestana": bool(tabs),
         })
         for ln in abiertas:
+            info, rango, eta = infos[ln["pos"]]
             filas_l.append({
                 "Doc": doc, "Pos": ln["pos"], "Material": ln.get("mat") or "", "MatAnt": ln.get("matant") or "",
                 "NParte": ln.get("nparte") or "",
                 "Texto": ln.get("texto") or "", "Pedida": ln.get("pedida"), "Desp": ln.get("desp"),
                 "Pend": ln.get("pend"), "Parcial": ln.get("parcial", False), "Solicitante": ln.get("solicitante") or "",
                 "Cliente": ln.get("cliente") or "", "Estatus": ln.get("estatus") or "", "Transp": ln.get("transp") or "",
-                "Embarque": ln.get("embarque"), "ETA": ln.get("eta"), "Puerto": ln.get("puerto") or "",
+                "BL": ln.get("bl") or "", "SalFab": ln.get("salfab"), "Consol": ln.get("consol"),
+                "Rango": rango, "Etapa": _etapa(rango, ln.get("estatus") or ""), "Pasos": fr.pasos_linea(ln, info),
+                "Pago": fr.pago_pendiente(info),
+                "Embarque": ln.get("embarque"), "ETA": eta, "ETASheet": ln.get("eta"), "Puerto": ln.get("puerto") or "",
                 "Almacen": ln.get("almacen") or "", "Coment": ln.get("coment") or "", "Factura": ln.get("fact") or "",
                 "Fila": ln["Fila"], "Responsable": resp or SIN_ASIGNAR, "Proveedor": o["prov"],
                 "Despacho": ln.get("estatus2") or "", "Hoja": ln["hoja"],
@@ -695,8 +768,11 @@ def construir(t: dict, hoy: date) -> dict:
     cols_o = ["Doc", "Proveedor", "Responsable", "Empresa", "EstatusOrden", "Comentario", "ComentLineas", "Actualizado", "Por", "FilaO",
               "Lineas", "Abiertas", "PendUnid", "Derivado", "ETA", "Facturas", "Solicitantes", "Recepcion",
               "Colocacion", "SinSello", "Dias", "Backorder", "Camino", "SinDespachar", "Haystack", "PorPestana"]
+    if sin_bl:
+        avisos.append("BL que no están en Cargas ni en la pestaña Embarques (revisa que estén bien escritos): "
+                      + ", ".join(f"{b} (orden {d})" for b, d in list(sin_bl.items())[:10]) + ("…" if len(sin_bl) > 10 else ""))
     cols_l = ["Doc", "Pos", "Material", "MatAnt", "NParte", "Texto", "Pedida", "Desp", "Pend", "Parcial", "Solicitante", "Cliente",
-              "Estatus", "Transp", "Embarque", "ETA", "Puerto", "Almacen", "Coment", "Factura", "Fila", "Responsable",
+              "Estatus", "Transp", "BL", "SalFab", "Consol", "Rango", "Etapa", "Pasos", "Pago", "Embarque", "ETA", "ETASheet", "Puerto", "Almacen", "Coment", "Factura", "Fila", "Responsable",
               "Proveedor", "Despacho", "Hoja"]
     df_o = pd.DataFrame(filas_o, columns=cols_o)
     df_l = pd.DataFrame(filas_l, columns=cols_l)
@@ -1186,7 +1262,7 @@ def plantilla_excel() -> bytes:
         "La carga nunca borra: una celda vacía no vacía la del Sheet, y lo que Repuesto ya llenó no se pisa.",
         "PROVEEDOR y EMPRESA son opcionales y solo se usan para órdenes nuevas o con esos datos vacíos.",
         "Las dos columnas ESTATUS: la 1.ª es el estatus de la línea; la 2.ª es informativa (DESPACHADO / COMPLETA / "
-        "PARCIAL). ALMACÉN = transportista; ALMACÉN NUESTRO = almacén de Antillana.",
+        "PARCIAL). ALMACÉN = consolidador o courier; ALMACÉN NUESTRO = almacén de Antillana.",
     ], start=1):
         ins.cell(i, 1, t)
     ins.column_dimensions["A"].width = 120
@@ -1250,68 +1326,68 @@ def _cierre_filtros(prefijo: str, valores: dict):
     tb.pie_filtros(valores)
 
 
-ETAPAS = [("COLOCADA", "Colocada"), ("CONFIRMADA", "Confirmada"), ("DESPACHADO", "Despachada"),
-          ("EN TRÁNSITO", "En tránsito"), ("EN PUERTO", "En puerto"), ("COMPLETO", "Recibida")]
+def _etapa(rango: int, est: str) -> str:
+    """Cómo se llama la etapa de una línea. Sin avance, se dice si el proveedor la confirmó o la tiene en espera."""
+    if est == "BACKORDER" and rango == 0:
+        return "Backorder"
+    if est == "CONFIRMADA" and rango == 0:
+        return "Confirmada"
+    return fr.ETIQUETAS[rango]
 
 
-def _rango_etapa(est: str) -> int:
-    """Posición de un estatus de línea en el recorrido. BACKORDER = confirmada pero en espera del proveedor;
-    sin estatus = -1."""
-    if est == "BACKORDER":
-        return 1
-    for i, (k, _) in enumerate(ETAPAS):
-        if k == est:
-            return i
-    return -1
-
-
-_ICONO_ETAPA = ("documento", "listo", "camion", "barco", "grua", "almacen")
-_COLOR_ETAPA = ("tb-gris", "tb-gris", "tb-azul", "tb-azul", "tb-verde", "tb-verde")
-
-
-def _mini(rango: int, backorder: bool = False) -> str:
-    """La ruta en pequeño: verde hasta la etapa `rango`; ámbar si ahí espera al proveedor; -1 = todo gris."""
-    return tz.html_mini([(n, "amb" if i == rango and backorder else "ok" if i <= rango else "no", "", "")
-                         for i, (_, n) in enumerate(ETAPAS)])
-
-
-def _estatus_linea(est: str) -> tuple:
-    """(texto, clase de color) del estatus de una línea."""
-    if est == "BACKORDER":
-        return "Backorder", "tb-ambar"
-    r = _rango_etapa(est)
-    return (ETAPAS[r][1], _COLOR_ETAPA[r]) if r >= 0 else (_etq(est), "tb-gris")
+def _color(texto: str) -> str:
+    """Color de un estatus de línea o de orden."""
+    if texto in ("Backorder", "Saldo pendiente") or "parcial" in texto:
+        return "tb-ambar"
+    if texto in ("En almacén", "Liquidada"):
+        return "tb-verde"
+    if texto in ("Colocada", "Confirmada", "Sin líneas", "Por cerrar"):
+        return "tb-gris"
+    return "tb-azul"
 
 
 def _estatus_orden(o) -> str:
-    """Clase de color del estatus derivado de una orden."""
-    if o.Derivado == "Backorder" or "parcial" in o.Derivado:
-        return "tb-ambar"
-    if o.Derivado == "En camino":
-        return "tb-azul"
-    r = next((i for i, (_, n) in enumerate(ETAPAS) if o.Derivado in (n, _etq(ETAPAS[i][0]))), -1)
-    return _COLOR_ETAPA[r] if r >= 0 else "tb-gris"
+    return _color(o.Derivado)
 
 
-def _mini_orden(ests: list) -> str:
-    """La ruta de una orden llega hasta su línea más atrasada."""
-    rangos = [_rango_etapa(e) for e in ests]
-    menor = min(rangos) if rangos else -1
-    return _mini(menor, any(e == "BACKORDER" for e, r in zip(ests, rangos) if r == menor))
+def _tramos(r) -> list:
+    """Una línea despachada en parte se dibuja en dos: lo enviado, con su recorrido, y el saldo, que sigue
+    colocado. [(es_saldo, pasos, etapa)]"""
+    if not ((r.Desp or 0) > 0 and (r.Pend or 0) > 0):
+        return [(False, r.Pasos, r.Etapa)]
+    saldo = fr.pasos_linea({"fdoc": r.Pasos[0][1]}, None)
+    saldo[0] = r.Pasos[0]
+    return [(False, r.Pasos, _etapa(r.Rango, "")), (True, saldo, "Backorder" if r.Estatus == "BACKORDER" else "Saldo pendiente")]
 
 
-def _ruta_orden(o, ests: list) -> str:
-    """Recorrido de la orden con lo que el Sheet sabe HOY: cuántas líneas hay en cada etapa. Verde = todas la pasaron."""
-    rangos = [_rango_etapa(e) for e in ests]
+def _mini_orden(lineas: pd.DataFrame) -> str:
+    """La ruta de una orden llega hasta su tramo más atrasado."""
+    tramos = [(pasos, etapa) for r in lineas.itertuples() for _, pasos, etapa in _tramos(r)]
+    if not tramos:
+        return fr.mini([(n, "", "no", "") for n in fr.NOMBRES])
+    return fr.mini(min(tramos, key=lambda x: sum(1 for p in x[0] if p[2] == "ok"))[0])
+
+
+def _ruta_orden(o, lineas: pd.DataFrame) -> str:
+    """Recorrido de la orden: cuántas líneas están en cada paso. Verde = todas lo pasaron."""
+    tramos = [(pasos, 0 if saldo else r.Rango) for r in lineas.itertuples() for saldo, pasos, _ in _tramos(r)]
+    rangos = [r for _, r in tramos]
     cerradas = max(int(o.Lineas) - int(o.Abiertas), 0)
-    menor = min(rangos) if rangos else len(ETAPAS) - 1
+    espera = int((lineas["Estatus"] == "BACKORDER").sum()) if len(lineas) else 0
     pasos = []
-    for i, (clave, nombre) in enumerate(ETAPAS):
-        aqui = cerradas if clave == "COMPLETO" else rangos.count(i)
-        en_espera = sum(1 for e in ests if e == "BACKORDER") if i == 1 else 0
-        texto = "" if not aqui else _lineas_txt(aqui) if not en_espera else "Backorder, " + _lineas_txt(aqui) if en_espera == aqui \
-            else f"{_lineas_txt(aqui)}, {en_espera} en backorder"
-        pasos.append((nombre, texto, "amb" if en_espera else "pend" if aqui else "ok" if menor > i else "no", _ICONO_ETAPA[i]))
+    for i, nombre in enumerate(fr.NOMBRES):
+        aqui = sum(1 for r in rangos if r == i) if i not in (6, 7) else 0
+        if i in (6, 7):                                     # pagos: se cuenta lo que falta, no dónde está
+            faltan = sum(1 for p, r in tramos if r >= fr.PUERTO and p[i][2] in ("falta", "amb"))
+            estado = "amb" if faltan else "ok" if tramos and all(p[i][2] == "ok" for p, _ in tramos) else "no"
+            texto = f"{_lineas_txt(faltan)} por pagar" if faltan else ""
+        else:
+            aqui += cerradas if nombre == "Almacén" else 0
+            texto = "" if not aqui else _lineas_txt(aqui)
+            estado = "pend" if aqui else "ok" if tramos and all(p[i][2] == "ok" for p, _ in tramos) else "no"
+            if i == 0 and espera and aqui:
+                estado, texto = "amb", f"{_lineas_txt(aqui)}, {espera} en backorder"
+        pasos.append((nombre, texto, estado, fr.ICONOS_PASO[i]))
     return tz.html_ruta_libre(pasos)
 
 
@@ -1331,31 +1407,39 @@ def _falta(r) -> str:
 
 
 def _lista_lineas(lineas: pd.DataFrame) -> str:
-    """Las líneas abiertas de una orden, dentro de su fila. Lo demás de cada línea está en Desglose. Solo salen las
-    columnas que dicen algo que la fila de la orden no dice ya: el estatus, si no es el mismo en todas; despachada y
-    pendiente, si algo se despachó o espera al proveedor; transportista y ETA, si alguna línea los trae."""
+    """Las líneas abiertas de una orden, dentro de su fila. Lo demás de cada línea (y su recorrido completo) está en
+    Desglose. Solo salen las columnas que dicen algo que la fila de la orden no dice ya: la etapa, si no es la misma en
+    todas o falta un pago; despachada y pendiente, si algo se despachó o espera al proveedor; consolidador, BL y ETA,
+    si alguna línea los trae."""
     if not len(lineas):
         return ""
-    con_estatus = lineas["Estatus"].nunique() > 1
+    tramos = [(r, _tramos(r)) for r in lineas.itertuples()]
+    con_etapa = len({etapa for _, ts in tramos for _, _, etapa in ts}) > 1 or any(lineas["Pago"])
     con_avance = bool((lineas["Desp"].fillna(0) > 0).any() or (lineas["Estatus"] == "BACKORDER").any())
-    con_transp, con_eta = any(lineas["Transp"]), any(_hay(x) for x in lineas["ETA"])
+    con_bl, con_eta = any(lineas["Transp"]) or any(lineas["BL"]), any(_hay(x) for x in lineas["ETA"])
     columnas = [("Material", "minmax(0,1.8fr)", True), ("Pedida", "minmax(4rem,.6fr)", True), ("Despachada", "minmax(5.4rem,.7fr)", con_avance),
-                ("Pendiente", "minmax(5rem,.7fr)", con_avance), ("Estatus", "minmax(0,1fr)", con_estatus),
-                ("Transportista", "minmax(0,1fr)", con_transp), ("ETA", "minmax(0,.9fr)", con_eta)]
+                ("Pendiente", "minmax(5rem,.7fr)", con_avance), ("Etapa", "minmax(0,1.1fr)", con_etapa),
+                ("Consolidador y BL", "minmax(0,1.1fr)", con_bl), ("ETA", "minmax(0,.9fr)", con_eta)]
     visibles = [(n, ancho) for n, ancho, si in columnas if si]
     filas = []
-    for r in lineas.head(MAX_LINEAS_FILA).itertuples():
-        texto, clase = _estatus_linea(r.Estatus)
-        celda = {
-            "Material": f'<span><b>{_esc(r.Texto or r.Material)}</b><small>{_esc(r.Material)}</small></span>',
-            "Pedida": f'<span class="{"solo-pc" if con_avance else "der"} tb-n">{_cant(r.Pedida)}<span class="tx"> pedidas</span></span>',
-            "Despachada": f'<span class="solo-pc tb-n">{_cant(r.Desp)}</span>',
-            "Pendiente": f'<span class="der tb-n {_falta(r)}">{_cant(r.Pend)}<span class="tx"> de {_cant(r.Pedida)} pendientes</span></span>',
-            "Estatus": f'<span class="{clase}">{_esc(texto)}</span>',
-            "Transportista": f'<span class="solo-pc">{_esc(r.Transp)}</span>',
-            "ETA": f'<span class="{"der" if con_estatus else ""} tb-n{"" if _hay(r.ETA) else " solo-pc"}">'
-                   f'{"<span class=tx>ETA </span>" + _fd(r.ETA) if _hay(r.ETA) else ""}</span>'}
-        filas.append('<div class="r">' + "".join(celda[n] for n, _ in visibles) + "</div>")
+    for r, ts in tramos[:MAX_LINEAS_FILA]:
+        partida = len(ts) > 1
+        for saldo, _, etapa in ts:
+            pedida, desp = ("", "") if saldo else (_cant(r.Pedida), _cant(r.Desp))
+            pend = "—" if partida and not saldo else _cant(r.Pend)
+            donde = "" if saldo else _esc(r.Transp) + (f"<small>{_esc(r.BL)}</small>" if r.BL else "")
+            pago = f'<small class="tb-ambar">{r.Pago}</small>' if r.Pago and not saldo else ""
+            eta = "" if saldo or not _hay(r.ETA) else "<span class=tx>ETA </span>" + _fd(r.ETA)
+            celda = {
+                "Material": f'<span><b>{_esc(r.Texto or r.Material)}</b><small>{_esc("saldo por despachar" if saldo else r.Material)}</small></span>',
+                "Pedida": f'<span class="{"solo-pc" if con_avance else "der"} tb-n">{pedida}<span class="tx"> pedidas</span></span>',
+                "Despachada": f'<span class="solo-pc tb-n">{desp}</span>',
+                "Pendiente": f'<span class="der tb-n {"" if partida and not saldo else _falta(r)}">{pend}'
+                             f'<span class="tx">{"" if pend == "—" else f" de {_cant(r.Pedida)} pendientes"}</span></span>',
+                "Etapa": f'<span class="{_color(etapa)}">{_esc(etapa)}{pago}</span>',
+                "Consolidador y BL": f'<span class="solo-pc">{donde}</span>',
+                "ETA": f'<span class="{"der" if con_etapa else ""} tb-n{"" if eta else " solo-pc"}">{eta}</span>'}
+            filas.append('<div class="r">' + "".join(celda[n] for n, _ in visibles) + "</div>")
     resto = len(lineas) - MAX_LINEAS_FILA
     return (f'<div class="tb-li L{" corta" if len(visibles) < 4 else ""}" style="--c:{" ".join(a for _, a in visibles)}"><div class="r cab">'
             + "".join(f"<span>{n}</span>" for n, _ in visibles) + "</div>" + "".join(filas) + "</div>"
@@ -1368,7 +1452,8 @@ def _texto_eta(lineas: pd.DataFrame) -> str:
     n = len(lineas)
     etas = [x for x in lineas["ETA"] if _hay(x)] if n else []
     if not etas:
-        return "sin fecha" if n and lineas["Estatus"].isin(sorted(AVANZADOS)).any() else ""
+        salio = lineas["Estatus"].isin(sorted(AVANZADOS)) | (lineas.get("Rango", pd.Series(0, index=lineas.index)) > 0)
+        return "sin fecha" if n and salio.any() else ""
     menor, mayor = min(etas), max(etas)
     return (_fd(menor) if menor == mayor else f"{_fd(menor)} a {_fd(mayor)}") + (f" ({len(etas)} de {n})" if len(etas) < n else "")
 
@@ -1389,18 +1474,17 @@ def _detalle_orden(o, lineas: pd.DataFrame) -> str:
     nota = _comentarios(o)
     if cerradas > 0:
         nota += f'<div class="tb-nota">{_lineas_txt(cerradas)} {"completa o cancelada no se muestra" if cerradas == 1 else "completas o canceladas no se muestran"}.</div>'
-    return f'<div class="tb-det">{_ruta_orden(o, list(lineas["Estatus"]))}{_lista_lineas(lineas)}{datos}{nota}</div>'
+    return f'<div class="tb-det">{_ruta_orden(o, lineas)}{_lista_lineas(lineas)}{datos}{nota}</div>'
 
 
 def _html_orden(o, lineas: pd.DataFrame, abierta: bool = False) -> str:
     """Una orden como fila de la Vista general."""
-    ests = list(lineas["Estatus"])
     estatus = f'<span class="{_estatus_orden(o)}">{_esc(o.Derivado)}</span>'
     doc, prov, emp = _esc(o.Doc), _esc(o.Proveedor or "sin proveedor"), _esc(o.Empresa)
     return tb.html_fila(
         "tb-gO",
         [f'<b class="tb-n">{doc}</b><small>{_esc(o.Facturas)}</small>', f'<b>{prov}</b><small class="tb-cq">{emp}</small>',
-         (emp, "tb-dq"), _esc(o.Responsable), _mini_orden(ests), estatus, (_fd(o.ETA), "tb-n")],
+         (emp, "tb-dq"), _esc(o.Responsable), _mini_orden(lineas), estatus, (_fd(o.ETA), "tb-n")],
         [(f'<b class="tb-n">{doc}</b>', estatus),
          (f"<b>{prov}</b>", f'<span class="tb-gris">ETA {_fd(o.ETA)}</span>' if _hay(o.ETA) else ""),
          (f'<span class="tb-gris">{_esc(o.Responsable)}</span>', "")],
@@ -1419,7 +1503,7 @@ def _contenedores(prefijo: str, v: pd.DataFrame) -> pd.DataFrame:
     pieza = lambda i, t, n, p, c: dict(id=i, titulo=t, valor=n, pie=p, color=c, activo=i == activo)   # noqa: E731
     tocado = tb.contenedores(prefijo, [
         dict(id="todas", titulo="Abiertas", valor=k["abiertas"], pie="orden" if k["abiertas"] == 1 else "órdenes", color="marino"),
-        pieza("SinDespachar", "Sin despachar", k["sin_despachar"], "órdenes" if k["sin_despachar"] != 1 else "orden", "azul"),
+        pieza("SinDespachar", "Sin despachar", k["sin_despachar"], "orden" if k["sin_despachar"] == 1 else "órdenes", "azul"),
         pieza("Backorder", "Backorder o parcial", k["backorder"], "con línea en espera", "ambar"),
         pieza("Camino", "En camino", k["camino"], "despachadas", "teal"),
         pieza("viejas", "Sin actualizar", k["viejas"], f"más de {DIAS_SIN_ACTUALIZAR} días", "rojo")])
@@ -1545,7 +1629,7 @@ def _vista_responsable(d: dict, usuario: str, rol: str) -> None:
                 if sub.empty:
                     continue
                 suyas = l[l["Doc"].isin(sub["Doc"])]
-                st.download_button("Descargar sus líneas", _csv(suyas.drop(columns=["Responsable"])), f"pendientes_{_slug(nombre)}.csv",
+                st.download_button("Descargar sus líneas", _csv(suyas.drop(columns=["Responsable", "Pasos", "Rango", "ETASheet"])), f"pendientes_{_slug(nombre)}.csv",
                                    "text/csv", key=f"oc_r_csv_{_slug(nombre)}", type="tertiary")
 
 
@@ -1556,19 +1640,21 @@ def _columnas_desglose(v: pd.DataFrame, una_orden: bool) -> list:
     todas = [("Posición" if una_orden else "Orden", "minmax(7rem,.95fr)", "6.2rem", True), ("Material", "minmax(0,.9fr)", None, True),
              ("Descripción", "minmax(0,1.6fr)", "minmax(0,1.8fr)", True), ("Pedida", "minmax(4.6rem,.5fr)", "minmax(3.4rem,.5fr)", True),
              ("Despachada", "6rem", "5.2rem", avance), ("Pendiente", "5.4rem", "4.6rem", avance),
-             ("Estatus", "minmax(0,1fr)", "minmax(5.6rem,1fr)", True), ("ETA", "minmax(0,.9fr)", "5.6rem", any(_hay(x) for x in v["ETA"]))]
+             ("Etapa", "minmax(0,1fr)", "minmax(5.6rem,1fr)", True), ("ETA", "minmax(0,.9fr)", "5.6rem", any(_hay(x) for x in v["ETA"]))]
     return [(n, a, m) for n, a, m, si in todas if si]
 
 
 def _html_linea(r, una_orden: bool = False, columnas: tuple = ("Despachada", "Pendiente", "ETA")) -> str:
-    """Una línea de orden como fila de Desglose, con todo lo que trae el Sheet al abrirla. `una_orden`: el filtro ya
-    dice de cuál es, así que manda la posición."""
-    texto, clase = _estatus_linea(r.Estatus)
-    estatus = f'<span class="{clase}">{_esc(texto)}</span>'
+    """Una línea de orden como fila de Desglose; al abrirla, su recorrido y todo lo que trae el Sheet. `una_orden`: el
+    filtro ya dice de cuál es, así que manda la posición."""
+    tramos = _tramos(r)
+    texto = tramos[0][2] if len(tramos) == 1 else "Despacho parcial"
+    estatus = f'<span class="{_color(texto)}">{_esc(texto)}</span>'
     datos = tb.datos_fila([
         ("Material", r.Material, True), ("Material antiguo", r.MatAnt), ("Proveedor", r.Proveedor),
         ("Responsable", r.Responsable), ("Cliente", r.Cliente), ("Factura", r.Factura),
-        ("Transportista", r.Transp), ("Embarque", _fd(r.Embarque)), ("Puerto", r.Puerto), ("Almacén", r.Almacen),
+        ("Consolidador", r.Transp), ("BL / guía", r.BL), ("Salida de fábrica", _fd(r.SalFab)),
+        ("En consolidador", _fd(r.Consol)), ("Embarque", _fd(r.Embarque)), ("Puerto", r.Puerto), ("Almacén", r.Almacen),
         ("Despacho", _etq(r.Despacho) if r.Despacho else "")], amplia=True)
     nota = f'<div class="tb-nota">Comentario: <b>{_esc(r.Coment)}</b></div>' if r.Coment else ""
     pendientes = f"{_cant(r.Pend)} de {_cant(r.Pedida)} pendientes" if "Pendiente" in columnas else f"{_cant(r.Pedida)} pedidas"
@@ -1583,7 +1669,7 @@ def _html_linea(r, una_orden: bool = False, columnas: tuple = ("Despachada", "Pe
          (f'<span class="tb-gris tb-n">{"Posición" if una_orden else _esc(r.Doc) + ", posición"} {_esc(r.Pos)}</span>',
           f'<span class="{_falta(r) or "tb-gris"}">{pendientes}</span>'),
          (f'<span class="tb-gris">ETA {_fd(r.ETA)}</span>' if _hay(r.ETA) else "", "")],
-        f'<div class="tb-det">{datos}{nota}<div style="height:.8rem"></div></div>')
+        f'<div class="tb-det">{tz.html_ruta_libre(r.Pasos)}{datos}{nota}<div style="height:.8rem"></div></div>')
 
 
 def _vista_desglose(d: dict, usuario: str, rol: str) -> None:
@@ -1596,9 +1682,8 @@ def _vista_desglose(d: dict, usuario: str, rol: str) -> None:
         r = _filtro("Responsable", ["Todos"] + sorted(l["Responsable"].unique()), "oc_d_resp", usuario if rol == "compras" else "Todos")
         docs_r = sorted(l["Doc"].unique() if r == "Todos" else l.loc[l["Responsable"] == r, "Doc"].unique())
         dc = _filtro("Orden", ["Todas"] + docs_r, "oc_d_doc", "Todas")
-        es = _filtro("Estatus", ["Todos"] + [e for e in ESTATUS_LINEA if e in set(l["Estatus"])]
-                     + (["SIN ESTATUS"] if (l["Estatus"] == "").any() else []), "oc_d_est")
-        tr = _filtro("Transportista", ["Todos"] + sorted({x for x in l["Transp"] if x}), "oc_d_tr")
+        es = _filtro("Etapa", ["Todos"] + list(dict.fromkeys(l.sort_values("Rango")["Etapa"])), "oc_d_est")
+        tr = _filtro("Consolidador", ["Todos"] + sorted({x for x in l["Transp"] if x}), "oc_d_tr")
         _cierre_filtros("oc_d", {"oc_d_q": "", "oc_d_resp": "Todos", "oc_d_doc": "Todas", "oc_d_est": "Todos", "oc_d_tr": "Todos"})
     v = l
     if r != "Todos":
@@ -1606,13 +1691,13 @@ def _vista_desglose(d: dict, usuario: str, rol: str) -> None:
     if dc != "Todas":
         v = v[v["Doc"] == dc]
     if es != "Todos":
-        v = v[v["Estatus"] == ("" if es == "SIN ESTATUS" else es)]
+        v = v[v["Etapa"] == es]
     if tr != "Todos":
         v = v[v["Transp"] == tr]
     if q.strip():
         n = _norm(q)
         v = v[v.apply(lambda x: n in _norm(" ".join(str(x[c]) for c in
-                                                    ("Doc", "Material", "MatAnt", "NParte", "Texto", "Cliente", "Solicitante", "Factura"))), axis=1)]
+                                                    ("Doc", "Material", "MatAnt", "NParte", "Texto", "Cliente", "Solicitante", "Factura", "BL"))), axis=1)]
     pend, docs = v["Pend"].fillna(0), v["Doc"].nunique()
     solo_pend = st.session_state.get("oc_d_cont", "") == "pendientes"
     tocado = tb.contenedores("oc_d", [
@@ -1636,7 +1721,7 @@ def _vista_desglose(d: dict, usuario: str, rol: str) -> None:
                        else '<div class="tb-vacio">Ninguna línea coincide con este filtro.</div>'), unsafe_allow_html=True)
     with st.container(key="tblnk_oc_d", horizontal=True):
         tb.ver_mas("oc_d", len(v), n)
-        st.download_button("Descargar CSV", _csv(v.drop(columns=["Responsable", "Proveedor"])), "desglose_ordenes.csv", "text/csv", key="oc_d_csv")
+        st.download_button("Descargar CSV", _csv(v.drop(columns=["Responsable", "Proveedor", "Pasos", "Rango", "ETASheet"])), "desglose_ordenes.csv", "text/csv", key="oc_d_csv")
 
 
 # ------------------------------- carga y edición ------------------------------
@@ -1713,8 +1798,8 @@ def _form_editar(d: dict, doc: str, pre: str = "") -> None:
     ord_ = o[o["Doc"] == doc].iloc[0]
     lin = l[l["Doc"] == doc].reset_index(drop=True)
     firma = hashlib.md5(repr((ord_.Proveedor, ord_.Responsable, ord_.Empresa, ord_.EstatusOrden, ord_.Comentario,
-                              lin[["Pos", "Desp", "Estatus", "Despacho", "Transp", "Embarque", "ETA", "Puerto", "Almacen",
-                                   "Coment"]].astype(str).values.tolist())).encode()).hexdigest()[:8]
+                              lin[["Pos", "Desp", "Estatus", "Despacho", "Transp", "SalFab", "Consol", "Embarque", "BL",
+                                   "ETASheet", "Puerto", "Almacen", "Coment"]].astype(str).values.tolist())).encode()).hexdigest()[:8]
     resp_actual = "" if ord_.Responsable == SIN_ASIGNAR else ord_.Responsable
     with st.form(f"oc_form{pre}_{_slug(doc)}_{firma}", border=not pre):
         c1, c2, c3, c4 = st.columns(4)
@@ -1730,11 +1815,21 @@ def _form_editar(d: dict, doc: str, pre: str = "") -> None:
                            help="COMPLETA o CANCELADA: la orden y sus líneas dejan de verse en la plataforma.")
         coment = st.text_area("Comentario para Taller", ord_.Comentario, height=80)
         st.caption("Líneas (la cantidad pedida no se edita aquí). Un estatus COMPLETO o CANCELADO oculta esa línea.")
+        st.caption("Para un mismo embarque: marca las líneas en «Sel.» (o «Todas»), llena aquí abajo lo que aplique y "
+                   "guarda. Lo que dejes vacío no cambia.")
+        m1, m2, m3, m4, m5 = st.columns(5)
+        lote = {"transp": m1.text_input("Consolidador", key=f"oc_lc{pre}_{_slug(doc)}_{firma}").strip().upper() or None,
+                "salfab": m2.date_input("Salió de fábrica", None, format="DD/MM/YYYY", key=f"oc_lf{pre}_{_slug(doc)}_{firma}"),
+                "consol": m3.date_input("Llegó al consolidador", None, format="DD/MM/YYYY", key=f"oc_ln{pre}_{_slug(doc)}_{firma}"),
+                "embarque": m4.date_input("Embarque", None, format="DD/MM/YYYY", key=f"oc_le{pre}_{_slug(doc)}_{firma}"),
+                "bl": m5.text_input("BL / guía", key=f"oc_lb{pre}_{_slug(doc)}_{firma}").strip() or None}
+        todas = st.checkbox("Todas las líneas", key=f"oc_lt{pre}_{_slug(doc)}_{firma}")
         base = pd.DataFrame({
-            "Pos": lin["Pos"], "Descripción": lin["Texto"], "Pedida": lin["Pedida"], "Despachada": lin["Desp"],
+            "Sel.": False, "Pos": lin["Pos"], "Descripción": lin["Texto"], "Pedida": lin["Pedida"], "Despachada": lin["Desp"],
             "Estatus": lin["Estatus"].replace("", None), "Despacho": lin["Despacho"].replace("", None),
             "Transportista": lin["Transp"].replace("", None),
-            "Embarque": lin["Embarque"], "ETA": lin["ETA"], "Puerto": lin["Puerto"].replace("", None),
+            "Salió de fábrica": lin["SalFab"], "En consolidador": lin["Consol"], "Embarque": lin["Embarque"],
+            "BL / guía": lin["BL"].replace("", None), "ETA": lin["ETASheet"], "Puerto": lin["Puerto"].replace("", None),
             "Almacén": lin["Almacen"].replace("", None), "Comentario": lin["Coment"].replace("", None)})
         editado = st.data_editor(
             base, hide_index=True, width="stretch", key=f"oc_ed{pre}_{_slug(doc)}_{firma}",
@@ -1744,6 +1839,9 @@ def _form_editar(d: dict, doc: str, pre: str = "") -> None:
                 "Estatus": st.column_config.SelectboxColumn(options=ESTATUS_LINEA),
                 "Despacho": st.column_config.SelectboxColumn(options=ESTATUS_DESPACHO,
                                                              help="2.º ESTATUS del Sheet: informativo."),
+                "Transportista": st.column_config.TextColumn("Consolidador"),
+                "Salió de fábrica": st.column_config.DateColumn(format="DD/MM/YYYY"),
+                "En consolidador": st.column_config.DateColumn(format="DD/MM/YYYY"),
                 "Embarque": st.column_config.DateColumn(format="DD/MM/YYYY"),
                 "ETA": st.column_config.DateColumn(format="DD/MM/YYYY")})
         guardar = st.form_submit_button("Guardar cambios", type="primary")
@@ -1755,8 +1853,13 @@ def _form_editar(d: dict, doc: str, pre: str = "") -> None:
                "est": ord_.EstatusOrden, "coment": ord_.Comentario or None}
     cam_o = {k: (antes_o[k], nuevos_o[k]) for k in nuevos_o if _comparable(k, nuevos_o[k], True) != _comparable(k, antes_o[k], True)}
     mapa = {"Despachada": "desp", "Estatus": "estatus", "Despacho": "estatus2", "Transportista": "transp", "Embarque": "embarque", "ETA": "eta",
+            "Salió de fábrica": "salfab", "En consolidador": "consol", "BL / guía": "bl",
             "Puerto": "puerto", "Almacén": "almacen", "Comentario": "coment"}
     cam_l = {}
+    lote = {k: v for k, v in lote.items() if v is not None}
+    if lote and not todas and not editado["Sel."].any():
+        st.error("Llenaste datos del embarque pero no marcaste líneas. Marca «Sel.» o «Todas las líneas».")
+        return
     for i in range(len(base)):
         pos = base.loc[i, "Pos"]
         cam = {}
@@ -1765,6 +1868,8 @@ def _form_editar(d: dict, doc: str, pre: str = "") -> None:
             a, n = _comparable(k, a if not pd.isna(a) else None), _comparable(k, n if not pd.isna(n) else None)
             if k == "transp" and isinstance(n, str):
                 n = n.upper()
+            if (todas or bool(editado.loc[i, "Sel."])) and k in lote:
+                n = lote[k]
             if a != n:
                 cam[k] = (a, n)
         if cam:
@@ -1784,6 +1889,21 @@ def _vista_cargar(d: dict, t: dict, usuario: str, rol: str) -> None:
     _ui_carga_masiva(d, t, usuario, rol)
     st.divider()
     _ui_editar(d, usuario)
+
+
+def _cargas(t: dict) -> tuple:
+    """({clave_bl: info} de la plataforma de Cargas, aviso). Solo se cruza si alguna línea trae BL."""
+    bls = [b for ln in t["lineas"] if ln.get("bl") for b in [ln["bl"], *fr.partir_bl(ln["bl"])]]
+    if not bls:
+        return {}, ""
+    try:
+        principal = sio.cargar_todo()
+        if principal.get("error"):
+            return {}, "No se pudo leer el flujo de Cargas: puerto, declaración y pagos pueden verse incompletos."
+        cargos, aviso = tz.leer_cargos(principal, bls)
+        return fr.indice_cargas(principal, cargos), aviso
+    except Exception:  # noqa: BLE001 - la sección sigue con lo que hay en el Sheet de órdenes
+        return {}, "No se pudo leer el flujo de Cargas: puerto, declaración y pagos pueden verse incompletos."
 
 
 def _aislar(fn, *a) -> None:
@@ -1806,13 +1926,16 @@ def panel_ordenes(rol: str, token: str = "") -> None:
                    + f". La pestaña de órdenes debe llamarse «{PESTANA_ORDENES}»; cada responsable de la columna "
                      f"RESPONSABLE de «{PESTANA_LISTAS}» debe tener una pestaña con su nombre.")
         return
-    t = tablas(datos["o"], datos["d"], datos["resp"])
+    t = tablas(datos["o"], datos["d"], datos["resp"], datos.get("e"))
     if t["faltan_duro"]:
         st.error("Faltan columnas en el Sheet de órdenes: " + ", ".join(t["faltan_duro"]))
         return
     usuario = sio.usuario_actual()
     puede = rol in ROLES_ESCRITURA
-    d = construir(t, hoy_rd())
+    cargas, aviso_cargas = _cargas(t)
+    if aviso_cargas:
+        st.warning(aviso_cargas)
+    d = construir(t, hoy_rd(), cargas)
     d["equipo"] = [n for n in datos["resp"].values() if n]   # todos los de Listas con pestaña, tengan o no órdenes
     nombres = ["Vista general", "Por responsable", "Desglose"] + (["Cargar y actualizar"] if puede else [])
     with st.container(key="tbtabs_ordenes"):

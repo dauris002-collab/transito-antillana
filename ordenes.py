@@ -1372,36 +1372,35 @@ def _dias_html(dias, sin_sello: bool = False) -> str:
 
 
 def _tabla_ordenes(df: pd.DataFrame) -> str:
-    cab = ["No. Orden", "Proveedor", "Factura", "Recepción", "Colocación", "Estatus", "Responsable", "Empresa", "ETA",
-           "Actualizado", "Líneas", "Comentarios"]
+    cab = ["No. Orden", "Proveedor", "Factura", "Colocación", "Estatus", "Responsable", "Empresa", "ETA",
+           "Actualizado", "Comentarios"]
     filas = []
     for r in df.head(MAX_FILAS_TABLA).itertuples():
         filas.append(
             "<tr>" + f'<td class="oc">{_esc(r.Doc)}</td>' + _celda(r.Proveedor) + _celda(r.Facturas)
-            + _celda(_fd(r.Recepcion) if r.Recepcion else "") + _celda(_fd(r.Colocacion) if r.Colocacion else "")
+            + _celda(_fd(r.Colocacion) if r.Colocacion else "")
             + f"<td>{_chip_derivado(r.Derivado)}</td>" + _celda(r.Responsable)
             + f"<td>{_chip_emp(r.Empresa)}</td>" + _celda(_fd(r.ETA) if r.ETA else "")
             + f"<td>{_dias_html(r.Dias, r.SinSello)}</td>"
-            + f'<td class="c">{r.Abiertas}/{r.Lineas}</td>'
             + _celda(" · ".join(x for x in (r.Comentario, r.ComentLineas) if x), "s") + "</tr>")
     return ('<div class="oc-wrap"><table class="oc-t"><thead><tr>' + "".join(f"<th>{c}</th>" for c in cab)
             + "</tr></thead><tbody>" + "".join(filas) + "</tbody></table></div>")
 
 
 def _tabla_lineas(df: pd.DataFrame, con_orden: bool = True) -> str:
-    cab = (["No. Orden"] if con_orden else []) + ["Pos.", "Material", "Mat. antiguo", "No. Parte", "Descripción", "Pedida",
+    cab = (["No. Orden"] if con_orden else []) + ["Pos.", "Material", "Mat. antiguo", "Descripción", "Pedida",
                                                  "Despachada", "Pendiente", "Estatus", "Transportista", "Embarque",
-                                                 "ETA", "Puerto", "Almacén", "Solicitante", "Cliente", "Comentario"]
+                                                 "ETA", "Puerto", "Almacén", "Cliente", "Comentario"]
     filas = []
     for r in df.head(MAX_FILAS_TABLA).itertuples():
         rojo = r.Pend is not None and not pd.isna(r.Pend) and r.Pend > 0 and (r.Estatus in AVANZADOS or r.Estatus == "BACKORDER")
         filas.append(
             "<tr>" + (f'<td class="oc">{_esc(r.Doc)}</td>' if con_orden else "") + f'<td class="c">{_esc(r.Pos)}</td>'
-            + _celda(r.Material) + _celda(r.MatAnt) + _celda(r.NParte) + _celda(r.Texto)
+            + _celda(r.Material) + _celda(r.MatAnt) + _celda(r.Texto)
             + f'<td class="n">{_cant(r.Pedida)}</td><td class="n">{_cant(r.Desp)}</td>'
             + f'<td class="n {"rojo" if rojo else ""}">{_cant(r.Pend)}</td>'
             + f'<td class="ruta">{_ruta_linea(r.Estatus)}</td>' + _celda(r.Transp) + _celda(_fd(r.Embarque) if r.Embarque else "")
-            + _celda(_fd(r.ETA) if r.ETA else "") + _celda(r.Puerto) + _celda(r.Almacen) + _celda(r.Solicitante)
+            + _celda(_fd(r.ETA) if r.ETA else "") + _celda(r.Puerto) + _celda(r.Almacen)
             + _celda(r.Cliente)
             + _celda(r.Coment, "s") + "</tr>")
     # La leyenda solo va en las listas de varias órdenes: la ficha ya trae el recorrido grande arriba.
@@ -1545,7 +1544,7 @@ def _chip_eta(lineas: pd.DataFrame) -> str:
 
 def _chips_ficha(o: pd.Series) -> str:
     """Quién y cuándo, como etiquetas con icono. Lo que no tiene dato no se dibuja."""
-    c = [("👤", "Resp.", o.Responsable), ("🙋", "Solicita", o.Solicitantes),
+    c = [("👤", "Resp.", o.Responsable),
          ("🗓️", "Solicitada", _fd(o.Recepcion) if o.Recepcion else ""),
          ("📝", "Colocada", _fd(o.Colocacion) if o.Colocacion else "")]
     return ('<div class="oc-chips">' + "".join(f'<span class="oc-chp">{i} {k} <b>{_esc(str(v))}</b></span>'
@@ -1678,14 +1677,15 @@ def _slug(t: str) -> str:
 
 def _vista_responsable(d: dict, usuario: str, rol: str) -> None:
     o, l = d["ordenes"], d["lineas"]
-    if o.empty:
+    equipo = d.get("equipo", [])
+    if o.empty and not equipo:
         st.info("No hay órdenes abiertas.")
         return
     st.markdown('<div class="oc-res">Cada analista con sus órdenes abiertas. En <span class="r">rojo</span> las que llevan '
                 f'más de {DIAS_SIN_ACTUALIZAR} días sin actualizar. <b>Un clic en un número</b> abre la orden con su '
                 "desglose; <b>Ver todo lo pendiente</b> lista todas las líneas de esa persona.</div>",
                 unsafe_allow_html=True)
-    resps = sorted(o["Responsable"].unique(), key=lambda x: (x == SIN_ASIGNAR, x))
+    resps = sorted(set(o["Responsable"]) | set(equipo), key=lambda x: (x == SIN_ASIGNAR, x))
     if rol == "compras" and usuario in resps:
         resps = [usuario] + [x for x in resps if x != usuario]
     for fila in range(0, len(resps), 3):
@@ -1715,7 +1715,9 @@ def _vista_responsable(d: dict, usuario: str, rol: str) -> None:
                                     st.session_state["oc_sel_doc"], st.session_state["oc_sel_resp"] = doc, nombre
                     if len(docs) > MAX_BOTONES_TARJETA:
                         st.caption(f"y {len(docs) - MAX_BOTONES_TARJETA} más: usa «Ver todo lo pendiente».")
-                    if st.button("Ver todo lo pendiente", key=f"oc_todo_{_slug(nombre)}", width="stretch"):
+                    if not docs:
+                        st.caption("Sin órdenes abiertas.")
+                    elif st.button("Ver todo lo pendiente", key=f"oc_todo_{_slug(nombre)}", width="stretch"):
                         st.session_state["oc_sel_resp"] = nombre
                         st.session_state.pop("oc_sel_doc", None)
     doc, resp = st.session_state.get("oc_sel_doc"), st.session_state.get("oc_sel_resp")
@@ -1946,6 +1948,7 @@ def panel_ordenes(rol: str, token: str = "") -> None:
     usuario = sio.usuario_actual()
     puede = rol in ROLES_ESCRITURA
     d = construir(t, hoy_rd())
+    d["equipo"] = [n for n in datos["resp"].values() if n]   # todos los de Listas con pestaña, tengan o no órdenes
     nombres = ["Vista general", "Por responsable", "Desglose"] + (["Cargar y actualizar"] if puede else [])
     tabs = st.tabs(nombres)
     with tabs[0]:

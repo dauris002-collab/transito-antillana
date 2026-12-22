@@ -510,3 +510,4 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 
 ## Órdenes de compra: columnas fuera y todos los responsables (22 dic 2026)
 Pedido de Dauris. La Vista general ya no muestra «Recepción» ni «Líneas»; las tablas de líneas ya no muestran «No. Parte» (se sigue leyendo, buscando y exportando). «Por responsable» muestra tarjeta a todos los de Listas con pestaña, aunque tengan 0 órdenes abiertas. Tampoco se dibuja «Solicita» (ficha) ni la columna «Solicitante»: repetían al responsable; el dato se sigue leyendo, buscando y exportando.
+Después se quitó también la columna «Actualizado» de la Vista general; los avisos «sin actualizar» y el orden de la lista siguen igual.

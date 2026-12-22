@@ -470,7 +470,7 @@ def _tabla_transito(df: pd.DataFrame, tab_key: str, es_admin: bool):
                 if borrando:
                     _confirmar_eliminacion(por_borrar[1:], f"borrar_fila_{tab_key}", clave_f)
                     continue
-                if st.button("Editar o cambiar ETA", key=f"lst_edit_{clave_f}", type="primary"):
+                if st.button("Editar o cambiar ETA", key=f"lst_edit_{clave_f}", type="secondary"):
                     st.session_state["editar_bl"] = bl
                     st.session_state["editar_fila"] = r.get("FilaSheet")
                     st.session_state["seccion"] = "Editar"

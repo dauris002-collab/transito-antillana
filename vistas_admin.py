@@ -643,7 +643,7 @@ def _acciones_recibido(fila: dict, clave: str, sfx: str, llave: str, liquidado: 
         for tipo, prefijo, rotulo in (("liq", "hliq", "Quitar liquidación" if liquidado else "Liquidar con cotejo"),
                                       ("ed", "hed", "Editar fechas"), ("rev", "hrev", "Devolver a puerto")):
             st.button(rotulo, key=f"{prefijo}_{clave}{sfx}", on_click=_accion, args=(llave, tipo, clave),
-                      type="primary" if tipo == "liq" and not liquidado else "tertiary")
+                      type="secondary" if tipo == "liq" and not liquidado else "tertiary")
     accion = st.session_state.get(llave)
     if not accion or accion[1] != clave:
         return

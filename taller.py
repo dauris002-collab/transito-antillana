@@ -471,18 +471,19 @@ def _html_renglon(r, estatus: str, con_abonos: bool, abierta: bool = False) -> s
     # Lo pagado muestra su monto; lo pendiente, lo que falta (igual al monto si no tiene abonos).
     usd, dop = (r.USD, r.DOP) if r.Pagado else (r.RestanteUSD, r.RestanteDOP)
     # Lo ya abonado se ve sin abrir la fila, debajo del restante de su moneda.
-    nota = lambda n: f'<small class="tb-verde tb-ab">abonado {numero(n)}</small>' if not r.Pagado and hay(n) and n > 0 else ""   # noqa: E731
+    nota = lambda n, m: f'<small class="tb-verde tb-ab">Abono {m} {numero(n)}</small>' if not r.Pagado and hay(n) and n > 0 else ""   # noqa: E731
+    abono_usd, abono_dop = nota(r.AbonadoUSD, "US$"), nota(r.AbonadoDOP, "RD$")
     prov, emp = _esc(str(r.Proveedor)), _esc(str(r.Empresa))
     color = "tb-rojo" if rojo else ""
     return tb.html_fila(
         "tb-gR",
         [f'<b>{prov}</b><small class="tb-cq">{emp}</small>', (emp, "tb-dq"), pago if estatus == "Pagado" else prio, (_esc(str(r.Cliente)), "tb-dq"),
          (_fd(r.Solicitud) if hay(r.Solicitud) else "", "tb-n"), en_dias,
-         (f"<b>{numero(usd)}</b>{nota(r.AbonadoUSD)}", "tb-d tb-n"), (f"<b>{numero(dop)}</b>{nota(r.AbonadoDOP)}", "tb-d tb-n")],
+         (f"<b>{numero(usd)}</b>{abono_usd}", "tb-d tb-n"), (f"<b>{numero(dop)}</b>{abono_dop}", "tb-d tb-n")],
         [(f"<b>{prov}</b>", pago if r.Pagado else prio),
          (f'<span class="tb-gris">{emp}</span>', f'<span class="{color}">{cuanto}</span>'),
          (f'<span class="tb-gris">{"Solicitud " + _fd(r.Solicitud) if hay(r.Solicitud) else ""}</span>',
-          f'<b class="tb-n">{_montos(r, "" if r.Pagado else "Restante", "<br>")}</b>{nota(r.AbonadoUSD)}{nota(r.AbonadoDOP)}')],
+          f'<b class="tb-n">{_montos(r, "" if r.Pagado else "Restante", "<br>")}</b>{abono_usd}{abono_dop}')],
         f'<div class="tb-det">{tz.html_ruta_libre(pasos)}{datos}</div>', abierta)
 
 
@@ -502,7 +503,7 @@ def _acciones(datos_raw: pd.DataFrame, df: pd.DataFrame, r, con_abonos: bool):
         rotulos = {**({"abono": "Registrar abono"} if con_abonos else {}), "pago": "Marcar pagado", "editar": "Editar"}
     with st.container(horizontal=True, horizontal_alignment="center", vertical_alignment="center"):
         for i, (tipo, rotulo) in enumerate(rotulos.items()):
-            st.button(rotulo, key=f"tfila_{tipo}_{v}_{n}", type="primary" if not i and not r.Pagado else "tertiary",
+            st.button(rotulo, key=f"tfila_{tipo}_{v}_{n}", type="secondary" if not i and not r.Pagado else "tertiary",
                       on_click=_alternar, args=(n, tipo))
     if actual in rotulos:
         with st.container(key=f"tbform_taller_{n}", border=True):

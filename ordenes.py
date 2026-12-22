@@ -1626,7 +1626,7 @@ def _acciones_orden(d: dict, doc: str) -> None:
     """Actualizar la orden sin salir de su fila: el mismo formulario de «Cargar y actualizar»."""
     abierta = st.session_state.get("oc_editar") == doc
     with st.container(horizontal=True, horizontal_alignment="center"):
-        st.button("Cerrar" if abierta else "Actualizar orden", key=f"oc_act_{_slug(doc)}", type="tertiary" if abierta else "primary",
+        st.button("Cerrar" if abierta else "Actualizar orden", key=f"oc_act_{_slug(doc)}", type="tertiary" if abierta else "secondary",
                   on_click=_alternar_edicion, args=(doc,))
     if abierta:
         with st.container(key=f"tbform_ancho_oc_{_slug(doc)}", border=True):

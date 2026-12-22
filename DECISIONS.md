@@ -554,6 +554,8 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **Estatus de Pago abre en Pendiente cada vez que se entra a la sección**, en sus tres pestañas; antes recordaba «Todos» o «Pagado» al volver. ↻ Actualizar conserva lo elegido. En Embarques, tocar «Pendientes» estando ya puesto llevaba a «Todos»: ahora se queda en Pendientes. «Todos» se elige en el filtro Estatus.
 - **Repuesto y Taller, en «Todos»:** la columna es Prioridad y no Estado; que una solicitud ya se pagó se dice junto a los días («Pagado, en 23 días»).
 - **Prioridad** (Embarques y Taller): la 1 va llena en rojo; las demás, con fondo suave y número más grande. No cambia el orden ni desde qué número deja de ser roja.
+- **Abonos de Taller:** debajo del restante dice «Abono RD$ 300,000.00» o «Abono US$ …», con su moneda.
+- **Fila abierta más discreta** en todas las tablas: ruta y datos un punto más pequeños y finos, y el botón que abre un formulario («Registrar abono», «Actualizar orden»…) en azul claro. El que guarda sigue en azul lleno.
 - **Montos centrados** bajo su encabezado en Embarques, Entrega Provisional y Taller. Costo aceptado: los decimales ya no quedan alineados entre filas.
 - **Al publicar:** Reboot en Community Cloud.
 - **Sin verificar:** Community Cloud, los Sheets reales y un iPhone de verdad.

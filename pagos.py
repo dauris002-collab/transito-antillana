@@ -400,7 +400,7 @@ def _acciones_expediente(enriquecido: pd.DataFrame, bl: str, clave: str):
                    "salud": ("Fijar fecha saludable", form_sin_mora)}
     with st.container(horizontal=True, horizontal_alignment="center", vertical_alignment="center"):
         for tipo, (rotulo, _) in formularios.items():
-            st.button(rotulo, key=f"pago_ab_{tipo}_{clave}", type="primary" if tipo == "pago" else "tertiary",
+            st.button(rotulo, key=f"pago_ab_{tipo}_{clave}", type="secondary" if tipo == "pago" else "tertiary",
                       on_click=_alternar_accion, args=(clave, tipo))
     if actual:
         with st.container(key=f"tbform_{clave}", border=True):

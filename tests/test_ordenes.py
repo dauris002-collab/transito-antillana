@@ -640,14 +640,13 @@ def test_sin_pestana_de_responsable_ni_desglose_no_es_excepcion(ses2):
     assert r["error"] is None and r["faltan"] and "Juan de Dios" in r["sin_hoja"]
 
 
-def test_no_parte_se_ve_en_la_tabla_de_lineas_y_se_puede_buscar(ses2):
-    """El «No. Parte» que el responsable llena en su pestaña se leía pero nunca se dibujaba."""
+def test_no_parte_no_se_dibuja_pero_se_puede_buscar(ses2):
+    """Dauris pidió quitar la columna (22 dic); el dato se sigue leyendo para la búsqueda."""
     d = oc.construir(_t(ses2), HOY())
     l = d["lineas"]
     assert "NParte" in l.columns and l[l.Doc == "4100003641"].set_index("Pos").loc["10", "NParte"] == "P-141132"
     h = oc._tabla_lineas(l[l.Doc == "4100003641"], con_orden=False)
-    assert "<th>No. Parte</th>" in h and ">P-141132</td>" in h
-    assert h.index("<th>Material</th>") < h.index("<th>Mat. antiguo</th>") < h.index("<th>No. Parte</th>") < h.index("<th>Descripción</th>")
+    assert "No. Parte" not in h and "P-141132" not in h
     o = d["ordenes"].set_index("Doc")
     assert oc._norm("P-141132") in o.loc["4100003641", "Haystack"], "la búsqueda de la Vista general encuentra el No. Parte"
 
@@ -714,3 +713,8 @@ def test_resumen_de_comentarios_corta_en_tres_y_dice_cuantos_mas():
     assert oc._resumen_comentarios(["a", "b"]) == "a · b"
     assert oc._resumen_comentarios(["a", "b", "c"]) == "a · b · c"
     assert oc._resumen_comentarios(list("abcde")) == "a · b · c · (+2 más)"
+
+
+def test_vista_general_sin_columnas_recepcion_ni_lineas(ses2):
+    h = oc._tabla_ordenes(oc.construir(_t(ses2), HOY())["ordenes"])
+    assert "<th>Recepción</th>" not in h and "<th>Líneas</th>" not in h

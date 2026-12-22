@@ -531,3 +531,12 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **Impuestos y adicionales** dicen pagado o pendiente, nunca montos.
 - **Sin verificar:** Sheets reales y Community Cloud. Al publicar: Reboot (módulo nuevo `flujo_repuesto.py`).
 
+73. **v6.3 (22 dic 2026): menos repetición en Órdenes, «Recibidas» dentro de Tránsito y filtros sin cantidades.** Pedido de Dauris sobre capturas de la v6.2. Modifica #70, #71 y #72. No cambian los Sheets, las escrituras, los permisos ni las reglas.
+- **Tránsito, «Recibidas»:** el contenedor muestra ahí mismo lo archivado en el mes en curso, con los filtros de la pantalla; antes saltaba al Histórico. Es solo consulta: liquidar, corregir o devolver a puerto sigue en el Histórico («Ver en Histórico», debajo de la tabla). En una categoría cuenta solo las de esa categoría (antes, el total). Para el rol compras sigue siendo solo un número: no ve pagos ni liquidación.
+- **Tránsito, sobre la gráfica:** «Marítimo: N» y «Aéreo: N» de lo que está en tránsito, con los filtros puestos. Incluye los embarques sin ETA legible, así que puede sumar más que los puntos de la gráfica.
+- **Filtros sin cantidades:** Tránsito, Puerto/Aeropuerto y País del Histórico. Se conservan en la barra de categorías (también en su versión de teléfono) y en «Mes de vencimiento» de Entrega Provisional.
+- **Filtro puesto:** borde azul suave en el que está recortando la vista, en todas las pantallas (`ui_tablero.pie_filtros`). «Puesto» = distinto de su valor inicial. En teléfono, con los filtros plegados, el borde sale en el botón «Filtros».
+- **Órdenes de compra (sobre el flujo de diez pasos de la decisión anterior):** la ruta pequeña queda solo en la fila de Vista general; el recorrido completo de cada línea se ve al abrirla en Desglose. Dentro de una orden y en Desglose solo salen las columnas que agregan algo: Despachada y Pendiente si algo se despachó o hay backorder; Etapa si las líneas de la orden no están todas en la misma o falta un pago; Consolidador, BL y ETA si alguna línea los trae. Al filtrar una orden en Desglose, manda la posición. «Por responsable» va sin los contenedores, que repetían los de Vista general y las columnas de su tabla. «Sin despachar» lleva debajo solo «órdenes».
+- **`verificar.sh`:** los cinco pasos en verde, también las pruebas de la base.
+- **Al publicar:** Reboot en Community Cloud.
+- **Sin verificar:** Community Cloud, los Sheets reales y un iPhone de verdad.

@@ -99,6 +99,11 @@ def _detalle(ses, doc):
     return oc._detalle_orden(o, d["lineas"][d["lineas"].Doc == doc])
 
 
+def _fila_orden(ses, doc):
+    d = oc.construir(_t(ses), HOY())
+    return oc._html_orden(d["ordenes"][d["ordenes"].Doc == doc].iloc[0], d["lineas"][d["lineas"].Doc == doc])
+
+
 def _etapas(h):
     """[(etapa, texto, estado)] del recorrido grande de una orden."""
     import re
@@ -127,6 +132,8 @@ def test_recorrido_de_orden_sin_estatus_ni_fechas_no_revienta(ses):
     h = _detalle(ses, "4100003641")   # línea sin estatus: igual está colocada
     assert [x[2] for x in _etapas(h)] == ["pend"] + ["no"] * 9
     assert "Sin estatus" not in h and "ETA</small>" not in h, "sin nada en camino no hay ETA que avisar"
+    fila = _fila_orden(ses, "4100003641")
+    assert "Colocada" in fila.split("</summary>")[0] and "Etapa</span>" not in h, "la etapa se dice en la fila; dentro no se repite"
 
 
 def test_lectura_y_derivados(ses):
@@ -787,3 +794,53 @@ def test_datos_de_un_embarque_se_aplican_a_todas_las_lineas(libros):
     next(b for b in at.button if b.label == "Guardar cambios").click().run()
     sin_errores(at)
     assert [f[-1] for f in libros.ORDENES.hoja("Daniel Mojica").get_all_values()[1:3]] == ["AIR-1", "AIR-1"]
+
+
+# ------------------------------------------------ v6.3: sin repetir campos
+def _lin_v63(**k):
+    """Líneas mínimas con el recorrido ya calculado, como las entrega `construir`."""
+    base = dict(Doc="1", Pos="10", Material="M", Texto="Filtro", Pedida=10.0, Desp=0.0, Pend=10.0, Estatus="", Transp="", BL="",
+                Pago="", ETA=None)
+    n = max([len(v) for v in k.values() if isinstance(v, list)] or [1])
+    filas = [{c: (k[c][i] if isinstance(k.get(c), list) else k.get(c, v)) for c, v in base.items()} for i in range(n)]
+    for f in filas:
+        ln = {"estatus": f["Estatus"], "desp": f["Desp"]}
+        f["Rango"], f["Pasos"] = fr.rango_linea(ln, None), fr.pasos_linea(ln, None)
+        f["Etapa"] = oc._etapa(f["Rango"], f["Estatus"])
+    return pd.DataFrame(filas)
+
+
+def _cabeza(h):
+    import re
+    return re.findall(r"<span>(.*?)</span>", h.split("</div>")[0])
+
+
+def test_lineas_de_la_orden_solo_traen_columnas_que_dicen_algo_nuevo():
+    assert _cabeza(oc._lista_lineas(_lin_v63(Estatus=["", ""]))) == ["Material", "Pedida"]
+    assert _cabeza(oc._lista_lineas(_lin_v63(Estatus=["COLOCADA", "CONFIRMADA"]))) == ["Material", "Pedida", "Etapa"]
+    todo = _lin_v63(Estatus=["DESPACHADO", "BACKORDER"], Desp=[10.0, 0.0], Pend=[0.0, 10.0], Transp=["DHL", ""], ETA=[date(2027, 1, 5), None])
+    assert _cabeza(oc._lista_lineas(todo)) == ["Material", "Pedida", "Despachada", "Pendiente", "Etapa", "Consolidador y BL", "ETA"]
+    # un BL o un pago pendiente nunca se callan, aunque todas las líneas estén en la misma etapa
+    h = oc._lista_lineas(_lin_v63(BL=["AWB-1", "AWB-1"], Pago="Faltan impuestos"))
+    assert _cabeza(h) == ["Material", "Pedida", "Etapa", "Consolidador y BL"] and "AWB-1" in h and "Faltan impuestos" in h
+    # ni lo despachado en parte: sale en dos tramos, con su saldo
+    h = oc._lista_lineas(_lin_v63(Estatus="DESPACHADO", Desp=4.0, Pend=6.0))
+    assert "Pendiente" in _cabeza(h) and "Etapa" in _cabeza(h) and "saldo por despachar" in h
+
+
+def test_desglose_de_una_orden_muestra_la_posicion_y_no_repite_columnas():
+    nombres = lambda v, una: [c for c, *_ in oc._columnas_desglose(v, una)]   # noqa: E731
+    assert nombres(_lin_v63(), True) == ["Posición", "Material", "Descripción", "Pedida", "Etapa"]
+    assert nombres(_lin_v63(Desp=2.0, Pend=8.0, ETA=date(2027, 1, 5)), False) == [
+        "Orden", "Material", "Descripción", "Pedida", "Despachada", "Pendiente", "Etapa", "ETA"]
+
+
+def test_el_recorrido_completo_de_cada_linea_se_ve_al_abrirla_en_desglose(libros):
+    detalle = _md(_seccion().tabs[2]).split('<div class="tb-det">')[1]
+    assert all(f'<i class="tz-ti">{n}</i>' in detalle for n in fr.NOMBRES)
+
+
+def test_por_responsable_no_repite_los_contenedores_de_vista_general(libros):
+    at = _seccion()
+    assert not [b for b in at.tabs[1].button if str(b.key).startswith("tbk")]
+    assert "Sin despachar" in _md(at.tabs[1]), "los mismos números, por persona, siguen en la tabla"

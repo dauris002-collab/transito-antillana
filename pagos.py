@@ -677,7 +677,8 @@ def mostrar_dashboard_pagos(enriquecido: pd.DataFrame, es_admin: bool = False):
         st.selectbox("Mes de llegada", opciones_mes, key="pago_filtro_mes")
         recordar_filtro("pago_filtro_mes")
         st.button("Limpiar", key="limpiar_pagos", on_click=_limpiar_filtros_pagos)
-        st.markdown('<details class="tb-mas"><summary>Filtros</summary></details>', unsafe_allow_html=True)
+        tb.pie_filtros({"pago_filtro_empresa": "Todas", st.session_state[f"pago_filtro_estatus_{filtro}_wk"]: ESTADO_INICIAL,
+                        "pago_filtro_mes": "Todos"})
 
     if mes_sel != "Todos" and not all(con_llegada):
         st.caption(f"{con_llegada.count(False)} expediente(s) de esta selección no tienen Llegada confirmada "

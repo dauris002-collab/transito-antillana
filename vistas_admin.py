@@ -839,15 +839,12 @@ def _historico_vista(df: pd.DataFrame, rol: str, sfx: str, arch: str, datos: dic
         return d[d["Mes"] == periodo[2]] if periodo[0] == "mes" else d
 
     base = df[df["Buscar"].str.contains(buscado, regex=False, na=False)] if buscado else df
-    conteo_pais = _del_periodo(base)[COL_PAIS].astype(str).str.strip().value_counts().to_dict()
-    n_periodo = len(_del_periodo(base))
     with st.container(key=f"tbflt_hist{sfx}", horizontal=True):
         st.text_input("Buscar", key=f"hist_busca{sfx}", placeholder="BL, descripción, modelo o cliente")
         st.selectbox("Periodo", periodos, format_func=_rotulo_periodo, key=clave_periodo)
-        selectbox_sincronizado("País", paises, f"hist_pais{sfx}",
-                               lambda p: f"{p}, {n_periodo if p == 'Todos' else conteo_pais.get(p, 0)}", pais)
+        selectbox_sincronizado("País", paises, f"hist_pais{sfx}", str, pais)
         st.button("Limpiar", key=f"limpiar_hist{sfx}", on_click=_limpiar_historico, args=(sfx, inicial))
-        st.markdown('<details class="tb-mas"><summary>Filtros</summary></details>', unsafe_allow_html=True)
+        tb.pie_filtros({f"hist_busca{sfx}": "", clave_periodo: inicial, st.session_state[f"hist_pais{sfx}_wk"]: "Todos"})
     if pais != "Todos":
         base = base[base[COL_PAIS].astype(str).str.strip() == pais]
     filtrado = _del_periodo(base)

@@ -724,3 +724,8 @@ def test_ficha_y_lineas_sin_solicitante_repetido(ses2):
     d = oc.construir(_t(ses2), HOY())
     assert "<th>Solicitante</th>" not in oc._tabla_lineas(d["lineas"])
     assert "Solicita <b>" not in oc._chips_ficha(d["ordenes"].iloc[0])
+
+
+def test_vista_general_sin_columna_actualizado(ses2):
+    h = oc._tabla_ordenes(oc.construir(_t(ses2), HOY())["ordenes"])
+    assert "<th>Actualizado</th>" not in h

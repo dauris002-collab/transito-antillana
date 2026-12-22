@@ -1373,7 +1373,7 @@ def _dias_html(dias, sin_sello: bool = False) -> str:
 
 def _tabla_ordenes(df: pd.DataFrame) -> str:
     cab = ["No. Orden", "Proveedor", "Factura", "Colocación", "Estatus", "Responsable", "Empresa", "ETA",
-           "Actualizado", "Comentarios"]
+           "Comentarios"]
     filas = []
     for r in df.head(MAX_FILAS_TABLA).itertuples():
         filas.append(
@@ -1381,7 +1381,6 @@ def _tabla_ordenes(df: pd.DataFrame) -> str:
             + _celda(_fd(r.Colocacion) if r.Colocacion else "")
             + f"<td>{_chip_derivado(r.Derivado)}</td>" + _celda(r.Responsable)
             + f"<td>{_chip_emp(r.Empresa)}</td>" + _celda(_fd(r.ETA) if r.ETA else "")
-            + f"<td>{_dias_html(r.Dias, r.SinSello)}</td>"
             + _celda(" · ".join(x for x in (r.Comentario, r.ComentLineas) if x), "s") + "</tr>")
     return ('<div class="oc-wrap"><table class="oc-t"><thead><tr>' + "".join(f"<th>{c}</th>" for c in cab)
             + "</tr></thead><tbody>" + "".join(filas) + "</tbody></table></div>")
@@ -1661,8 +1660,7 @@ def _vista_general(d: dict, usuario: str, rol: str) -> None:
         st.caption("No hay órdenes con esta selección.")
         return
     st.markdown(_tabla_ordenes(v), unsafe_allow_html=True)
-    st.caption(f"Mostrando {min(len(v), MAX_FILAS_TABLA)} de {len(v)} · orden: más tiempo sin actualizar primero. "
-               "* = sin sello de actualización: se cuenta desde la fecha del documento.")
+    st.caption(f"Mostrando {min(len(v), MAX_FILAS_TABLA)} de {len(v)} · orden: más tiempo sin actualizar primero.")
     st.download_button("⬇ Descargar CSV", _csv(v.drop(columns=["Haystack"])), "ordenes_de_compra.csv", "text/csv",
                        key="oc_g_csv")
     docs = ["—"] + list(v["Doc"])

@@ -7,6 +7,7 @@ import pytest
 from openpyxl import Workbook
 
 import ordenes as oc
+import flujo_repuesto as fr
 import sheets_io as sio
 from conftest import abrir_app, ir, sin_errores
 
@@ -106,25 +107,26 @@ def _etapas(h):
 
 
 def test_recorrido_de_la_orden_dice_cuantas_lineas_hay_en_cada_etapa(ses):
-    h = _detalle(ses, "4300000448")   # 1 COLOCADA, 1 DESPACHADO (DHL), 1 COMPLETO cerrada
-    assert _etapas(h) == [("Colocada", "1 línea", "pend"), ("Confirmada", "", "no"), ("Despachada", "1 línea", "pend"),
-                          ("En tránsito", "", "no"), ("En puerto", "", "no"), ("Recibida", "1 línea", "pend")]
+    h = _detalle(ses, "4300000448")   # 1 COLOCADA, 1 DESPACHADO con embarque (DHL), 1 COMPLETO cerrada
+    assert [e for e in _etapas(h) if e[1]] == [("Colocada", "1 línea", "pend"), ("Embarcada", "1 línea", "pend"),
+                                              ("Almacén", "1 línea", "pend")]
+    assert [e[0] for e in _etapas(h)] == list(fr.NOMBRES)
     assert "4 de 14 (29%)" in h, "unidades despachadas"
     assert "1 línea completa o cancelada no se muestra." in h
 
 
 def test_recorrido_avisa_el_backorder_y_el_eta_que_falta(ses):
-    h = _detalle(ses, "4300000455")   # BACKORDER + DESPACHADO A INTRANS sin fechas
+    h = _detalle(ses, "4300000455")   # BACKORDER (2 de 5 enviadas) + DESPACHADO A INTRANS sin fechas
     e = _etapas(h)
-    assert e[0] == ("Colocada", "", "ok"), "todas las líneas ya la pasaron"
-    assert e[1] == ("Confirmada", "Backorder, 1 línea", "amb")
+    assert e[0] == ("Colocada", "1 línea, 1 en backorder", "amb"), "el saldo sigue colocado"
+    assert e[1] == ("Salió de fábrica", "2 líneas", "pend")
     assert "ETA</small>sin fecha" in h, "algo ya despachado y sin ETA se dice"
 
 
 def test_recorrido_de_orden_sin_estatus_ni_fechas_no_revienta(ses):
-    h = _detalle(ses, "4100003641")   # línea sin estatus
-    assert [x[2] for x in _etapas(h)] == ["no"] * 6
-    assert "Sin estatus" in h and "ETA</small>" not in h, "sin nada en camino no hay ETA que avisar"
+    h = _detalle(ses, "4100003641")   # línea sin estatus: igual está colocada
+    assert [x[2] for x in _etapas(h)] == ["pend"] + ["no"] * 9
+    assert "Sin estatus" not in h and "ETA</small>" not in h, "sin nada en camino no hay ETA que avisar"
 
 
 def test_lectura_y_derivados(ses):
@@ -464,16 +466,14 @@ def _puntos(h):
 
 
 def test_ruta_de_una_linea_llega_hasta_su_etapa():
-    ruta = lambda e: _puntos(oc._mini(oc._rango_etapa(e), e == "BACKORDER"))
-    assert ruta("COLOCADA") == "V-----"
-    assert ruta("DESPACHADO") == "VVV---"
-    assert ruta("EN PUERTO") == "VVVVV-"
-    assert ruta("BACKORDER") == "VA----"
-    assert ruta("") == "------"
-    assert oc._estatus_linea("DESPACHADO")[0] == "Despachada"
-    assert oc._estatus_linea("BACKORDER") == ("Backorder", "tb-ambar")
-    assert oc._estatus_linea("SIN ESTATUS") == ("Sin estatus", "tb-gris")
-    assert _puntos(oc._mini_orden(["DESPACHADO", "BACKORDER"])) == "VA----", "la más atrasada manda"
+    ruta = lambda ln: _puntos(fr.mini(fr.pasos_linea(ln, None)))
+    assert ruta({"estatus": "COLOCADA"}) == "V---------"
+    assert ruta({"estatus": None}) == "V---------", "sin estatus igual está colocada"
+    assert ruta({"estatus": "CONFIRMADA", "desp": 1}) == "VV--------", "lo despachado manda sobre el estatus"
+    assert ruta({"consol": HOY()}) == "VVV-------"
+    assert ruta({"estatus": "EN TRÁNSITO"}) == "VVVV------"
+    assert oc._etapa(0, "BACKORDER") == "Backorder" and oc._etapa(0, "CONFIRMADA") == "Confirmada"
+    assert oc._etapa(1, "CONFIRMADA") == "Salió de fábrica"
 
 
 def _lin(estatus, eta):
@@ -697,3 +697,93 @@ def test_resumen_de_comentarios_corta_en_tres_y_dice_cuantos_mas():
     assert oc._resumen_comentarios(["a", "b"]) == "a · b"
     assert oc._resumen_comentarios(["a", "b", "c"]) == "a · b · c"
     assert oc._resumen_comentarios(list("abcde")) == "a · b · c · (+2 más)"
+
+
+# ----------------------------- flujo de repuesto ------------------------------
+def _principal(**kw):
+    """Lo que `sio.cargar_todo` entrega, con un embarque activo y uno recibido."""
+    activos = pd.DataFrame([{sio.COL_BL: "AWB-1", sio.COL_ETA: "01/12/2026", sio.COL_LLEGO: "SI",
+                             sio.COL_FECHA_DECLARACION: "03/12/2026", **kw}])
+    historico = pd.DataFrame([{sio.COL_BL: "BL-9", sio.COL_ETA: "01/10/2026", sio.COL_FECHA_ALMACEN: "09/10/2026",
+                               "Fecha_Liquidado": "20/10/2026"}])
+    return {"activos": activos, "historico": historico}
+
+
+def test_el_bl_trae_puerto_declaracion_pagos_y_liquidacion_desde_cargas():
+    cargos = {sio._norm("AWB-1"): {"impuestos": True, "ep": False,
+                                   "adicionales": [("FLETE", True), ("TRANSPORTE", False)]}}
+    cargas = fr.indice_cargas(_principal(), cargos)
+    info, perdidos = fr.info_de("awb-1", cargas, {})
+    assert not perdidos and fr.rango_info(info) == fr.DECLARADA
+    pasos = fr.pasos_linea({}, info)
+    assert [p[2] for p in pasos] == ["ok"] * 7 + ["amb", "no", "no"]
+    assert pasos[7][1] == "1 de 2" and fr.pago_pendiente(info) == "Faltan adicionales"
+    recibido, _ = fr.info_de("BL-9", cargas, {})
+    assert fr.rango_info(recibido) == fr.LIQUIDADA
+
+
+def test_bl_sin_llegada_confirmada_queda_embarcado_y_varios_bl_manda_el_mas_atrasado():
+    cargas = fr.indice_cargas(_principal(**{sio.COL_LLEGO: "", sio.COL_FECHA_DECLARACION: ""}), {})
+    info, _ = fr.info_de("AWB-1", cargas, {})
+    assert fr.rango_info(info) == fr.EMBARCADA and fr.pasos_linea({}, info)[4][1] == "ETA 01 dic"
+    partido, perdidos = fr.info_de("BL-9 / AWB-1 / NADA", cargas, {})
+    assert fr.rango_info(partido) == fr.EMBARCADA and perdidos == ["NADA"]
+
+
+CAB_FLUJO = ["FECHA SALIDA DE FÁBRICA", "FECHA EN CONSOLIDADOR", "BL / GUÍA"]
+
+
+def _con_flujo(ses2, bl="AIR-1"):
+    """El libro por responsable con las columnas nuevas, la pestaña Embarques y un BL en la primera línea."""
+    hoja = ses2.ORDENES.hoja("Daniel Mojica")
+    n = len(hoja.get_all_values()[0])
+    hoja.col_count = n + 3
+    for j, nombre in enumerate(CAB_FLUJO, start=n + 1):
+        hoja.celdas[(1, j)] = nombre
+    if bl:
+        hoja.celdas[(2, n + 3)] = bl
+    ses2.ORDENES.agregar("Embarques", [["BL / GUÍA", "FECHA LLEGADA A PUERTO", "DECLARACIÓN", "IMPUESTOS PAGADOS"],
+                                       ["AIR-1", serial(HOY()), "No aplica", ""]])
+    oc._leer_remoto.clear()
+    return ses2
+
+
+def test_embarques_cubre_los_aereos_y_cargas_manda_si_tiene_el_bl(ses2):
+    _con_flujo(ses2)
+    v = oc._leer_valores(ses2.ORDENES)
+    t = oc.tablas(v["o"], v["d"], v["resp"], v["e"])
+    assert "Embarques" not in t["hojas"]
+    d = oc.construir(t, HOY())
+    ln = d["lineas"][(d["lineas"].Doc == "4100003641") & (d["lineas"].Pos == "10")].iloc[0]
+    assert ln.Etapa == "Declarada" and ln.Pasos[5][1] == "No aplica"
+    cargas = fr.indice_cargas({"activos": pd.DataFrame([{sio.COL_BL: "AIR-1"}])}, {})
+    d = oc.construir(t, HOY(), cargas)
+    assert d["lineas"][d["lineas"].Pos == "10"].iloc[0].Etapa == "Embarcada", "manda la plataforma"
+
+
+def test_bl_mal_escrito_se_avisa(ses2):
+    _con_flujo(ses2, bl="NO-EXISTE")
+    v = oc._leer_valores(ses2.ORDENES)
+    d = oc.construir(oc.tablas(v["o"], v["d"], v["resp"], v["e"]), HOY())
+    assert any("NO-EXISTE (orden 4100003641)" in a for a in d["avisos"])
+
+
+def test_linea_despachada_en_parte_se_dibuja_en_dos_tramos(ses2):
+    d = oc.construir(_t(ses2), HOY())
+    h = oc._lista_lineas(d["lineas"][d["lineas"].Doc == "4100003641"])
+    assert h.count("saldo por despachar") == 2 and "Saldo pendiente" in h
+    assert d["lineas"][d["lineas"].Doc == "4100003641"].Pedida.sum() == 549, "partir el dibujo no duplica cantidades"
+
+
+def test_datos_de_un_embarque_se_aplican_a_todas_las_lineas(libros):
+    import datos
+    libros.ORDENES = datos.libro_ordenes_resp()
+    _con_flujo(libros, bl="")
+    at = abrir_app("1111", ordenes=True)
+    ir(at, "Órdenes de compra")
+    next(s for s in at.selectbox if s.key == "oc_e_doc").set_value("4100003641").run()
+    next(t for t in at.text_input if str(t.key).startswith("oc_lb_4100003641")).input("AIR-1")
+    next(c for c in at.checkbox if str(c.key).startswith("oc_lt_4100003641")).check()
+    next(b for b in at.button if b.label == "Guardar cambios").click().run()
+    sin_errores(at)
+    assert [f[-1] for f in libros.ORDENES.hoja("Daniel Mojica").get_all_values()[1:3]] == ["AIR-1", "AIR-1"]

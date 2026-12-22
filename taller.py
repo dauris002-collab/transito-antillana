@@ -466,17 +466,19 @@ def _html_renglon(r, estatus: str, con_abonos: bool, abierta: bool = False) -> s
                            ("Prioridad", int(r.Prioridad) if r.Pagado and prio else "")], amplia=True)
     # Lo pagado muestra su monto; lo pendiente, lo que falta (igual al monto si no tiene abonos).
     usd, dop = (r.USD, r.DOP) if r.Pagado else (r.RestanteUSD, r.RestanteDOP)
+    # Lo ya abonado se ve sin abrir la fila, debajo del restante de su moneda.
+    nota = lambda n: f'<small class="tb-verde tb-ab">abonado {numero(n)}</small>' if not r.Pagado and hay(n) and n > 0 else ""   # noqa: E731
     prov, emp = _esc(str(r.Proveedor)), _esc(str(r.Empresa))
     color = "tb-rojo" if rojo else ""
     return tb.html_fila(
         "tb-gR",
         [f'<b>{prov}</b><small class="tb-cq">{emp}</small>', (emp, "tb-dq"), pago if r.Pagado else prio, (_esc(str(r.Cliente)), "tb-dq"),
          (_fd(r.Solicitud) if hay(r.Solicitud) else "", "tb-n"), f'<span class="tb-n {color}">{cuanto}</span>',
-         (numero(usd), "tb-d tb-n"), (f"<b>{numero(dop)}</b>", "tb-d tb-n")],
+         (f"<b>{numero(usd)}</b>{nota(r.AbonadoUSD)}", "tb-d tb-n"), (f"<b>{numero(dop)}</b>{nota(r.AbonadoDOP)}", "tb-d tb-n")],
         [(f"<b>{prov}</b>", pago if r.Pagado else prio),
          (f'<span class="tb-gris">{emp}</span>', f'<span class="{color}">{cuanto}</span>'),
          (f'<span class="tb-gris">{"Solicitud " + _fd(r.Solicitud) if hay(r.Solicitud) else ""}</span>',
-          f'<b class="tb-n">{_montos(r, "" if r.Pagado else "Restante", "<br>")}</b>')],
+          f'<b class="tb-n">{_montos(r, "" if r.Pagado else "Restante", "<br>")}</b>{nota(r.AbonadoUSD)}{nota(r.AbonadoDOP)}')],
         f'<div class="tb-det">{tz.html_ruta_libre(pasos)}{datos}</div>', abierta)
 
 

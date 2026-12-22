@@ -466,6 +466,8 @@ def test_abono_parcial_se_suma_se_descuenta_y_queda_en_la_bitacora(libros):
     html = _html(at)
     assert "Abonado</i><small>RD$ 3,500.00" in html and "Restante</i><small>RD$ 81,500.00" in html
     assert "Monto original</small>RD$ 85,000.00" in html
+    assert html.count(">abonado 3,500.00</small>") == 2 and html.count(">abonado ") == 2, \
+        "el abono se ve sin abrir la fila (computadora y teléfono), y solo en la que lo tiene"
     total = next(str(b.label) for b in at.button if str(b.key) == "tbktaller_marino_doble_fijo_total")
     assert "RD\\$ 81,500.00" in total, "Total por pagar suma restantes"
     _abonar(at, 3, 1500.0)

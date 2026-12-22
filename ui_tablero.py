@@ -272,7 +272,7 @@ CSS = f"""<style>
 .tb-m > span > :first-child {{ min-width:0; overflow-wrap:anywhere; }}
 .tb-rojo {{ color:{ROJO} !important; font-weight:600; }} .tb-ambar {{ color:{AMBAR} !important; font-weight:600; }}
 .tb-azul {{ color:{AZUL_TEXTO} !important; font-weight:600; }} .tb-ind {{ color:{INDIGO} !important; font-weight:600; }}
-.tb-verde {{ color:{VERDE} !important; font-weight:600; }} .tb-gris {{ color:{GRIS} !important; }}
+.tb-verde {{ color:{VERDE} !important; font-weight:600; }} .tb-ab {{ white-space:nowrap; }} .tb-gris {{ color:{GRIS} !important; }}
 .tb-aviso {{ color:{ROJO}; font-weight:600; font-size:.94rem; text-align:center; padding:.5rem 1rem 0; }}
 .tb-vacio {{ padding:2.4rem 1rem; text-align:center; color:{GRIS}; font-size:1rem; }}
 .tb-prio {{ display:inline-flex; align-items:center; justify-content:center; min-width:1.75rem; height:1.75rem; padding:0 .25rem; box-sizing:border-box;
@@ -339,7 +339,7 @@ CSS = f"""<style>
   .tb-gP, .tb-gL {{ grid-template-columns:8.4rem minmax(0,1.5fr) minmax(0,1.05fr) 4.2rem 9.6rem minmax(0,1.05fr) .9rem; }} .tz-mini {{ width:9.4rem; }}
   .tb-gG {{ grid-template-columns:8.4rem 5rem minmax(0,1.3fr) 5.4rem 4.6rem 5.4rem 6.5rem .9rem; }}
   .tb-gH {{ grid-template-columns:5.5rem 8.4rem minmax(0,1.5fr) minmax(0,.8fr) 5.8rem 5rem 6.2rem .9rem; }}
-  .tb-gE {{ grid-template-columns:10.6rem 8.4rem minmax(0,1.3fr) 5.6rem minmax(0,1fr) 6.4rem .9rem; }}
+  .tb-gE {{ grid-template-columns:9.8rem 7.9rem minmax(0,1fr) 5.6rem 6rem 6rem .9rem; }}
   .tb-gR {{ grid-template-columns:minmax(0,1.5fr) 4.6rem 5.8rem 5.2rem 6.2rem 6.6rem .9rem; }}
   .tb-gO {{ grid-template-columns:6.6rem minmax(0,1.3fr) minmax(0,1fr) 7.6rem minmax(0,1.1fr) 5.8rem 5.6rem .9rem; }}
   .tb-gD {{ grid-template-columns:6.2rem minmax(0,1.4fr) 3.4rem 5.2rem 4.6rem 7.2rem minmax(5.6rem,1fr) 5.6rem .9rem; }}

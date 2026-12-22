@@ -36,7 +36,8 @@ Levanta un servidor Streamlit real con el Sheet falso (PIN de prueba 1111), lo r
 
 ## Reglas de trabajo
 
-- Un cambio no se sube si `tests/verificar.sh` no termina en OK.
+- Un cambio no entra a `main` si `tests/verificar.sh` no termina en OK en el CI del PR.
+- Antes de abrir el PR: `scripts/check.sh --full` si toca escrituras al Sheet, pagos, fechas, acceso o reglas de negocio (en la duda, también); `scripts/check.sh` más capturas si es solo visual.
 - Un fallo corregido lleva una prueba que falla antes del cambio y pasa después.
 - Si un cambio altera un resultado a propósito, se declara en `CAMBIOS_ESPERADOS` (y en DECISIONS.md si cambia el comportamiento). La lista se vacía cuando el cambio ya está en `main`.
 - Si un agente no logra dejar una prueba en verde en 3 intentos, se detiene y lo reporta con lo que probó; no afloja la prueba para que pase.

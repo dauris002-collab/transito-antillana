@@ -243,7 +243,7 @@ CSS = f"""<style>
 /* v6.2: E = Entrega Provisional, R = Repuesto y Taller, O = órdenes, A = responsables, D = líneas de orden */
 .tb-gE {{ grid-template-columns:minmax(11.5rem,1.15fr) minmax(8.75rem,1fr) minmax(0,1.6fr) minmax(0,.9fr) minmax(0,1.05fr) minmax(7.2rem,.9fr) 1rem; }}
 .tb-gR {{ grid-template-columns:minmax(0,1.5fr) minmax(0,1.1fr) 5.6rem minmax(0,1.2fr) minmax(0,.9fr) minmax(0,.9fr) minmax(6.4rem,.85fr) minmax(7.2rem,.9fr) 1rem; }}
-.tb-gO {{ grid-template-columns:minmax(7rem,.95fr) minmax(0,1.3fr) minmax(0,1.15fr) minmax(0,1fr) minmax(11rem,1.15fr) minmax(0,1.1fr) minmax(0,.85fr) minmax(0,.9fr) 1rem; }}
+.tb-gO {{ grid-template-columns:minmax(7rem,.95fr) minmax(0,1.3fr) minmax(0,1.15fr) minmax(0,1fr) minmax(11rem,1.15fr) minmax(0,1.1fr) minmax(0,.85fr) 1rem; }}
 .tb-gA {{ grid-template-columns:minmax(0,1.6fr) repeat(4,minmax(0,1fr)) 1rem; }}
 .tb-gD {{ grid-template-columns:minmax(7rem,.95fr) minmax(0,.9fr) minmax(0,1.5fr) 4.6rem 6rem 5.4rem minmax(11rem,1.15fr) minmax(0,.95fr) minmax(0,.85fr) 1rem; }}
 .tb-dias b {{ font-size:1.12rem; }}
@@ -341,7 +341,7 @@ CSS = f"""<style>
   .tb-gH {{ grid-template-columns:5.5rem 8.4rem minmax(0,1.5fr) minmax(0,.8fr) 5.8rem 5rem 6.2rem .9rem; }}
   .tb-gE {{ grid-template-columns:9.8rem 7.9rem minmax(0,1fr) 5.6rem 6rem 6rem .9rem; }}
   .tb-gR {{ grid-template-columns:minmax(0,1.5fr) 4.6rem 5.8rem 5.2rem 6.2rem 6.6rem .9rem; }}
-  .tb-gO {{ grid-template-columns:6.6rem minmax(0,1.3fr) minmax(0,1fr) 7.6rem minmax(0,1.1fr) 5.8rem 5.6rem .9rem; }}
+  .tb-gO {{ grid-template-columns:6.6rem minmax(0,1.3fr) minmax(0,1fr) 7.6rem minmax(0,1.1fr) 5.8rem .9rem; }}
   .tb-gD {{ grid-template-columns:6.2rem minmax(0,1.4fr) 3.4rem 5.2rem 4.6rem 7.2rem minmax(5.6rem,1fr) 5.6rem .9rem; }}
   .tb-gO .tz-mini, .tb-gD .tz-mini, .tb-li .tz-mini {{ width:6.8rem; }}
   .tb-dq {{ display:none !important; }}

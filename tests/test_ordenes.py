@@ -400,9 +400,12 @@ def test_por_responsable_salen_todos_los_de_listas_aunque_tengan_cero(libros):
     assert csv and not [k for k in csv if oc._slug("Juan de Dios") in k], "sin órdenes no hay nada que descargar"
 
 
-def test_la_tabla_general_no_trae_recepcion_ni_lineas(libros):
-    cabeza = _md(_seccion().tabs[0]).split("<details class=\"tb-f\"")[0]
-    assert "Recepción" not in cabeza and "Líneas" not in cabeza
+def test_la_tabla_general_no_trae_recepcion_lineas_ni_actualizado(libros):
+    md = _md(_seccion().tabs[0])
+    cabeza = md.split("<details class=\"tb-f\"")[0]
+    assert "<span>Orden</span>" in cabeza, "la prueba mira el encabezado de verdad"
+    assert not [x for x in ("Recepción", "Líneas", "Actualizado") if x in cabeza]
+    assert not [fila for fila in md.split("<summary>")[1:] if ">hace " in fila.split("</summary>")[0]]
 
 
 def test_contenedores_de_ordenes_filtran_la_lista(libros):

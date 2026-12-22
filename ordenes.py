@@ -1386,14 +1386,13 @@ def _html_orden(o, lineas: pd.DataFrame, abierta: bool = False) -> str:
     ests = list(lineas["Estatus"])
     estatus = f'<span class="{_estatus_orden(o)}">{_esc(o.Derivado)}</span>'
     doc, prov, emp = _esc(o.Doc), _esc(o.Proveedor or "sin proveedor"), _esc(o.Empresa)
-    hace = _actualizado(o.Dias, o.SinSello)
     return tb.html_fila(
         "tb-gO",
         [f'<b class="tb-n">{doc}</b><small>{_esc(o.Facturas)}</small>', f'<b>{prov}</b><small class="tb-cq">{emp}</small>',
-         (emp, "tb-dq"), _esc(o.Responsable), _mini_orden(ests), estatus, (_fd(o.ETA), "tb-n"), hace],
+         (emp, "tb-dq"), _esc(o.Responsable), _mini_orden(ests), estatus, (_fd(o.ETA), "tb-n")],
         [(f'<b class="tb-n">{doc}</b>', estatus),
          (f"<b>{prov}</b>", f'<span class="tb-gris">ETA {_fd(o.ETA)}</span>' if _hay(o.ETA) else ""),
-         (f'<span class="tb-gris">{_esc(o.Responsable)}</span>', hace.replace("<small>", '<small class="tb-solo-pc">'))],
+         (f'<span class="tb-gris">{_esc(o.Responsable)}</span>', "")],
         _detalle_orden(o, lineas), abierta)
 
 
@@ -1446,8 +1445,7 @@ def _vista_general(d: dict, usuario: str, rol: str) -> None:
     por_doc, vacia = _por_doc(l), l.iloc[0:0]
     puede = rol in ROLES_ESCRITURA
     with st.container(key="tbl_oc_g", gap=None):
-        cabeza = tb.encabezado_tabla("tb-gO", ["Orden", "Proveedor", ("Empresa", "tb-dq"), "Responsable", "Ruta", "Estatus", "ETA",
-                                               "Actualizado"])
+        cabeza = tb.encabezado_tabla("tb-gO", ["Orden", "Proveedor", ("Empresa", "tb-dq"), "Responsable", "Ruta", "Estatus", "ETA"])
         if v.empty:
             st.markdown(cabeza + '<div class="tb-vacio">Ninguna orden coincide con este filtro.</div>', unsafe_allow_html=True)
         elif not puede:

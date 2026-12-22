@@ -119,43 +119,74 @@ def test_viewer_no_crea_nada(libros):
     assert any("todavía no existe" in i.value for i in at.info)
 
 
+def _contenedor(at, titulo, indice=1):
+    """Los renglones de un contenedor de Entrega Provisional: [título, valor, pie]."""
+    return next(p for p in (str(b.label).split("\n\n") for b in at.tabs[indice].button) if p[0] == titulo)
+
+
 def test_vista_con_datos_pendientes_total_y_rojo(libros):
     _datos(libros)
     antes = {h.title: dict(h.celdas) for h in libros.LIBRO.hojas if h.title != "Log"}
     at = _ir("2222")
     sin_errores(at)
     html = _html(at)
-    assert 'Pendientes</div><div class="n">3</div>' in html
-    assert "RD$ 1,600,325.60" in html, "total por pagar = suma de los 3 pendientes"
-    assert "Pendientes por antigüedad" not in html and "Desglose por expediente" not in html
-    # 25 nov 2026 (pedido de Dauris): el encabezado pasa del azul claro al degradado azul→turquesa de Órdenes de compra
-    assert ".ep-tabla thead tr { background:linear-gradient(90deg,#2E86DE,#17A2B8); }" in html, "encabezado en degradado"
-    assert "background:#DBEAFE" not in html.split(".ep-tabla th")[1].split("}")[0], "ya no es azul claro ni negro"
-    assert html.count('td class="rojo"') == 1, "solo el de 10 días; el de 2 no es rojo"
-    assert "1300850722600962" in html and "Llegada: 31 jul 2026" in html
-    assert "GENERADOR 350KW · 2 · Llegada:" in html
-    assert 'class="ep-decl">Declaración D-1' in html, "la declaración va debajo del BL"
-    assert 'Número de declaración</span>' not in html, "ya no está en los totales del desglose"
-    assert html.count('class="ep-emp">Antillana Comercial</span>') == 4, "las 4 entregas salen como Antillana Comercial"
-    assert 'ep-emp">Tecnicaribe' not in html and 'ep-emp">Motor Ibérico' not in html
-    assert "D-4" in html, "con Estatus Todos también se ve el pagado"
-    cuerpo_tabla = html[html.index("<tbody>"):html.index("</tbody>")]
-    assert "D-4" not in cuerpo_tabla, "el pagado no está en Pendientes por antigüedad"
-    assert cuerpo_tabla.index("D-1") < cuerpo_tabla.index("D-2") < cuerpo_tabla.index("D-3"), "más retraso arriba"
+    nombres = [str(b.label).split("\n\n")[0] for b in at.tabs[1].button if str(b.key).startswith("tbkep_")]
+    assert nombres == ["Vencidas", "Por vencer", "Promedio de pago", "Pagadas", "Total por pagar"]
+    assert _contenedor(at, "Vencidas")[1] == "2" and _contenedor(at, "Por vencer")[1] == "1"
+    assert _contenedor(at, "Pagadas")[1] == "1"
+    assert _contenedor(at, "Total por pagar")[1:] == ["RD$ 1,600,325.60", "3 entregas"], "suma de los 3 pendientes"
+    assert html.count('tb-rojo">10 días tarde') == 2, "solo el de 10 días va en rojo (renglón de computadora y de teléfono)"
+    assert 'tb-ambar">2 días tarde' in html and 'tb-rojo">2 días tarde' not in html
+    assert "1300850722600962" in html and "Llegada</i><small>31 jul 2026" in html
+    assert "GENERADOR 350KW" in html and "Cantidad</small>2" in html
+    assert "Empresa" not in html and "Antillana Comercial" not in html, "sin columna Empresa (pedido de Dauris)"
+    assert "D-4" not in html, "abre en Pendiente: el pagado no sale"
+    assert html.index("D-1") < html.index("D-2") < html.index("D-3"), "más retraso arriba"
     assert {h.title: dict(h.celdas) for h in libros.LIBRO.hojas if h.title != "Log"} == antes, "viewer: cero escrituras"
+
+
+def test_las_no_vencidas_se_ordenan_por_su_vencimiento(libros):
+    h = HOY()
+    libros.LIBRO.agregar(ep.NOMBRE_EP, [
+        ep.COLUMNAS_EP,
+        ["", "LEJOS", "B1", "x", 1, "", serial(h + timedelta(days=30)), 10, ""],
+        ["", "SINFECHA", "B2", "x", 1, "", "", 10, ""],
+        ["", "CERCA", "B3", "x", 1, "", serial(h + timedelta(days=3)), 10, ""],
+        ["", "TARDE", "B4", "x", 1, "", serial(h - timedelta(days=1)), 10, ""],
+    ])
+    html = _html(_ir("2222"))
+    assert html.index("TARDE") < html.index("CERCA") < html.index("LEJOS") < html.index("SINFECHA")
+
+
+def test_contenedores_de_entrega_provisional_filtran_y_limpiar_regresa(libros):
+    _datos(libros)
+    at = _ir("2222")
+    clic = lambda clave: next(b for b in at.tabs[1].button if str(b.key) == clave).click().run()
+    clic("tbkep_rojo_vencidas")
+    sin_errores(at)
+    assert "D-1" in _html(at) and "D-2" in _html(at) and "D-3" not in _html(at)
+    clic("tbkep_azul_por_vencer")
+    assert "D-3" in _html(at) and "D-1" not in _html(at)
+    clic("tbkep_verde_pagadas")
+    sin_errores(at)
+    html = _html(at)
+    assert at.selectbox(key="ep_estatus").value == "Pagado" and "D-4" in html and "D-1" not in html
+    assert "final h ic-dinero" in html, "Pagado va en verde en el recorrido"
+    clic("ep_limpiar")
+    assert at.selectbox(key="ep_estatus").value == "Pendiente" and "D-1" in _html(at) and "D-3" in _html(at)
 
 
 def test_filtro_pagado_y_pendiente_por_mes(libros):
     _datos(libros)
     at = _ir("1111")
-    assert [x.label for x in at.tabs[1].selectbox] == ["Estatus", "Pendiente por mes"], "sin filtro Empresa"
+    assert [x.label for x in at.tabs[1].selectbox] == ["Estatus", "Mes de vencimiento"], "sin filtro Empresa"
     at.selectbox(key="ep_estatus").set_value("Pagado").run()
     sin_errores(at)
     html = _html(at)
-    assert "D-4" in html and "D-1" not in html and "Pagado</span>" in html
-    assert "<tbody>" not in html, "sin pendientes en la selección no hay tabla"
+    assert "D-4" in html and "D-1" not in html and "RD$ pagado" in html
+    assert "RD$ pendiente" not in html, "sin pendientes en la selección no hay tabla de pendientes"
 
-    # Pendiente por mes: mes de la fecha de pago y cantidad de entregas PENDIENTES de ese mes
+    # Con Pendiente, cada mes dice cuántas entregas PENDIENTES vencen en él
     h = HOY()
     pend = [h - timedelta(days=10), h - timedelta(days=2), h + timedelta(days=5)]
     clave = lambda d: f"{d.year}-{d.month:02d}"
@@ -163,14 +194,13 @@ def test_filtro_pagado_y_pendiente_por_mes(libros):
     esperados = [d for d in pend if clave(d) == mes_d1]
     at.selectbox(key="ep_estatus").set_value("Pendiente").run()
     sel = at.selectbox(key=at.session_state["ep_mes_wk"])
-    assert sel.label == "Pendiente por mes"
-    etiqueta = f"{ep.MESES_ES_CORTO[int(mes_d1[5:])]} {mes_d1[:4]} · {len(esperados)} " \
-               f"{'entrega' if len(esperados) == 1 else 'entregas'}"
+    assert sel.label == "Mes de vencimiento"
+    etiqueta = f"{ep.MESES_ES_CORTO[int(mes_d1[5:])]} {mes_d1[:4]}, {len(esperados)}"
     assert etiqueta in list(sel.options), (etiqueta, list(sel.options))
     sel.set_value(mes_d1).run()
     sin_errores(at)
     html = _html(at)
-    assert f'Pendientes</div><div class="n">{len(esperados)}</div>' in html
+    assert int(_contenedor(at, "Vencidas")[1]) + int(_contenedor(at, "Por vencer")[1]) == len(esperados)
     assert "D-1" in html and "D-4" not in html
 
 
@@ -195,7 +225,7 @@ def test_pestana_caida_no_tumba_las_otras_pestanas(libros):
     assert any("rechazó el acceso" in e.value for e in at.error), "Taller avisa dentro de su pestaña"
     html = _html(at)
     assert "Pendientes por antigüedad" in _html(at, 0), "Embarques sigue en pie"
-    assert 'Pendientes</div><div class="n">3</div>' in html, "Entrega Provisional sigue en pie"
+    assert "RD$ pendiente" in html and _contenedor(at, "Total por pagar")[2] == "3 entregas", "Entrega Provisional sigue en pie"
 
 
 def test_pestanas_de_origen_en_orden_y_todas_se_dibujan_en_una_pasada(libros):
@@ -208,8 +238,8 @@ def test_pestanas_de_origen_en_orden_y_todas_se_dibujan_en_una_pasada(libros):
     assert [t.label for t in at.tabs][:3] == ["Embarques", "Entrega Provisional", "Repuesto y Taller"]
     assert not [x for x in at.selectbox if x.label == "Origen"], "ya no hay desplegable Origen"
     assert "Pendientes por antigüedad" in _html(at, 0)                      # Embarques
-    assert 'Pendientes</div><div class="n">3</div>' in _html(at, 1)          # Entrega Provisional
-    assert "Importaciones 2026 · Repuesto y Taller" in _html(at, 2)        # Repuesto y Taller (v5.39: sin «leído a las»)
+    assert _contenedor(at, "Total por pagar")[2] == "3 entregas"             # Entrega Provisional
+    assert "Proveedor local" in _html(at, 2) and "Pendientes por antigüedad" in _html(at, 2)      # Repuesto y Taller
 
 
 def test_sin_taller_solo_dos_pestanas(libros, monkeypatch):
@@ -253,13 +283,14 @@ def test_en_pantalla_dice_fecha_de_vencimiento_y_el_sheet_acepta_ese_encabezado(
     _datos(libros)
     at = _ir("1111")
     html = _html(at)
-    assert "Fecha de Vencimiento" in html and "Fecha de vencimiento" in html
+    assert "<span>Vencimiento</span>" in html and "Vencimiento</i><small>" in html
     assert "Fecha de Pago" not in html and "Fecha de pago" not in html
     assert ep._canonizar_encabezados(["Fecha de Vencimiento"]) == [ep.COL_LIMITE]
 
 
 def test_vencimiento_en_pantalla_como_numero_y_texto_dia_mes(libros):
-    assert ep._fn(date(2026, 11, 26)) == "26 Noviembre 2026" and ep._fn(None) == "—"
+    """El mes siempre en letras (02 dic 2026): con el mes en número, 12/02 se podía leer al revés."""
+    assert ep._fd(date(2026, 11, 26)) == "26 nov 2026"
     filas = [ep.COLUMNAS_EP,
              ["Antillana Comercial", "D-1", "BL-1", "GRÚA", 1, "26/10/2026", "12/02/2026", 3159249.26, ""],
              ["Antillana Comercial", "D-2", "BL-2", "X", 1, "", "01/05/2027", 100, ""],
@@ -268,9 +299,9 @@ def test_vencimiento_en_pantalla_como_numero_y_texto_dia_mes(libros):
     at = _ir("1111")
     sin_errores(at)
     html = _html(at)
-    for esperado in ("02 Diciembre 2026", "05 Enero 2027", "26 Noviembre 2026"):
+    for esperado in ("02 dic 2026", "05 ene 2027", "26 nov 2026"):
         assert esperado in html, esperado
-    assert "26/11/2026" not in html and "26/nov/2026" not in html and "26 nov 2026" not in html
+    assert "26/11/2026" not in html and "12/02/2026" not in html
 
 
 def test_texto_ambiguo_se_lee_mes_dia_y_el_claro_no_cambia():

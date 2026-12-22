@@ -2,6 +2,7 @@
 contra un Google Sheet falso en memoria. No tocan la red ni el Sheet real."""
 from datetime import date, timedelta
 
+import re
 import pytest
 
 import sheets_io as sio
@@ -462,12 +463,71 @@ def test_abono_parcial_se_suma_se_descuenta_y_queda_en_la_bitacora(libros):
     assert not at.error, [e.value for e in at.error]
     assert t.real(3, 14) == 3500 and t.real(3, 9) == 85000, "el monto original no se reescribe"
     assert t.real(3, 7) == "", "con restante sigue Pendiente"
-    assert "RD$ 81,500.00" in _html(at) and "− RD$ 3,500.00" in _html(at)
-    assert "RD$ 81,500.00</div>" in _html(at), "Total por pagar suma restantes"
+    html = _html(at)
+    assert "Abonado</i><small>RD$ 3,500.00" in html and "Restante</i><small>RD$ 81,500.00" in html
+    assert "Monto original</small>RD$ 85,000.00" in html
+    assert html.count(">abonado 3,500.00</small>") == 2 and html.count(">abonado ") == 2, \
+        "el abono se ve sin abrir la fila (computadora y teléfono), y solo en la que lo tiene"
+    total = next(str(b.label) for b in at.button if str(b.key) == "tbktaller_marino_doble_fijo_total")
+    assert "RD\\$ 81,500.00" in total, "Total por pagar suma restantes"
     _abonar(at, 3, 1500.0)
     assert t.real(3, 14) == 5000, "los abonos se acumulan"
     log = [str(x) for x in libros.LIBRO.hoja("Log").celdas.values()]
     assert any("abono del " in x and "restante RD$ 80,000.00" in x for x in log)
+
+
+def _boton(at, clave):
+    return next(b for b in at.button if str(b.key) == clave)
+
+
+def test_taller_abono_y_pago_desde_la_fila(libros):
+    """v6.2: abonar, marcar pagado y editar se hacen en la fila, con las mismas funciones de escritura del pie."""
+    t = _con_abonos(libros)
+    at = _ir_taller("333333")
+    _boton(at, f"tfila_abono_{_v(at)}_3").click().run()
+    sin_errores(at)
+    v = _v(at)
+    at.number_input(key=f"f_tbo_DOP_{v}_3").set_value(3500.0).run()
+    at.button(key=f"f_tbo_ok_{v}_3").click().run()
+    sin_errores(at)
+    assert not at.error, [e.value for e in at.error]
+    assert t.real(3, 14) == 3500 and t.real(3, 9) == 85000 and t.real(2, 13) == "", "solo la fila pedida"
+    assert not [n for n in at.number_input if str(n.key).startswith("f_tbo_")], "al guardar se cierra el formulario"
+    v = _v(at)
+    _boton(at, f"tfila_pago_{v}_3").click().run()
+    next(b for b in at.button if str(b.key).startswith("f_") and str(b.label) == "Marcar pagado").click().run()
+    sin_errores(at)
+    assert t.real(3, 7) != "" and t.real(2, 7) == "", "fecha de pago en su fila y en ninguna otra"
+
+
+def test_taller_en_la_fila_no_escribe_si_la_solicitud_cambio_en_el_sheet(libros):
+    t = _con_abonos(libros)
+    at = _ir_taller("333333")
+    v = _v(at)
+    _boton(at, f"tfila_abono_{v}_3").click().run()
+    t.celdas[(3, 9)] = 99000                       # otra persona cambia el monto mientras el formulario está abierto
+    at.number_input(key=f"f_tbo_DOP_{v}_3").set_value(3500.0).run()
+    at.button(key=f"f_tbo_ok_{v}_3").click().run()
+    sin_errores(at)
+    assert at.error, "avisa que la fila cambió"
+    assert t.real(3, 14) == "" and t.real(3, 9) == 99000, "no se escribió nada"
+
+
+def test_taller_abre_en_pendientes_y_los_contenedores_filtran(libros):
+    _con_abonos(libros)
+    at = _ir_taller("1111")
+    filas = lambda: _html(at).count('"tb-g tb-gR"')
+    nombres = [str(b.label).split("\n\n")[0] for b in at.button if str(b.key).startswith("tbktaller_")]
+    assert nombres == ["Pendientes", "Promedio de pago", "Pagados", "Total por pagar"]
+    assert at.selectbox(key="taller_estatus").value == "Pendiente" and filas() == 3
+    _boton(at, "tbktaller_verde_Pagado").click().run()
+    sin_errores(at)
+    assert at.selectbox(key="taller_estatus").value == "Pagado" and filas() == 2
+    assert len(re.findall(r'class="tz-nd [^"]*final[^"]*ic-listo', _html(at))) == 2, "Pagado va en verde en el recorrido"
+    _boton(at, "taller_limpiar").click().run()
+    assert at.selectbox(key="taller_estatus").value == "Pendiente"
+    solo_mira = _ir_taller("2222")
+    assert not [b for b in solo_mira.button if str(b.key).startswith("tfila_")], "quien solo mira no ve acciones"
 
 
 def test_abono_mayor_que_el_restante_o_antes_de_la_solicitud_no_escribe(libros):
@@ -557,8 +617,11 @@ def test_agregar_no_reutiliza_un_renglon_con_abono(libros):
 def test_sin_columnas_de_abono_la_seccion_queda_como_antes(libros):
     at = _ir_taller("1111")
     sin_errores(at)
-    assert "DOP pendiente" in _html(at) and "Restante" not in _html(at)
+    html = _html(at)
+    assert "RD$ pendiente" in html and "Por pagar</i>" in html
+    assert "restante</span>" not in html and "Restante</i>" not in html and "Abonado</i>" not in html
     assert not [s for s in at.selectbox if str(s.key).startswith("tbo_")]
+    assert not [b for b in at.button if str(b.label) == "Registrar abono"]
 
 
 def test_viewer_ve_el_restante_pero_no_puede_abonar(libros):

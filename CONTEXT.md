@@ -7,7 +7,7 @@ Repo PÚBLICO: aquí no van credenciales, PINs, correos de cuentas de servicio n
 
 ## Qué es
 
-App Streamlit (v6.1 [L]) sobre un Google Sheet vía gspread. Secciones: Tránsito (clave interna "Dashboard"; rótulo desde v5.57), Analítica (solo lectura), Histórico, Estatus de Pago y, solo para admin, Agregar, Editar, Carga masiva y Herramientas.
+App Streamlit (v6.2 [L]) sobre un Google Sheet vía gspread. Secciones: Tránsito (clave interna "Dashboard"; rótulo desde v5.57), Analítica (solo lectura), Histórico, Estatus de Pago y, solo para admin, Agregar, Editar, Carga masiva y Herramientas.
 Despliegue: Streamlit Community Cloud, gratis, rama `main` [D]. No hay README.
 - OJO (17 nov 2026): al subir a `main`, Community Cloud recarga los módulos cambiados en caliente y puede quedarse con la versión VIEJA de `sheets_io.py` en memoria. Si un módulo nuevo importa nombres nuevos de `sheets_io`, la app cae con ImportError hasta reiniciarla: después de un push así, Reboot desde share.streamlit.io (pasó con la v5.15, ~4 min caída).
 
@@ -17,7 +17,7 @@ Despliegue: Streamlit Community Cloud, gratis, rama `main` [D]. No hay README.
 calentador.py    hilo que mantiene calientes las lecturas (v5.43); lo arranca app.py.
 sheets_io.py     constantes de columnas/pestañas, acceso a Sheets, caché, reintentos, bitácora. No importa módulos propios.
   ← logica.py        reglas de negocio puras, sin Streamlit.
-  ← ui_tablero.py    piezas visuales de las cinco pantallas (v6.0, DECISIONS #70): contenedores, tabla con filas que se abren, curvas, barras. Solo HTML/CSS y widgets; no importa nada de la app.
+  ← ui_tablero.py    piezas visuales de todas las pantallas de consulta (v6.0 y v6.2, DECISIONS #70 y #72): contenedores, tabla con filas que se abren, curvas, barras. Solo HTML/CSS y widgets; no importa nada de la app.
   ← trazabilidad.py  ruta de pasos (Llegada → … → Liquidado) y liquidación manual (v5.45); lo usan ui_componentes, vistas_admin y pagos.
   ← ui_componentes.py  CSS global, Tránsito y Puerto/Aeropuerto.
   ← ui_historico.py   filas del Histórico y de su lista Liquidación, y el cotejo.

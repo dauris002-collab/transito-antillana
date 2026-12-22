@@ -1,11 +1,11 @@
 """
-taller.py - Sección Taller, paso 1: vínculo de SOLO LECTURA con el Sheet aparte
+taller.py - Repuesto y Taller, dentro de Estatus de Pago
 ================================================================================
 
-Muestra lo que hay en el Sheet de Repuesto y Taller (secret TALLER_SHEET_ID), leído con su
-propia llamada y su propia caché (sheets_io.cargar_taller): un fallo de Taller no
-toca Tránsito ni Pagos. Esta versión sirve para comprobar el vínculo y los datos;
-las tarjetas, las fichas y los formularios llegan en pasos siguientes.
+Muestra el Sheet de Repuesto y Taller (secret TALLER_SHEET_ID), leído con su propia
+llamada y su propia caché (sheets_io.cargar_taller): un fallo de Taller no toca
+Tránsito ni Pagos. Abonar, marcar pagado y editar se hacen en la fila o en el pie de
+la página; las dos vías usan las mismas funciones de escritura de sheets_io.
 
 Capa: igual que pagos.py (importa de sheets_io hacia abajo). No importa pagos.py a
 propósito: un cambio en Pagos no debe poder romper Taller.
@@ -42,7 +42,9 @@ from sheets_io import (
     snapshot_taller, taller_agregar, taller_editar, taller_limpiar, taller_marcar_pago,
 )
 from html import escape as _esc
-from ui_encabezado import encabezado_html, recordar_filtro, restaurar_filtro
+from ui_encabezado import recordar_filtro, restaurar_filtro
+import trazabilidad as tz
+import ui_tablero as tb
 
 # El Sheet puede traer "ANTILLANA" o "Antillana Comercial": ambas valen.
 _EMPRESAS = {
@@ -211,14 +213,6 @@ def ordenar_taller(df: pd.DataFrame) -> pd.DataFrame:
     return df.loc[clave.sort_values(["p", "s", "d", "f"]).index]
 
 
-def _fecha(d) -> str:
-    return "—" if d is None or pd.isna(d) else d.strftime("%d/%m/%Y")
-
-
-def _num(x, prefijo: str = "", decimales: int = 0) -> str:
-    return "—" if pd.isna(x) else f"{prefijo}{x:,.{decimales}f}"
-
-
 def _ini_monto(x) -> float:
     return 0.0 if x is None or pd.isna(x) else float(x)
 
@@ -272,31 +266,50 @@ def _cifras(fila: dict, campo: str) -> list:
             if not pd.isna(fila.get(campo + m)) and fila[campo + m] > 0]
 
 
+def _tomar(datos_raw: pd.DataFrame, df: pd.DataFrame, n: int, clave: str):
+    """Datos y huella del renglón `n`, tomados UNA vez (al seleccionarlo o al abrir su formulario) y guardados
+    en session_state[clave]. La escritura compara esa huella con el Sheet en vivo. None si ya no está."""
+    sel = st.session_state.get(clave)
+    if not sel or sel["fila"] != n:
+        crudo = datos_raw[datos_raw["FilaSheet"] == n]
+        if crudo.empty:
+            st.warning("Ese renglón ya no está. Pulsa ↻ Actualizar.")
+            return None
+        sel = {"fila": n, "snap": snapshot_taller(crudo.iloc[0]), "vals": df[df["Fila"] == n].iloc[0].to_dict()}
+        st.session_state[clave] = sel
+    return sel
+
+
+def _elegir(filas: pd.DataFrame, clave_sel: str, clave_huella: str, clave_recargar: str, datos_raw, df):
+    """Selector de renglón de los formularios del pie. Devuelve lo mismo que _tomar, o None."""
+    etiquetas = {r.Fila: f"Fila {r.Fila} · {r.Proveedor} · {r.Empresa}" + (" · Pagado" if r.Pagado else "")
+                 for r in filas.itertuples()}
+    n = st.selectbox("Renglón", list(filas["Fila"]), index=None, format_func=etiquetas.get,
+                     placeholder="Elige un renglón", key=clave_sel)
+    if n is None:
+        st.session_state.pop(clave_huella, None)
+        return None
+    sel = _tomar(datos_raw, df, n, clave_huella)
+    if sel and st.button("Recargar este renglón", key=clave_recargar):
+        st.session_state.pop(clave_huella, None)
+        st.rerun()
+    return sel
+
+
 def _abono(datos_raw: pd.DataFrame, df: pd.DataFrame, v: int):
-    """Pestaña «Registrar abono»: solo renglones pendientes. La huella del renglón se
-    toma al seleccionarlo, igual que al editar."""
+    """Pestaña «Registrar abono»: solo renglones pendientes."""
     pend = ordenar_taller(df[~df["Pagado"]]) if not df.empty else df
     if pend.empty:
         st.info("No hay renglones pendientes.")
         return
-    etiquetas = {r.Fila: f"Fila {r.Fila} · {r.Proveedor} · {r.Empresa}" for r in pend.itertuples()}
-    n = st.selectbox("Renglón", list(pend["Fila"]), index=None, format_func=etiquetas.get,
-                     placeholder="Elige un renglón", key=f"tbo_sel_{v}")
-    if n is None:
-        st.session_state.pop("taller_snap_abono", None)
-        return
-    sel = st.session_state.get("taller_snap_abono")
-    if not sel or sel["fila"] != n:
-        crudo = datos_raw[datos_raw["FilaSheet"] == n]
-        if crudo.empty:
-            st.warning("Ese renglón ya no está. Pulsa Actualizar datos.")
-            return
-        sel = {"fila": n, "snap": snapshot_taller(crudo.iloc[0]), "vals": df[df["Fila"] == n].iloc[0].to_dict()}
-        st.session_state["taller_snap_abono"] = sel
-    if st.button("Recargar este renglón", key=f"tbo_rec_{v}"):
-        st.session_state.pop("taller_snap_abono", None)
-        st.rerun()
-    ini = sel["vals"]
+    sel = _elegir(pend, f"tbo_sel_{v}", "taller_snap_abono", f"tbo_rec_{v}", datos_raw, df)
+    if sel:
+        _form_abono(datos_raw, sel, v)
+
+
+def _form_abono(datos_raw: pd.DataFrame, sel: dict, v: int, pre: str = ""):
+    """Registrar o borrar abonos de un renglón. `pre` distingue las claves del formulario de la fila."""
+    n, ini = sel["fila"], sel["vals"]
     monedas = [(etq, clave, ini["Restante" + clave]) for etq, clave, col in
                (("US$", "USD", COL_T_ABONO_USD), ("RD$", "DOP", COL_T_ABONO_DOP))
                if col in datos_raw.columns and not pd.isna(ini["Restante" + clave]) and ini["Restante" + clave] > 0]
@@ -307,9 +320,9 @@ def _abono(datos_raw: pd.DataFrame, df: pd.DataFrame, v: int):
         montos = {}
         for columna, (etq, clave, _) in zip(columnas, monedas):
             montos[clave] = columna.number_input(f"Abono {etq}", min_value=0.0, step=0.01, format="%.2f",
-                                                 value=0.0, key=f"tbo_{clave}_{v}_{n}")
+                                                 value=0.0, key=f"{pre}tbo_{clave}_{v}_{n}")
         fecha = columnas[-1].date_input("Fecha del abono", value=hoy_rd(), max_value=hoy_rd(),
-                                        format="DD/MM/YYYY", key=f"tbo_fec_{v}_{n}")
+                                        format="DD/MM/YYYY", key=f"{pre}tbo_fec_{v}_{n}")
         lineas, excede = [], False
         for etq, clave, resto in monedas:
             despues = round(resto - (montos[clave] or 0), 2)
@@ -323,16 +336,42 @@ def _abono(datos_raw: pd.DataFrame, df: pd.DataFrame, v: int):
             if total <= 0:
                 lineas.append("Con este abono el renglón queda **Pagado** con la fecha del abono.")
             st.info(_sin_formula("  \n".join(lineas)))
-        if st.button("Registrar abono", type="primary", key=f"tbo_ok_{v}_{n}"):
+        if st.button("Registrar abono", type="primary", key=f"{pre}tbo_ok_{v}_{n}"):
             _resultado(*taller_abonar(n, sel["snap"], montos.get("USD"), montos.get("DOP"), fecha))
     abonado = _cifras(ini, "Abonado")
     if abonado:
         st.caption(_sin_formula("Abonado hasta ahora: " + " · ".join(abonado)
                                 + ". La fecha de cada abono queda en la bitácora."))
         confirmo = st.checkbox("Confirmo borrar los abonos de este renglón (para corregir un error)",
-                               key=f"tbo_del_ok_{v}_{n}")
-        if st.button("Borrar abonos", disabled=not confirmo, key=f"tbo_del_{v}_{n}"):
+                               key=f"{pre}tbo_del_ok_{v}_{n}")
+        if st.button("Borrar abonos", disabled=not confirmo, key=f"{pre}tbo_del_{v}_{n}"):
             _resultado(*taller_quitar_abonos(n, sel["snap"]))
+
+
+def _form_pago(sel: dict, v: int, pre: str = ""):
+    """Marcar pagado (o corregir la fecha) y, si ya lo estaba, quitar el pago."""
+    n, ini = sel["fila"], sel["vals"]
+    pc1, pc2, pc3 = st.columns([2, 1, 1], vertical_alignment="bottom")
+    pago_ini = ini.get("Pago") or hoy_rd()
+    fpago = pc1.date_input("Fecha de pago", value=pago_ini, max_value=max(hoy_rd(), pago_ini),
+                           format="DD/MM/YYYY", key=f"{pre}tpg_{v}_{n}")
+    if pc2.button("Marcar pagado", key=f"{pre}tpm_{v}_{n}", type="primary" if pre else "secondary"):
+        _resultado(*taller_marcar_pago(n, sel["snap"], fpago))
+    if ini.get("Pagado") and pc3.button("Quitar pago", key=f"{pre}tpq_{v}_{n}"):
+        _resultado(*taller_marcar_pago(n, sel["snap"], None))
+
+
+def _form_editar(sel: dict, v: int, pre: str = ""):
+    n, ini = sel["fila"], sel["vals"]
+    abonado = _cifras(ini, "Abonado")
+    if abonado:
+        st.caption(_sin_formula("Este renglón tiene abonos (" + " · ".join(abonado) + "). El monto pendiente "
+                                "es el original: no le restes los abonos."))
+    with st.form(f"{pre}taller_form_edit_{v}_{n}", border=not pre):
+        datos = _campos(f"{pre}ted_{v}_{n}", ini)
+        if st.form_submit_button("Guardar cambios", type="primary"):
+            datos["corte"] = ini.get("Pago")      # el pago se maneja aparte
+            _resultado(*taller_editar(n, sel["snap"], datos))
 
 
 def _resultado(ok: bool, msg: str):
@@ -341,6 +380,8 @@ def _resultado(ok: bool, msg: str):
         st.session_state["taller_v"] = st.session_state.get("taller_v", 0) + 1
         st.session_state.pop("taller_snap", None)
         st.session_state.pop("taller_snap_abono", None)
+        st.session_state.pop("taller_snap_fila", None)
+        st.session_state.pop("taller_accion", None)
         st.session_state["taller_msg"] = msg
         st.rerun()
     else:
@@ -351,9 +392,6 @@ def _gestion(datos_raw: pd.DataFrame, df: pd.DataFrame):
     """Agregar / editar / pagar / vaciar. Solo rol taller o admin (se vuelve a
     verificar dentro de cada función de escritura)."""
     v = st.session_state.get("taller_v", 0)
-    if st.session_state.get("taller_msg"):
-        st.success(st.session_state.pop("taller_msg"))
-    st.markdown("#### Gestionar Repuesto y Taller")
     con_abonos = any(c in datos_raw.columns for c in COLUMNAS_TALLER_ABONO)
     nombres = ["Agregar"] + (["Registrar abono"] if con_abonos else []) + ["Editar / pagar / vaciar"]
     pestanas = st.tabs(nombres)
@@ -370,231 +408,131 @@ def _gestion(datos_raw: pd.DataFrame, df: pd.DataFrame):
         if df.empty:
             st.info("No hay renglones para editar.")
             return
-        ordenado = ordenar_taller(df)
-        filas = list(ordenado["Fila"])
-        etiquetas = {r.Fila: f"Fila {r.Fila} · {r.Proveedor} · {r.Empresa}" + (" · Pagado" if r.Pagado else "")
-                     for r in ordenado.itertuples()}
-        n = st.selectbox("Renglón", filas, index=None, format_func=etiquetas.get,
-                         placeholder="Elige un renglón", key=f"taller_sel_{v}")
-        if n is None:
-            st.session_state.pop("taller_snap", None)
+        sel = _elegir(ordenar_taller(df), f"taller_sel_{v}", "taller_snap", f"taller_rec_{v}", datos_raw, df)
+        if not sel:
             return
-        sel = st.session_state.get("taller_snap")
-        if not sel or sel["fila"] != n:        # la huella se toma al SELECCIONAR, no al guardar
-            crudo = datos_raw[datos_raw["FilaSheet"] == n]
-            if crudo.empty:
-                st.warning("Ese renglón ya no está. Pulsa Actualizar datos.")
-                return
-            fila_df = df[df["Fila"] == n].iloc[0]
-            sel = {"fila": n, "snap": snapshot_taller(crudo.iloc[0]), "vals": fila_df.to_dict()}
-            st.session_state["taller_snap"] = sel
-        if st.button("Recargar este renglón", key=f"taller_rec_{v}"):
-            st.session_state.pop("taller_snap", None)
-            st.rerun()
-        ini = sel["vals"]
+        n = sel["fila"]
         st.caption("Datos tal como estaban al seleccionar el renglón. Si alguien lo cambia en el Sheet, "
                    "guardar se rechaza para no pisar su cambio.")
-        abonado = _cifras(ini, "Abonado")
-        if abonado:
-            st.caption(_sin_formula("Este renglón tiene abonos (" + " · ".join(abonado) + "). El monto pendiente "
-                                    "es el original: no le restes los abonos."))
-        with st.form(f"taller_form_edit_{v}_{n}"):
-            datos = _campos(f"ted_{v}_{n}", ini)
-            if st.form_submit_button("Guardar cambios", type="primary"):
-                datos["corte"] = ini.get("Pago")      # el pago se maneja abajo
-                _resultado(*taller_editar(n, sel["snap"], datos))
+        _form_editar(sel, v)
         st.markdown("**Pago**")
-        pc1, pc2, pc3 = st.columns([2, 1, 1])
-        pago_ini = ini.get("Pago") or hoy_rd()
-        fpago = pc1.date_input("Fecha de pago", value=pago_ini, max_value=max(hoy_rd(), pago_ini),
-                               format="DD/MM/YYYY", key=f"tpg_{v}_{n}")
-        if pc2.button("Marcar pagado", key=f"tpm_{v}_{n}"):
-            _resultado(*taller_marcar_pago(n, sel["snap"], fpago))
-        if ini.get("Pagado") and pc3.button("Quitar pago", key=f"tpq_{v}_{n}"):
-            _resultado(*taller_marcar_pago(n, sel["snap"], None))
+        _form_pago(sel, v)
         st.markdown("**Eliminar**")
         ok = st.checkbox("Confirmo vaciar este renglón (queda en la bitácora)", key=f"tel_ok_{v}_{n}")
         if st.button("Vaciar renglón", disabled=not ok, key=f"tel_{v}_{n}"):
             _resultado(*taller_limpiar(n, sel["snap"]))
 
 
-# --- Vista (mismo estilo que Estatus de Pagos de embarques) -----------------
-_CSS = (
-    "<style>"
-    ".tl-wrap { overflow-x:auto; margin:6px 0 16px; }"
-    ".tl-tabla { width:100%; border-collapse:separate; border-spacing:0; background:#fff;"
-    " border:1px solid #E5E7EB; border-radius:12px; overflow:hidden; box-shadow:0 1px 4px rgba(17,24,39,0.06); }"
-    ".tl-tabla thead tr { background:linear-gradient(90deg,#2E86DE,#17A2B8); }"
-    ".tl-tabla th { color:#fff; font-size:0.72rem; font-weight:700; text-transform:uppercase;"
-    " letter-spacing:0.05em; padding:13px 14px; text-align:center; vertical-align:middle; white-space:nowrap; }"
-    ".tl-tabla td { padding:11px 14px; text-align:center; vertical-align:middle; font-size:0.88rem; color:#111827;"
-    " border-top:1px solid #EEF2F6; white-space:nowrap; line-height:1.35; }"
-    ".tl-tabla tbody tr:nth-child(even) { background:#FBFCFE; }"
-    ".tl-tabla tbody tr:hover { background:#EFF6FF; }"
-    ".tl-tabla td.d { font-weight:800; } .tl-tabla td.v { color:#9CA3AF; }"
-    ".tl-tabla td.rojo { font-weight:800; color:#B91C1C; }"
-    ".tl-tabla td.ab { font-weight:700; color:#2E7D32; }"
-    ".tl-card { border:1px solid #E5E7EB; border-radius:12px; padding:16px 20px; margin-bottom:14px;"
-    " background:#fff; box-shadow:0 1px 4px rgba(17,24,39,0.06); }"
-    ".tl-cabeza { display:flex; justify-content:center; align-items:baseline; flex-wrap:wrap; gap:8px 16px;"
-    " text-align:center; }"
-    ".tl-prov { font-weight:700; font-size:1.02rem; color:#111827; }"
-    ".tl-emp { display:inline-block; background:#EEF2FF; color:#3730A3; font-size:0.72rem; font-weight:700;"
-    " padding:1px 10px; border-radius:999px; margin-left:10px; }"
-    ".tl-estado { display:inline-block; font-size:0.75rem; font-weight:700; color:#fff; padding:2px 12px;"
-    " border-radius:999px; }"
-    ".tl-meta { color:#6B7280; font-size:0.85rem; margin-top:2px; text-align:center; }"
-    ".tl-chips { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin:14px 0; }"
-    ".tl-chip { padding:6px 15px; border-radius:999px; color:#fff; font-size:0.83rem; font-weight:700;"
-    " overflow-wrap:anywhere; }"
-    ".tl-totales { display:flex; flex-wrap:wrap; justify-content:center; align-items:baseline; gap:28px; }"
-    ".tl-etq { font-size:0.68rem; text-transform:uppercase; letter-spacing:0.04em; color:#6B7280; display:block;"
-    " text-align:center; }"
-    ".tl-val { font-size:1.2rem; font-weight:800; color:#111827; display:block; text-align:center; }"
-    ".tl-val.f { font-size:0.95rem; }"
-    ".tl-pie { text-align:center; color:#9CA3AF; font-size:0.78rem; margin-top:10px; }"
-    "@media (max-width:640px) { .tl-totales { gap:14px 18px; } }"
-    ".tl-prio { display:inline-block; font-size:0.72rem; font-weight:800; letter-spacing:0.03em; padding:1px 10px;"
-    " border-radius:999px; border:2px solid; background:#fff; white-space:nowrap; }"
-    ".tl-prio b { font-size:0.95rem; }"
-    ".tl-tarjetas { display:grid; grid-template-columns:repeat(4,1fr); gap:1rem; margin:0.4rem 0 0.8rem; }"
-    ".tl-t { color:#fff; border-radius:14px; min-height:92px; display:flex; flex-direction:column;"
-    " align-items:center; justify-content:center; padding:14px 10px; text-align:center;"
-    " box-shadow:0 2px 8px rgba(17,24,39,0.12); }"
-    ".tl-t .e { font-size:0.68rem; font-weight:700; letter-spacing:0.05em; text-transform:uppercase; opacity:0.92; }"
-    ".tl-t .n { font-size:1.35rem; font-weight:800; margin-top:6px; }"
-    "@media (max-width:900px) { .tl-tarjetas { grid-template-columns:repeat(2,1fr); } }"
-    "</style>"
-)
+# --- Vista (mismas piezas que Embarques: ui_tablero) -----------------
 DIAS_ROJO = 30   # más de 30 días sin pagar: el contador sale en rojo
-_ESTATUS = ["Todos", "Pendiente", "Pagado"]
+_ESTATUS = ["Pendiente", "Pagado", "Todos"]
+_ESTATUS_INICIAL = "Pendiente"   # v6.2: abre en lo que se debe, como Embarques
 
 
 def _fd(d) -> str:
     return "—" if d is None or pd.isna(d) else f"{d.day:02d} {MESES_ES_CORTO[d.month]} {d.year}"
 
 
-def _usd(x) -> str:
-    return "—" if pd.isna(x) or not x else f"US$ {x:,.2f}"
+def _montos(r, campo: str, separador: str = " · ") -> str:
+    """'US$ 1.00 · RD$ 2.00' con lo que haya en '<campo>USD' / '<campo>DOP' (las monedas nunca se suman)."""
+    return separador.join(f"{etq} {v:,.2f}" for etq, v in (("US$", getattr(r, campo + "USD")), ("RD$", getattr(r, campo + "DOP")))
+                          if not pd.isna(v) and v)
 
 
-def _dop(x) -> str:
-    return "—" if pd.isna(x) or not x else f"RD$ {x:,.2f}"
-
-
-def _pildora(n) -> str:
-    if pd.isna(n):
-        return '<td class="v">—</td>'
-    n = int(n)
-    c = color_prioridad(n)
-    return f'<td><span class="tl-prio" style="border-color:{c}; color:{c};">PRIORIDAD&nbsp;<b>{n}</b></span></td>'
-
-
-def _celda(x, clase: str = "") -> str:
-    vacio = x is None or x == "" or (isinstance(x, float) and pd.isna(x))
-    return '<td class="v">—</td>' if vacio else f'<td class="{clase}">{_esc(str(x))}</td>'
-
-
-def _celdas_abono(r) -> list:
-    """Monto, Abonado y Restante. Cada cifra lleva su moneda; si el renglón tiene las
-    dos, van una debajo de otra (nunca sumadas)."""
-    monto, abonado, restante = [], [], []
-    for etq, m, a, resto in (("US$", r.USD, r.AbonadoUSD, r.RestanteUSD), ("RD$", r.DOP, r.AbonadoDOP, r.RestanteDOP)):
-        hay_monto, hay_abono = not pd.isna(m) and bool(m), not pd.isna(a) and bool(a)
-        if hay_monto:
-            monto.append(f"{etq} {m:,.2f}")
-        if hay_abono:
-            abonado.append(f"− {etq} {a:,.2f}")
-        if hay_monto or hay_abono:
-            restante.append(f"{etq} {resto:,.2f}")
-    celda = lambda lineas, clase: (f'<td class="{clase}">{"<br>".join(lineas)}</td>' if lineas
-                                   else '<td class="v">—</td>')
-    return [celda(monto, ""), celda(abonado, "ab"), celda(restante, "d")]
-
-
-def _tabla(df: pd.DataFrame, pagados: bool, abonos: bool = False) -> str:
-    if pagados:
-        cab = ["Empresa", "Proveedor", "Prioridad", "Cliente", "Solicitud", "Fecha de pago",
-               "Días de pago", "USD pagado", "DOP pagado"]
+def _html_renglon(r, estatus: str, con_abonos: bool, abierta: bool = False) -> str:
+    """Un renglón como fila. Al abrirla: Solicitud → Abonado → Restante → Pagado y lo que no cabe."""
+    hay = lambda d: d is not None and not pd.isna(d)   # noqa: E731
+    numero = lambda x: "" if pd.isna(x) or not x else f"{x:,.2f}"   # noqa: E731
+    dias = None if pd.isna(r.Dias) else int(r.Dias)
+    rojo = not r.Pagado and dias is not None and dias > DIAS_ROJO
+    cuanto = "" if dias is None else "1 día" if dias == 1 else f"{dias} días"
+    prio = "" if pd.isna(r.Prioridad) else int(r.Prioridad)
+    if prio:
+        prio = f'<span class="tb-prio{"" if color_prioridad(prio) == color_prioridad(1) else " media"}">{prio}</span>'
+    pago = f'<span class="tb-verde">{_fd(r.Pago) if estatus == "Pagado" else "Pagado"}</span>'
+    monto = _montos(r, "")
+    abonado = _montos(r, "Abonado")
+    pasos = [("Solicitud", _fd(r.Solicitud) if hay(r.Solicitud) else "sin fecha", "ok", "documento")]
+    if r.Pagado:
+        pasos += [("Monto", monto, "ok", "dinero"), ("Pagado", _fd(r.Pago), "ok final", "listo")]
     else:
-        cab = ["Empresa", "Proveedor", "Prioridad", "Cliente", "Solicitud", "Días sin pagar"]
-        cab += ["Monto", "Abonado", "Restante"] if abonos else ["USD pendiente", "DOP pendiente"]
-    filas = []
-    for r in df.itertuples():
-        dias = "" if pd.isna(r.Dias) else int(r.Dias)
-        celdas = [_celda(r.Empresa), _celda(r.Proveedor), _pildora(r.Prioridad), _celda(r.Cliente),
-                  _celda(_fd(r.Solicitud) if r.Solicitud is not None else "")]
-        if pagados:
-            celdas.append(_celda(_fd(r.Pago) if r.Pago is not None else ""))
-        rojo = (not pagados) and dias != "" and dias > DIAS_ROJO
-        celdas.append(_celda(dias, "rojo" if rojo else "d"))
-        if abonos and not pagados:
-            celdas += _celdas_abono(r)
-        else:
-            celdas += [_celda(_usd(r.USD) if _usd(r.USD) != "—" else ""),
-                       _celda(_dop(r.DOP) if _dop(r.DOP) != "—" else "")]
-        filas.append("<tr>" + "".join(celdas) + "</tr>")
-    return ('<div class="tl-wrap"><table class="tl-tabla"><thead><tr>'
-            + "".join(f"<th>{c}</th>" for c in cab) + "</tr></thead><tbody>" + "".join(filas)
-            + "</tbody></table></div>")
+        if con_abonos:
+            pasos.append(("Abonado", abonado or "sin abonos", "ok" if abonado else "no", "dinero"))
+        pasos += [("Restante" if con_abonos else "Por pagar", _montos(r, "Restante"), "falta" if rojo else "pend", "dinero"),
+                  ("Pagado", "", "no", "listo")]
+    datos = tb.datos_fila([("Empresa", r.Empresa, True), ("Cliente", r.Cliente, True), ("Descripción", r.Descripcion),
+                           ("Departamento", r.Departamento), ("Local o fábrica", r.Local),
+                           ("Monto original", monto if abonado and not r.Pagado else ""),
+                           ("Prioridad", int(r.Prioridad) if r.Pagado and prio else "")], amplia=True)
+    # Lo pagado muestra su monto; lo pendiente, lo que falta (igual al monto si no tiene abonos).
+    usd, dop = (r.USD, r.DOP) if r.Pagado else (r.RestanteUSD, r.RestanteDOP)
+    # Lo ya abonado se ve sin abrir la fila, debajo del restante de su moneda.
+    nota = lambda n: f'<small class="tb-verde tb-ab">abonado {numero(n)}</small>' if not r.Pagado and hay(n) and n > 0 else ""   # noqa: E731
+    prov, emp = _esc(str(r.Proveedor)), _esc(str(r.Empresa))
+    color = "tb-rojo" if rojo else ""
+    return tb.html_fila(
+        "tb-gR",
+        [f'<b>{prov}</b><small class="tb-cq">{emp}</small>', (emp, "tb-dq"), pago if r.Pagado else prio, (_esc(str(r.Cliente)), "tb-dq"),
+         (_fd(r.Solicitud) if hay(r.Solicitud) else "", "tb-n"), f'<span class="tb-n {color}">{cuanto}</span>',
+         (f"<b>{numero(usd)}</b>{nota(r.AbonadoUSD)}", "tb-d tb-n"), (f"<b>{numero(dop)}</b>{nota(r.AbonadoDOP)}", "tb-d tb-n")],
+        [(f"<b>{prov}</b>", pago if r.Pagado else prio),
+         (f'<span class="tb-gris">{emp}</span>', f'<span class="{color}">{cuanto}</span>'),
+         (f'<span class="tb-gris">{"Solicitud " + _fd(r.Solicitud) if hay(r.Solicitud) else ""}</span>',
+          f'<b class="tb-n">{_montos(r, "" if r.Pagado else "Restante", "<br>")}</b>{nota(r.AbonadoUSD)}{nota(r.AbonadoDOP)}')],
+        f'<div class="tb-det">{tz.html_ruta_libre(pasos)}{datos}</div>', abierta)
 
 
-def _pildora_span(n) -> str:
-    if pd.isna(n):
-        return ""
-    n = int(n)
-    c = color_prioridad(n)
-    return f'<span class="tl-prio" style="border-color:{c}; color:{c};">PRIORIDAD&nbsp;<b>{n}</b></span>'
+def _alternar(n: int, tipo: str):
+    st.session_state["taller_accion"] = None if st.session_state.get("taller_accion") == (n, tipo) else (n, tipo)
+    st.session_state.pop("taller_snap_fila", None)   # la huella se toma de nuevo al abrir
 
 
-def _tarjeta_pagado(r) -> str:
-    """Un renglón PAGADO con todo lo que tiene, con la estructura de las tarjetas de
-    Pagos de tránsito: cabecera (empresa - suplidor, prioridad, estatus), detalle y
-    fila de totales."""
-    hay_usd, hay_dop = not pd.isna(r.USD) and bool(r.USD), not pd.isna(r.DOP) and bool(r.DOP)
-    totales = []
-    if hay_usd:
-        totales.append(f'<div><span class="tl-etq">Monto pagado US$</span><span class="tl-val">{_usd(r.USD)}</span></div>')
-    if hay_dop:
-        totales.append(f'<div><span class="tl-etq">Monto pagado RD$</span><span class="tl-val">{_dop(r.DOP)}</span></div>')
-    if not totales:
-        totales.append('<div><span class="tl-etq">Monto pagado</span><span class="tl-val">—</span></div>')
-    totales.append(f'<div><span class="tl-etq">Fecha de solicitud</span><span class="tl-val f">{_fd(r.Solicitud)}</span></div>')
-    totales.append(f'<div><span class="tl-etq">Fecha de pago</span><span class="tl-val f">{_fd(r.Pago)}</span></div>')
-    dias = "—" if pd.isna(r.Dias) else str(int(r.Dias))
-    totales.append(f'<div><span class="tl-etq">Días de pago</span><span class="tl-val">{dias}</span></div>')
-    partes = [f"Descripción: {_esc(str(r.Descripcion))}" if r.Descripcion else "",
-              f"Cliente: {_esc(str(r.Cliente))}" if r.Cliente else "",
-              f"Departamento: {_esc(str(r.Departamento))}" if r.Departamento else "",
-              f"Local / Fábrica: {_esc(str(r.Local))}" if r.Local else ""]
-    meta = " · ".join(x for x in partes if x)
-    return ('<div class="tl-card">'
-            f'<div class="tl-cabeza"><span class="tl-prov"><span class="tl-emp" style="margin:0 8px 0 0;">{_esc(str(r.Empresa))}</span>'
-            f'- {_esc(str(r.Proveedor))} {_pildora_span(r.Prioridad)}</span>'
-            '<span class="tl-estado" style="background:#2E7D32;">Pagado</span></div>'
-            + (f'<div class="tl-meta">{meta}</div>' if meta else "")
-            + f'<div class="tl-totales" style="margin-top:14px;">{"".join(totales)}</div></div>')
+def _acciones(datos_raw: pd.DataFrame, df: pd.DataFrame, r, con_abonos: bool):
+    """Lo más usado sin salir de la fila, con los mismos formularios del pie; solo se dibuja el que esté abierto."""
+    v, n = st.session_state.get("taller_v", 0), r.Fila
+    actual = st.session_state.get("taller_accion")
+    actual = actual[1] if actual and actual[0] == n else None
+    if r.Pagado:
+        rotulos = {"pago": "Corregir pago", "editar": "Editar"}
+    else:
+        rotulos = {**({"abono": "Registrar abono"} if con_abonos else {}), "pago": "Marcar pagado", "editar": "Editar"}
+    with st.container(horizontal=True, horizontal_alignment="center", vertical_alignment="center"):
+        for i, (tipo, rotulo) in enumerate(rotulos.items()):
+            st.button(rotulo, key=f"tfila_{tipo}_{v}_{n}", type="primary" if not i and not r.Pagado else "tertiary",
+                      on_click=_alternar, args=(n, tipo))
+    if actual in rotulos:
+        with st.container(key=f"tbform_taller_{n}", border=True):
+            sel = _tomar(datos_raw, df, n, "taller_snap_fila")
+            if sel and actual == "abono":
+                _form_abono(datos_raw, sel, v, "f_")
+            elif sel and actual == "pago":
+                _form_pago(sel, v, "f_")
+            elif sel:
+                _form_editar(sel, v, "f_")
 
 
-def _lista_pagados(df: pd.DataFrame) -> str:
-    return "".join(_tarjeta_pagado(r) for r in df.itertuples())
-
-
-def _tarjetas(pagados: pd.DataFrame, pend: pd.DataFrame) -> str:
+def _contenedores(pagados: pd.DataFrame, pend: pd.DataFrame, estatus: str) -> None:
+    """Pendientes y Pagados fijan el Estatus; tocar el activo vuelve al inicial."""
     con_ambas = pagados[pagados["Dias"].notna()]
-    prom = f"{con_ambas['Dias'].mean():.0f} d" if len(con_ambas) else "—"
-    total = (f"US$ {pend['RestanteUSD'].sum():,.2f} · RD$ {pend['RestanteDOP'].sum():,.2f}")
-    t = lambda color, etq, val: (f'<div class="tl-t" style="background:{color};"><div class="e">{etq}</div>'
-                                 f'<div class="n">{val}</div></div>')
-    return ('<div class="tl-tarjetas">' + t("#17A2B8", "Pagados", len(pagados))
-            + t("#2E86DE", "Pendientes", len(pend)) + t("#B45309", "Tiempo promedio de pago", prom)
-            + t("#0C447C", "Total por pagar", total) + "</div>"), len(con_ambas)
+    uno = lambda n: "solicitud" if n == 1 else "solicitudes"   # noqa: E731
+    # \\$: dentro de un botón, dos «$» en el mismo texto se dibujarían como fórmula.
+    tocado = tb.contenedores("taller", [
+        dict(id="Pendiente", titulo="Pendientes", valor=len(pend), pie=uno(len(pend)), color="azul"),
+        dict(id="promedio", titulo="Promedio de pago", valor=f"{con_ambas['Dias'].mean():.0f}" if len(con_ambas) else "—",
+             pie="días", color="indigo", fijo=True),
+        dict(id="Pagado", titulo="Pagados", valor=len(pagados), pie=uno(len(pagados)), color="verde", activo=estatus == "Pagado"),
+        dict(id="total", titulo="Total por pagar", valor=f"RD\\$ {pend['RestanteDOP'].sum():,.2f}",
+             pie=f"US\\$ {pend['RestanteUSD'].sum():,.2f}", color="marino", doble=True, fijo=True),
+    ])
+    if tocado in ("Pendiente", "Pagado"):
+        # el selector Estatus ya se dibujó en esta pasada: el cambio se aplica al empezar la siguiente
+        st.session_state["taller_ir"] = _ESTATUS_INICIAL if tocado == estatus else tocado
+        tb.recargar()
 
 
-def _encabezado(hora) -> None:
-    sello = f"Sheet de Repuesto y Taller leído a las {hora.strftime('%I:%M %p').lstrip('0').lower()} (hora RD)"
-    st.markdown(encabezado_html("Estatus de Pagos", "taller", hoy_rd().year, sello, " · Repuesto y Taller"),
-                unsafe_allow_html=True)
+def _limpiar_filtros():
+    for clave, valor in (("taller_empresa", "Todas"), ("taller_estatus", _ESTATUS_INICIAL), ("taller_mes", "Todos")):
+        st.session_state[clave] = st.session_state[clave + "_ult"] = valor
 
 
 def _diagnostico(crudo: pd.DataFrame) -> None:
@@ -623,16 +561,14 @@ def _diagnostico(crudo: pd.DataFrame) -> None:
 
 def panel_taller(puede_escribir: bool):
     """Vista de Taller: contenido de la pestaña «Repuesto y Taller» de Estatus de Pagos."""
-    st.markdown(_CSS, unsafe_allow_html=True)
     with st.spinner("Leyendo Repuesto y Taller…"):
         datos = cargar_taller()
-    _encabezado(datos["hora"] if datos["hora"] else ahora_rd())
-    df, avisos = (_enriquecer_leido(datos["hora"].isoformat(), datos["df"], hoy_rd()) if not datos["error"]
-                  else (pd.DataFrame(), []))
-    c1, c2, c3 = st.columns(3)
     if datos["error"]:
         st.error(datos["error"])
         return
+    df, avisos = _enriquecer_leido((datos["hora"] or ahora_rd()).isoformat(), datos["df"], hoy_rd())
+    if st.session_state.get("taller_msg"):
+        st.success(_sin_formula(st.session_state.pop("taller_msg")))
     if datos["aviso"]:
         st.warning(datos["aviso"])
     if df.empty:
@@ -641,53 +577,64 @@ def panel_taller(puede_escribir: bool):
             _gestion(datos["df"], df)
         return
 
-    with c1:
-        restaurar_filtro("taller_empresa", ["Todas"] + EMPRESAS_PAGO, "Todas")
-        empresa = st.selectbox("Empresa", ["Todas"] + EMPRESAS_PAGO, key="taller_empresa")
-        recordar_filtro("taller_empresa")
+    if st.session_state.get("taller_ir"):
+        st.session_state["taller_estatus"] = st.session_state.pop("taller_ir")
+    restaurar_filtro("taller_empresa", ["Todas"] + EMPRESAS_PAGO, "Todas")
+    empresa = st.session_state["taller_empresa"]      # manda sobre las opciones de Mes
     vista = df if empresa == "Todas" else df[df["Empresa"] == empresa]
     meses = sorted({(d.year, d.month) for d in vista["Solicitud"] if d is not None and not pd.isna(d)})
     opciones_mes = ["Todos"] + [f"{MESES_ES_CORTO[m]} {a}" for a, m in meses]
     restaurar_filtro("taller_mes", opciones_mes, "Todos")   # antes de crear el widget
-    restaurar_filtro("taller_estatus", list(_ESTATUS), _ESTATUS[0])
-    with c2:
+    restaurar_filtro("taller_estatus", list(_ESTATUS), _ESTATUS_INICIAL)
+    with st.container(key="tbflt_taller", horizontal=True):
+        st.selectbox("Empresa", ["Todas"] + EMPRESAS_PAGO, key="taller_empresa")
         estatus = st.selectbox("Estatus", _ESTATUS, key="taller_estatus")
-        recordar_filtro("taller_estatus")
-    with c3:
-        mes = st.selectbox("Mes (Solicitud)", opciones_mes, key="taller_mes")
-        recordar_filtro("taller_mes")
+        mes = st.selectbox("Mes de solicitud", opciones_mes, key="taller_mes")
+        for clave in ("taller_empresa", "taller_estatus", "taller_mes"):
+            recordar_filtro(clave)
+        st.button("Limpiar", key="taller_limpiar", on_click=_limpiar_filtros)
+        st.markdown('<details class="tb-mas"><summary>Filtros</summary></details>', unsafe_allow_html=True)
     if mes != "Todos":
         a_sel, m_sel = next((a, m) for a, m in meses if f"{MESES_ES_CORTO[m]} {a}" == mes)
         vista = vista[vista["Solicitud"].apply(
             lambda d: d is not None and not pd.isna(d) and d.year == a_sel and d.month == m_sel)]
 
     pagados, pend = vista[vista["Pagado"]], vista[~vista["Pagado"]]
-    html_t, n_prom = _tarjetas(pagados, pend)
-    st.markdown(html_t, unsafe_allow_html=True)
-    if n_prom:
-        st.caption(f"Tiempo promedio de pago: días entre la solicitud y el pago realizado, "
-                   f"sobre {n_prom} renglón(es) pagados con ambas fechas.")
-    if estatus in ("Todos", "Pendiente"):
-        st.markdown("**Pendientes por antigüedad**")
-        if pend.empty:
-            st.caption("No hay pendientes con esta selección.")
+    _contenedores(pagados, pend, estatus)
+    con_abonos = any(c in datos["df"].columns for c in COLUMNAS_TALLER_ABONO)
+    pend, pagados = ordenar_taller(pend), pagados.sort_values("Pago", ascending=False)
+    mostrar = {"Pendiente": pend, "Pagado": pagados, "Todos": pd.concat([pend, pagados])}[estatus]
+    n = tb.filas_a_la_vista("taller", (empresa, estatus, mes))
+    que = {"Pendiente": "restante" if con_abonos else "pendiente", "Pagado": "pagado", "Todos": ""}[estatus]
+    cabeza = tb.encabezado_tabla(
+        "tb-gR", ["Proveedor", ("Empresa", "tb-dq"), {"Pendiente": "Prioridad", "Pagado": "Pagado el", "Todos": "Estado"}[estatus],
+                  ("Cliente", "tb-dq"), "Solicitud", "Tardó" if estatus == "Pagado" else "Días sin pagar",
+                  (f"US$ {que}".strip(), "tb-d"), (f"RD$ {que}".strip(), "tb-d")],
+        tb.titulo({"Pendiente": "Pendientes por antigüedad", "Pagado": "Pagados", "Todos": "Todas las solicitudes"}[estatus]))
+    with st.container(key="tbl_taller", gap=None):
+        if mostrar.empty:
+            st.markdown(cabeza + '<div class="tb-vacio">Ninguna solicitud coincide con este filtro.</div>', unsafe_allow_html=True)
+        elif not puede_escribir:
+            st.markdown(cabeza + "".join(_html_renglon(r, estatus, con_abonos) for r in mostrar.head(n).itertuples()),
+                        unsafe_allow_html=True)
         else:
-            con_abonos = any(c in datos["df"].columns for c in COLUMNAS_TALLER_ABONO)
-            st.markdown(_tabla(ordenar_taller(pend), False, con_abonos), unsafe_allow_html=True)
-    if estatus in ("Todos", "Pagado"):
-        st.markdown("**Pagados**")
-        if pagados.empty:
-            st.caption("No hay pagos registrados con esta selección.")
-        else:
-            st.markdown(_lista_pagados(pagados.sort_values("Pago", ascending=False)), unsafe_allow_html=True)
+            st.markdown(cabeza, unsafe_allow_html=True)
+            for r in mostrar.head(n).itertuples():
+                with tb.fila_con_acciones(f"taller_{r.Fila}", _html_renglon(r, estatus, con_abonos), horizontal=False):
+                    _acciones(datos["df"], df, r, con_abonos)
+    if len(mostrar) > n:
+        with st.container(key="tblnk_taller", horizontal=True):
+            tb.ver_mas("taller", len(mostrar), n)
 
-    if avisos:
-        with st.expander(f"Datos por revisar en el Sheet ({len(avisos)})"):
-            for a in avisos[:50]:
-                st.write(a)
-            if len(avisos) > 50:
-                st.write(f"… y {len(avisos) - 50} más.")
-    if puede_escribir:
-        _diagnostico(datos["df"])
-        st.divider()
-        _gestion(datos["df"], df)
+    with st.container(key="tbmas_taller"):
+        if puede_escribir:
+            with st.expander("Agregar y corregir solicitudes"):
+                _gestion(datos["df"], df)
+        if avisos:
+            with st.expander(f"Datos por revisar en el Sheet ({len(avisos)})"):
+                for a in avisos[:50]:
+                    st.write(a)
+                if len(avisos) > 50:
+                    st.write(f"… y {len(avisos) - 50} más.")
+        if puede_escribir:
+            _diagnostico(datos["df"])

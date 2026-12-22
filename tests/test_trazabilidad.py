@@ -386,8 +386,8 @@ def test_promedio_de_pago_en_entrega_provisional(libros):
     ])
     at = abrir_app("1111", "Estatus de Pago")
     sin_errores(at)
-    html = _md(at.tabs[1])
-    assert 'Tiempo promedio de pago</div><div class="n">20 d</div>' in html, "(30 + 10) / 2"
+    promedio = next(str(b.label) for b in at.tabs[1].button if str(b.key) == "tbkep_indigo_fijo_promedio")
+    assert promedio.split("\n\n") == ["Promedio de pago", "20", "días"], "(30 + 10) / 2"
 
 
 def test_promedio_sin_pagos_es_guion():

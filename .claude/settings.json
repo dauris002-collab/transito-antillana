@@ -15,7 +15,7 @@
       "Bash(git checkout -- *)",
       "Bash(git stash drop *)",
       "Bash(git clean *)"
-
+      "Bash(git restore *)"
     ]
   },
   "hooks": {

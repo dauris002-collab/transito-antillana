@@ -1390,7 +1390,7 @@ def _tabla_ordenes(df: pd.DataFrame) -> str:
 def _tabla_lineas(df: pd.DataFrame, con_orden: bool = True) -> str:
     cab = (["No. Orden"] if con_orden else []) + ["Pos.", "Material", "Mat. antiguo", "Descripción", "Pedida",
                                                  "Despachada", "Pendiente", "Estatus", "Transportista", "Embarque",
-                                                 "ETA", "Puerto", "Almacén", "Solicitante", "Cliente", "Comentario"]
+                                                 "ETA", "Puerto", "Almacén", "Cliente", "Comentario"]
     filas = []
     for r in df.head(MAX_FILAS_TABLA).itertuples():
         rojo = r.Pend is not None and not pd.isna(r.Pend) and r.Pend > 0 and (r.Estatus in AVANZADOS or r.Estatus == "BACKORDER")
@@ -1400,7 +1400,7 @@ def _tabla_lineas(df: pd.DataFrame, con_orden: bool = True) -> str:
             + f'<td class="n">{_cant(r.Pedida)}</td><td class="n">{_cant(r.Desp)}</td>'
             + f'<td class="n {"rojo" if rojo else ""}">{_cant(r.Pend)}</td>'
             + f'<td class="ruta">{_ruta_linea(r.Estatus)}</td>' + _celda(r.Transp) + _celda(_fd(r.Embarque) if r.Embarque else "")
-            + _celda(_fd(r.ETA) if r.ETA else "") + _celda(r.Puerto) + _celda(r.Almacen) + _celda(r.Solicitante)
+            + _celda(_fd(r.ETA) if r.ETA else "") + _celda(r.Puerto) + _celda(r.Almacen)
             + _celda(r.Cliente)
             + _celda(r.Coment, "s") + "</tr>")
     # La leyenda solo va en las listas de varias órdenes: la ficha ya trae el recorrido grande arriba.
@@ -1544,7 +1544,7 @@ def _chip_eta(lineas: pd.DataFrame) -> str:
 
 def _chips_ficha(o: pd.Series) -> str:
     """Quién y cuándo, como etiquetas con icono. Lo que no tiene dato no se dibuja."""
-    c = [("👤", "Resp.", o.Responsable), ("🙋", "Solicita", o.Solicitantes),
+    c = [("👤", "Resp.", o.Responsable),
          ("🗓️", "Solicitada", _fd(o.Recepcion) if o.Recepcion else ""),
          ("📝", "Colocada", _fd(o.Colocacion) if o.Colocacion else "")]
     return ('<div class="oc-chips">' + "".join(f'<span class="oc-chp">{i} {k} <b>{_esc(str(v))}</b></span>'

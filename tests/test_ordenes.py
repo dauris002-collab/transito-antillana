@@ -471,9 +471,9 @@ def test_chips_de_la_ficha_solo_dibujan_lo_que_tiene_dato():
     o = pd.Series({"Responsable": "Daniel Mojica", "Solicitantes": "Yokaira Martes",
                    "Recepcion": date(2026, 7, 20), "Colocacion": date(2026, 7, 21)})
     h = oc._chips_ficha(o)
-    for txt in ("👤 Resp. <b>Daniel Mojica</b>", "🙋 Solicita <b>Yokaira Martes</b>", "🗓️ Solicitada <b>20/07/2026</b>",
-                "📝 Colocada <b>21/07/2026</b>"):
+    for txt in ("👤 Resp. <b>Daniel Mojica</b>", "🗓️ Solicitada <b>20/07/2026</b>", "📝 Colocada <b>21/07/2026</b>"):
         assert txt in h
+    assert "Solicita <b>" not in h
     assert not any(k in h for k in ("Puerto", "Almacén", "Transporte", "Actualizado", "sin dato", "sin sello"))
     o2 = pd.Series({"Responsable": "Ana", "Solicitantes": "", "Recepcion": None, "Colocacion": None})
     assert oc._chips_ficha(o2).count("oc-chp") == 1
@@ -718,3 +718,9 @@ def test_resumen_de_comentarios_corta_en_tres_y_dice_cuantos_mas():
 def test_vista_general_sin_columnas_recepcion_ni_lineas(ses2):
     h = oc._tabla_ordenes(oc.construir(_t(ses2), HOY())["ordenes"])
     assert "<th>Recepción</th>" not in h and "<th>Líneas</th>" not in h
+
+
+def test_ficha_y_lineas_sin_solicitante_repetido(ses2):
+    d = oc.construir(_t(ses2), HOY())
+    assert "<th>Solicitante</th>" not in oc._tabla_lineas(d["lineas"])
+    assert "Solicita <b>" not in oc._chips_ficha(d["ordenes"].iloc[0])

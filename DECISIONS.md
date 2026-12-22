@@ -509,4 +509,4 @@ Revisión de todo el código y de los flujos de escritura. Cada punto se reprodu
 - **Prueba del tope de espera a Google:** fallaba en `main` al correr en el mismo proceso que las demás (paso 5 de `verificar.sh`); ahora usa su propia copia del módulo. En el PR de este cambio el paso 5 falla todavía en `test_las_conexiones_a_google_tienen_tope_de_espera`, porque corre la versión de `main`.
 
 ## Órdenes de compra: columnas fuera y todos los responsables (22 dic 2026)
-Pedido de Dauris. La Vista general ya no muestra «Recepción» ni «Líneas»; las tablas de líneas ya no muestran «No. Parte» (se sigue leyendo, buscando y exportando). «Por responsable» muestra tarjeta a todos los de Listas con pestaña, aunque tengan 0 órdenes abiertas.
+Pedido de Dauris. La Vista general ya no muestra «Recepción» ni «Líneas»; las tablas de líneas ya no muestran «No. Parte» (se sigue leyendo, buscando y exportando). «Por responsable» muestra tarjeta a todos los de Listas con pestaña, aunque tengan 0 órdenes abiertas. Tampoco se dibuja «Solicita» (ficha) ni la columna «Solicitante»: repetían al responsable; el dato se sigue leyendo, buscando y exportando.

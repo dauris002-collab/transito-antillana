@@ -600,16 +600,16 @@ def _en_proceso(df: pd.DataFrame) -> pd.DataFrame:
     return df[df["EtapaActual"].astype(str).str.strip() != ""]
 
 
-def contar_recibidas_mes(historico: pd.DataFrame) -> int:
-    if historico.empty:
-        return 0
+def recibidas_del_mes(historico: pd.DataFrame) -> pd.DataFrame:
+    """Lo archivado en el mes en curso (cualquier tipo de recepción), lo más reciente primero, con la fecha
+    ya leída en `FechaParsed`."""
+    if historico.empty or "Fecha_Recibido" not in historico.columns:
+        return historico.iloc[0:0].assign(FechaParsed=None)
     hoy = hoy_rd()
-    total = 0
-    for valor in historico.get("Fecha_Recibido", []):
-        f = parsear_fecha(valor)
-        if f and f.year == hoy.year and f.month == hoy.month:
-            total += 1
-    return total
+    fechas = pd.Series([parsear_fecha(v) for v in historico["Fecha_Recibido"]], index=historico.index, dtype=object)
+    del_mes = [f is not None and (f.year, f.month) == (hoy.year, hoy.month) for f in fechas]
+    df = historico[del_mes].assign(FechaParsed=fechas[del_mes])
+    return df.loc[df["FechaParsed"].sort_values(ascending=False, kind="stable").index]
 
 
 # ---------------------------------------------------------------------------

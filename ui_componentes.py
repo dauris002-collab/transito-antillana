@@ -16,11 +16,13 @@ import streamlit as st
 
 from ui_encabezado import encabezado_html, limpiar_filtro, selectbox_sincronizado, valor_previo
 import trazabilidad as tz
+import ui_historico as uh
 import ui_tablero as tb
 
 from sheets_io import (
     CACHE_TTL, CATEGORIAS, COL_ACTUALIZACION, COL_ACTUALIZADO_POR, COL_BL, COL_CANT,
     COL_CLIENTE_STOCK, COL_DESC, COL_EE, COL_ETA, COL_LLEGO, COL_MODELO,
+    COL_EMPRESA_EMBARQUE, COL_FECHA_ALMACEN, COL_FECHA_DECLARACION, COL_FECHA_LLEGADA_PUERTO,
     COL_OC, COL_PAIS, COL_VIA, ETAPAS_PUERTO, INDICE_ETAPA, MESES_ES,
     MESES_ES_CORTO, VIA_MARITIMA, EMPRESAS_PAGO,
     _norm, _slug_css, avanzar_estado_puerto, columnas_extra, confirmar_llegada,
@@ -32,7 +34,7 @@ from logica import (
     CATEGORIAS_CON_OC_EE, EMPRESA_SIN_ASIGNAR, EST_PROXIMO,
     EST_PUERTO, EST_RETRASADO, EST_SIN_FECHA, EST_TRANSITO, ICONO_ALMACEN, ICONO_ETAPA, UMBRAL_PROXIMO,
     _en_proceso, _etiquetas_desambiguadas, _etiqueta_mes_eta, _lleno,
-    clave_bl, clave_fila, contar_recibidas_mes, enriquecer, es_aereo,
+    _clave_mes_eta, clave_bl, clave_fila, empresa_de_embarque, recibidas_del_mes, enriquecer, es_aereo,
     esc, fechas_flujo_de_fila, formato_corto, ordenar_vista, texto_dias, texto_estado,
 )
 
@@ -40,7 +42,7 @@ from logica import (
 # ---------------------------------------------------------------------------
 # CONFIGURACIÓN GENERAL
 # ---------------------------------------------------------------------------
-VERSION_APP = "6.2"
+VERSION_APP = "6.3"
 
 
 VISTA_EN_PROCESO_PUERTO = "Puerto/Aeropuerto · Estatus"
@@ -517,7 +519,11 @@ def _grafica_semanas(por_llegar: pd.DataFrame, clave: str, elegida):
     hoy = hoy_rd()
     semanas = [_semana_por_llegar(f, hoy) for f in por_llegar["ETAFecha"]]
     conteo = [semanas.count(i) for i in range(SEMANAS_POR_LLEGAR)]
+    aereos = sum(es_aereo(v) for v in por_llegar[COL_VIA]) if COL_VIA in por_llegar.columns else 0
+    por_via = (f'<div class="tb-via"><span>Marítimo: <b class="tb-n">{len(por_llegar) - aereos}</b></span>'
+               f'<span>Aéreo: <b class="tb-n">{aereos}</b></span></div>')
     if sum(conteo) < 2:
+        st.markdown(por_via, unsafe_allow_html=True)
         return None
     inicio = [hoy + timedelta(days=7 * i) for i in range(SEMANAS_POR_LLEGAR)]
     limite = hoy + timedelta(days=7 * SEMANAS_POR_LLEGAR)
@@ -530,13 +536,13 @@ def _grafica_semanas(por_llegar: pd.DataFrame, clave: str, elegida):
                        "sub": MESES_ES_CORTO[f.month] if nuevo_mes else ""})
 
     cuantos = lambda n: f"{n} embarque{'' if n == 1 else 's'}"   # noqa: E731
-    encabezado_ = ""   # sin título (v6.1); al tocar una semana, qué llega en ella
+    encabezado_ = por_via   # sin título (v6.1); al tocar una semana, qué llega en ella
     if elegida is not None:
         f = inicio[elegida]
         desde = f"{'Desde el' if hay_despues and elegida == ultima else 'Semana del'} {f.day} {MESES_ES_CORTO[f.month]}"
         nombres = list(dict.fromkeys(d for d, s in zip(por_llegar[COL_DESC], semanas) if s == elegida))
         lista = ", ".join(nombres[:3]) + (f" y {len(nombres) - 3} más" if len(nombres) > 3 else "")
-        encabezado_ = f'<div class="tb-h2"><span>{esc(f"{desde}, {cuantos(conteo[elegida])}" + (f": {lista}" if lista else ""))}</span></div>'
+        encabezado_ += f'<div class="tb-h2"><span>{esc(f"{desde}, {cuantos(conteo[elegida])}" + (f": {lista}" if lista else ""))}</span></div>'
 
     html = tb.html_curva(clave, puntos, [(0, SEMANAS_POR_LLEGAR, tb.AZUL, tb.TURQUESA)], elegida)
     return tb.curva(clave, encabezado_, html, list(range(SEMANAS_POR_LLEGAR)),
@@ -798,13 +804,9 @@ def _vista_puerto(df: pd.DataFrame, rol: str, datos: dict):
     opciones_cat = (["Todas"] + [c for c in CATEGORIAS if c in existentes]
                     + sorted(c for c in existentes if c not in CATEGORIAS))
     cat = valor_previo("puerto_categoria", opciones_cat, "Todas")
-    conteo_emp = df["EmpresaTransito"].value_counts().to_dict() if "EmpresaTransito" in df.columns else {}
-    conteo_cat = de_la_empresa["Categoria"].value_counts().to_dict()
     with st.container(key="tbflt_puerto", horizontal=True):
-        emp_sel = selectbox_sincronizado("Empresa", opciones_emp, "puerto_empresa",
-                                         lambda e: f"{e}, {len(df) if e == 'Todas' else conteo_emp.get(e, 0)}", emp)
-        cat_sel = selectbox_sincronizado("Categoría", opciones_cat, "puerto_categoria",
-                                         lambda c: f"{c}, {len(de_la_empresa) if c == 'Todas' else conteo_cat.get(c, 0)}", cat)
+        emp_sel = selectbox_sincronizado("Empresa", opciones_emp, "puerto_empresa", str, emp)
+        cat_sel = selectbox_sincronizado("Categoría", opciones_cat, "puerto_categoria", str, cat)
         if st.button("Limpiar", key="limpiar_puerto"):
             if (emp_sel, cat_sel, st.session_state.get("filtro_puerto", "todos")) == ("Todas", "Todas", "todos"):
                 st.session_state["ir_a_categoria"] = "Todos"   # nada que limpiar: vuelve a Tránsito (v6.1)
@@ -813,7 +815,7 @@ def _vista_puerto(df: pd.DataFrame, rol: str, datos: dict):
             limpiar_filtro("puerto_categoria")
             st.session_state.pop("filtro_puerto", None)
             rerun_fragmento()
-        st.markdown('<details class="tb-mas"><summary>Filtros</summary></details>', unsafe_allow_html=True)
+        tb.pie_filtros({st.session_state["puerto_empresa_wk"]: "Todas", st.session_state["puerto_categoria_wk"]: "Todas"})
     vista = df if emp_sel == "Todas" else df[df["EmpresaTransito"] == emp_sel]
     if cat_sel != "Todas":
         vista = vista[vista["Categoria"] == cat_sel]
@@ -998,17 +1000,51 @@ def _limpiar_transito(tab_key: str):
         limpiar_filtro(f"{k}_{tab_key}")
 
 
+VER_RECIBIDAS = "Recibidas"   # contenedor de Tránsito que muestra lo archivado este mes, sin salir de la pantalla
+
+
+def _tabla_recibidas(df: pd.DataFrame, clave: str, vigente: dict, buscado: str, datos: dict):
+    """Lo recibido en el mes en curso, con los filtros de Tránsito. Solo consulta: liquidar, corregir fechas o
+    devolver a puerto se hace en el Histórico."""
+    st.markdown(uh.CSS + tz.CSS, unsafe_allow_html=True)
+    filas = []
+    for f in df.to_dict("records"):
+        llegada = parsear_fecha(f.get(COL_FECHA_LLEGADA_PUERTO, "")) or parsear_fecha(f.get(COL_ETA, ""))
+        almacen = parsear_fecha(f.get(COL_FECHA_ALMACEN, ""))
+        empresa = empresa_de_embarque(str(f.get("Categoria_Origen", "")).strip(), f.get(COL_EMPRESA_EMBARQUE, ""))
+        texto = _norm(" ".join(str(f.get(c, "") or "") for c in (COL_BL, COL_DESC, COL_MODELO, COL_CLIENTE_STOCK, COL_OC)))
+        if (vigente["pais"] not in ("Todos", str(f.get(COL_PAIS, "")).strip()) or vigente["empresa"] not in ("Todas", empresa)
+                or vigente["mes_eta"] not in ("Todos", _clave_mes_eta(llegada)) or buscado not in texto):
+            continue
+        dias = (almacen - llegada).days if almacen and llegada and almacen >= llegada else None
+        filas.append((f, empresa, dias, (llegada, parsear_fecha(f.get(COL_FECHA_DECLARACION, "")), almacen)))
+    cargos, aviso = tz.leer_cargos(datos, [f.get(COL_BL) for f, *_ in filas]) if filas else ({}, "")
+    if aviso:
+        st.caption(aviso)
+    with st.container(key=f"tbl_rec_{clave}", gap=None):
+        st.markdown(tb.encabezado_tabla("tb-gH", ["Empresa", "BL", "Descripción", "Origen", "Recibido", "Puerto a almacén", "Estado"])
+                    + ("".join(uh.html_fila_recibido(f, empresa, f["FechaParsed"], tz.liquidacion_de(f)[0], dias,
+                                                     cargos.get(clave_bl(str(f.get(COL_BL, "")).strip())), fechas)
+                               for f, empresa, dias, fechas in filas)
+                       or '<div class="tb-vacio">Nada recibido este mes con ese filtro.</div>'), unsafe_allow_html=True)
+    with st.container(key=f"tblnk_rec_{clave}", horizontal=True):
+        if st.button("Ver en Histórico", key=f"ir_historico_{clave}"):
+            st.session_state["seccion"] = "Histórico"
+            st.rerun()
+
+
 @st.fragment
-def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas_mes: int, conteo_categorias: dict):
+def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas: pd.DataFrame, conteo_categorias: dict, datos: dict):
     es_admin = rol == "admin"
+    if tab_key != "Todos" and "Categoria_Origen" in recibidas.columns:
+        recibidas = recibidas[recibidas["Categoria_Origen"].astype(str).str.strip() == tab_key]
     clave = _slug_css(tab_key)
     hoy = hoy_rd()
 
     # -------------------- FILTROS --------------------
     # Las OPCIONES salen de todo lo que hay en esta vista (no cambian al filtrar, para que la opción
-    # elegida nunca desaparezca); lo que cambia es el NÚMERO de cada una, que dice cuántos embarques
-    # quedarían al elegirla con los DEMÁS filtros ya aplicados. La selección vigente se lee con
-    # valor_previo porque los widgets todavía no se han dibujado en esta pasada.
+    # elegida nunca desaparezca). Sin cantidades: ya las dicen los contenedores (v6.3). La selección
+    # vigente se lee con valor_previo porque los widgets todavía no se han dibujado en esta pasada.
     existentes_mes = set(df["MesETA"])
     opciones = {
         "pais": ["Todos"] + sorted({p for p in df[COL_PAIS] if str(p).strip()}),
@@ -1022,10 +1058,10 @@ def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas_mes: i
     buscado = _norm(str(st.session_state.get(f"busca_{tab_key}", "") or ""))
     semana = st.session_state.get(f"tbtoque_sem_{clave}") if tab_key == "Todos" else None
 
-    def _recortar(d, excluir: str = "", con_estado: bool = True):
-        """`d` con los filtros vigentes, menos `excluir`. `con_estado` incluye contenedor y semana."""
+    def _recortar(d, con_estado: bool = True):
+        """`d` con los filtros vigentes. `con_estado` incluye contenedor y semana."""
         for k, columna in columnas.items():
-            if k != excluir and vigente[k] != opciones[k][0] and columna in d.columns:
+            if vigente[k] != opciones[k][0] and columna in d.columns:
                 d = d[d[columna] == vigente[k]]
         if buscado:
             d = d[d["Buscar"].str.contains(buscado, regex=False, na=False)]
@@ -1046,17 +1082,12 @@ def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas_mes: i
             st.session_state["ir_a_categoria"] = otra
             st.rerun()
         for k, o in opciones.items():
-            base = _recortar(df, excluir=k)
-            conteo = base[columnas[k]].value_counts().to_dict() if columnas[k] in base.columns else {}
-            selectbox_sincronizado(
-                rotulos[k], o, f"{k}_{tab_key}",
-                lambda v, k=k, o=o, base=base, conteo=conteo:
-                    f"{_etiqueta_mes_eta(v) if k == 'mes_eta' and v != o[0] else v}, {len(base) if v == o[0] else conteo.get(v, 0)}",
-                vigente[k])
+            selectbox_sincronizado(rotulos[k], o, f"{k}_{tab_key}",
+                                   lambda v, k=k: _etiqueta_mes_eta(v) if k == "mes_eta" and v != "Todos" else v, vigente[k])
         if st.button("Limpiar", key=f"limpiar_{tab_key}", on_click=_limpiar_transito, args=(tab_key,)) and tab_key != "Todos":
             st.session_state["ir_a_categoria"] = "Todos"   # la barra no trae «Todos» (v6.1): se vuelve por aquí
             st.rerun()
-        st.markdown('<details class="tb-mas"><summary>Filtros</summary></details>', unsafe_allow_html=True)
+        tb.pie_filtros({f"busca_{tab_key}": ""} | {st.session_state[f"{k}_{tab_key}_wk"]: o[0] for k, o in opciones.items()})
 
     # -------------------- CONTENEDORES --------------------
     conteo_estado = df["EstadoTexto"].value_counts().to_dict()
@@ -1066,16 +1097,20 @@ def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas_mes: i
         pieza(EST_PUERTO, "Por confirmar", conteo_estado.get(EST_PUERTO, 0), "", "ambar"),
         pieza(EST_RETRASADO, "Retrasados", conteo_estado.get(EST_RETRASADO, 0), "", "rojo"),
         pieza(EST_PROXIMO, f"Próximos {UMBRAL_PROXIMO} días", conteo_estado.get(EST_PROXIMO, 0), "", "indigo"),
-        dict(id="__historico__", titulo="Recibidas", valor=recibidas_mes, pie=f"en {MESES_ES[hoy.month].lower()}", color="verde"),
+        # El rol compras no ve el Histórico ni los pagos: para él sigue siendo solo un número.
+        pieza(VER_RECIBIDAS, "Recibidas", len(recibidas), f"en {MESES_ES[hoy.month].lower()}", "verde", fijo=rol == "compras"),
     ])
-    if tocado == "__historico__":
-        st.session_state["seccion"] = "Histórico"
-        st.rerun()
+    if tocado == VER_RECIBIDAS and rol == "compras":
+        tocado = None
     if tocado:
         # Pulsar otra vez el contenedor vigente quita el filtro.
         st.session_state[f"estado_{tab_key}"] = "Todos" if tocado == estado_sel else tocado
         st.session_state[f"tbtoque_sem_{clave}"] = None
         rerun_fragmento()
+
+    if estado_sel == VER_RECIBIDAS:
+        _tabla_recibidas(recibidas, clave, vigente, buscado, datos)
+        return
 
     # -------------------- Valor en tránsito (solo si el Sheet lo trae) --------------------
     valores = [v for v in df.get("ValorNum", []) if es_numero(v)]
@@ -1185,7 +1220,7 @@ def mostrar_dashboard(datos: dict):
         return
 
     df_todo = _enriquecer_cacheado(df_todo)
-    recibidas_mes = contar_recibidas_mes(datos["historico"])
+    recibidas = recibidas_del_mes(datos["historico"])
     rol = st.session_state.get("rol", "viewer")
 
     # Tránsito = salió y NO tiene confirmada su llegada a puerto/aeropuerto. En
@@ -1253,4 +1288,4 @@ def mostrar_dashboard(datos: dict):
         if sub.empty:
             st.info("No hay embarques en tránsito en esta categoría.")
             return
-        _render_categoria(sub, rol, seleccion, recibidas_mes, conteos)
+        _render_categoria(sub, rol, seleccion, recibidas, conteos, datos)

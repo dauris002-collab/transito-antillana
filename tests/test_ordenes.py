@@ -124,7 +124,11 @@ def test_recorrido_avisa_el_backorder_y_el_eta_que_falta(ses):
 def test_recorrido_de_orden_sin_estatus_ni_fechas_no_revienta(ses):
     h = _detalle(ses, "4100003641")   # línea sin estatus
     assert [x[2] for x in _etapas(h)] == ["no"] * 6
-    assert "Sin estatus" in h and "ETA</small>" not in h, "sin nada en camino no hay ETA que avisar"
+    assert "ETA</small>" not in h, "sin nada en camino no hay ETA que avisar"
+    d = oc.construir(_t(ses), HOY())
+    o = d["ordenes"][d["ordenes"].Doc == "4100003641"].iloc[0]
+    fila = oc._html_orden(o, d["lineas"][d["lineas"].Doc == "4100003641"])
+    assert "Sin estatus" in fila.split("</summary>")[0], "se dice en la fila; dentro no se repite"
 
 
 def test_lectura_y_derivados(ses):
@@ -697,3 +701,37 @@ def test_resumen_de_comentarios_corta_en_tres_y_dice_cuantos_mas():
     assert oc._resumen_comentarios(["a", "b"]) == "a · b"
     assert oc._resumen_comentarios(["a", "b", "c"]) == "a · b · c"
     assert oc._resumen_comentarios(list("abcde")) == "a · b · c · (+2 más)"
+
+
+# ------------------------------------------------ v6.3: sin repetir campos
+def _lin_v63(**k):
+    base = dict(Doc="1", Pos="10", Material="M", Texto="Filtro", Pedida=10.0, Desp=None, Pend=10.0, Estatus="", Transp="", ETA=None)
+    n = max([len(v) for v in k.values() if isinstance(v, list)] or [1])
+    return pd.DataFrame([{c: (k[c][i] if isinstance(k.get(c), list) else k.get(c, v)) for c, v in base.items()} for i in range(n)])
+
+
+def _cabeza(h):
+    import re
+    return re.findall(r"<span>(.*?)</span>", h.split("</div>")[0])
+
+
+def test_lineas_de_la_orden_solo_traen_columnas_que_dicen_algo_nuevo():
+    assert _cabeza(oc._lista_lineas(_lin_v63(Estatus=["", ""]))) == ["Material", "Pedida"]
+    assert _cabeza(oc._lista_lineas(_lin_v63(Estatus=["COLOCADA", "CONFIRMADA"]))) == ["Material", "Pedida", "Estatus"]
+    todo = _lin_v63(Estatus=["DESPACHADO", "BACKORDER"], Desp=[10.0, 0.0], Transp=["DHL", ""], ETA=[date(2027, 1, 5), None])
+    assert _cabeza(oc._lista_lineas(todo)) == ["Material", "Pedida", "Despachada", "Pendiente", "Estatus", "Transportista", "ETA"]
+    # algo ya despachado en parte nunca se queda sin su pendiente, aunque todas las líneas tengan el mismo estatus
+    assert "Pendiente" in _cabeza(oc._lista_lineas(_lin_v63(Estatus=["DESPACHADO", "DESPACHADO"], Desp=[4.0, 10.0])))
+
+
+def test_desglose_de_una_orden_muestra_la_posicion_y_no_repite_columnas():
+    nombres = lambda v, una: [c for c, *_ in oc._columnas_desglose(v, una)]   # noqa: E731
+    assert nombres(_lin_v63(), True) == ["Posición", "Material", "Descripción", "Pedida", "Estatus"]
+    assert nombres(_lin_v63(Desp=2.0, ETA=date(2027, 1, 5)), False) == [
+        "Orden", "Material", "Descripción", "Pedida", "Despachada", "Pendiente", "Estatus", "ETA"]
+
+
+def test_por_responsable_no_repite_los_contenedores_de_vista_general(libros):
+    at = _seccion()
+    assert not [b for b in at.tabs[1].button if str(b.key).startswith("tbk")]
+    assert "Sin despachar" in _md(at.tabs[1]), "los mismos números, por persona, siguen en la tabla"

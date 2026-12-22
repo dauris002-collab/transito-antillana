@@ -522,7 +522,7 @@ def panel_entrega_provisional(es_admin: bool, token: str = ""):
                                      lambda k: _etiqueta_mes(k, conteo if estatus == "Pendiente" else None),
                                      valor_previo("ep_mes", opciones_mes, "Todos"))
         st.button("Limpiar", key="ep_limpiar", on_click=_limpiar_filtros)
-        st.markdown('<details class="tb-mas"><summary>Filtros</summary></details>', unsafe_allow_html=True)
+        tb.pie_filtros({"ep_estatus": _ESTATUS_INICIAL, st.session_state["ep_mes_wk"]: "Todos"})
     vista = df
     if mes != "Todos":
         vista = vista[vista["Limite"].apply(lambda d: _hay(d) and _clave_mes(d) == mes)]

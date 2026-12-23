@@ -84,17 +84,23 @@ DESGLOSE_CSS = """
 <style>
 .pago-cab { display:grid; grid-template-columns:1fr minmax(0,auto) 1fr; align-items:center; column-gap:1.25rem; }
 .pago-cab > :first-child { grid-column:2; }
-.pago-cab > .pago-desglose { margin-top:0; grid-column:3; justify-self:end; text-align:right; font-size:1.06rem; font-weight:600; line-height:1.5; color:#33445A; }
+.pago-cab > .pago-desglose { margin-top:0; grid-column:3; justify-self:end; text-align:left; font-size:1.06rem; font-weight:700; line-height:1.5; color:#0F1B2D; }
 .pago-desglose > span { display:block; white-space:nowrap; }
-.pago-desglose b { font-weight:700; color:#0C3F72; font-variant-numeric:tabular-nums; }
+.pago-desglose b { font-weight:800; color:#0A4C9E; font-variant-numeric:tabular-nums; }
+/* v6.9: rótulos y montos alineados en columnas; un navegador sin subgrid los deja solo a la izquierda. */
+@supports (grid-template-columns:subgrid) {
+  .pago-desglose { display:grid; grid-template-columns:repeat(4,max-content); column-gap:.35rem; }
+  .pago-desglose > span { display:grid; grid-column:1 / -1; grid-template-columns:subgrid; }
+  .pago-desglose b:only-of-type { grid-column:2 / -1; }
+}
 .pago-cab.plan { margin:12px 0 14px; padding-right:12px; }
 .pago-cab.plan .pago-plan-titulo { margin:0; }
 @media (max-width:1200px) {
   .pago-cab { display:block; }
-  .pago-cab > .pago-desglose { justify-self:stretch; text-align:center; margin-top:.35rem; }
+  .pago-cab > .pago-desglose { justify-self:stretch; justify-content:center; width:max-content; max-width:100%; margin:.35rem auto 0; }
   .pago-cab.plan { padding-right:0; }
 }
-@media (max-width:400px) { .pago-cab > .pago-desglose { font-size:1rem; } }
+@media (max-width:400px) { .pago-cab > .pago-desglose { font-size:.97rem; } }
 </style>
 """
 

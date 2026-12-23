@@ -595,3 +595,7 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **No cambia:** el Sheet, las escrituras, los permisos ni los totales que ya había.
 - **Al publicar:** no añade nombres nuevos de `sheets_io`; el Reboot no debería hacer falta.
 - **Sin verificar:** Community Cloud y el Sheet real.
+
+79. **v6.9 (23 dic 2026): Aduanas y Adicionales alineados y con más color (ajusta #78).** Pedido de Dauris sobre una captura.
+- Los dos rótulos empiezan en la misma vertical y los montos en otra; el bloque sigue arriba a la derecha (en 1200 px o menos, centrado como bloque debajo del título). Rótulos en negrita oscura y montos en azul más intenso. Solo CSS: no cambia el texto ni la suma.
+- Usa `subgrid`; un navegador que no lo tenga muestra los dos renglones alineados a la izquierda, sin la columna de montos.

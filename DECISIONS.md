@@ -575,6 +575,7 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **Un solo juego de filtros para todas las categorías** (antes cada una guardaba el suyo): el número de la barra es el que se ve al tocarla, aunque sea 0. El estado (Por confirmar, Retrasados…) sigue siendo de cada categoría.
 - **No cambia:** «Puerto/Aeropuerto · N» en la barra es el total; esa vista tiene sus propios filtros.
 - **Fragmento:** la barra y la vista van juntas en `_vista_transito`. Tocar un filtro o una categoría ya no recalcula el resto de la página; toma la última lectura en caché, así que no enseña datos más viejos que antes. No renueva el reloj de sesión, igual que ya pasaba con los filtros.
+- **Todo título va centrado** (pedido de Dauris, 22 dic): el rótulo y el valor de cada filtro en todas las pantallas; los títulos, textos, campos y botones de Agregar, Editar, Carga masiva, Herramientas y «Cargar y actualizar»; y los avisos. Es CSS en `ui_tablero.py`; los títulos de sección usan `tb.titulo`.
 - **`verificar.sh`, paso 5:** falla `test_filtros_sin_cantidades_y_con_borde_solo_el_que_esta_puesto` de la base, que busca el rótulo «País» en Tránsito (ahora «País de origen»). Al entrar a `main` vuelve a verde.
 - **Al publicar:** Reboot en Community Cloud.
 - **Sin verificar:** Community Cloud y el Sheet real.

@@ -415,9 +415,9 @@ def _gestion(datos_raw: pd.DataFrame, df: pd.DataFrame):
         st.caption("Datos tal como estaban al seleccionar el renglón. Si alguien lo cambia en el Sheet, "
                    "guardar se rechaza para no pisar su cambio.")
         _form_editar(sel, v)
-        st.markdown("**Pago**")
+        st.markdown(tb.titulo("Pago"), unsafe_allow_html=True)
         _form_pago(sel, v)
-        st.markdown("**Eliminar**")
+        st.markdown(tb.titulo("Eliminar"), unsafe_allow_html=True)
         ok = st.checkbox("Confirmo vaciar este renglón (queda en la bitácora)", key=f"tel_ok_{v}_{n}")
         if st.button("Vaciar renglón", disabled=not ok, key=f"tel_{v}_{n}"):
             _resultado(*taller_limpiar(n, sel["snap"]))

@@ -722,7 +722,7 @@ def mostrar_dashboard_pagos(enriquecido: pd.DataFrame, es_admin: bool = False):
 # FORMULARIOS (solo admin)
 # ---------------------------------------------------------------------------
 def form_registrar_conceptos(enriquecido: pd.DataFrame, activos: pd.DataFrame, historico: pd.DataFrame):
-    st.markdown("**Registrar / editar conceptos de un expediente**")
+    st.markdown(tb.titulo("Registrar / editar conceptos de un expediente"), unsafe_allow_html=True)
     st.caption("Esta lista sale de tránsito, que solo trackea Antillana Comercial. Para Tecnicaribe o "
               "Motor Ibérico, agrega la fila directo en la pestaña Pagos del Sheet (BL, Empresa, "
               "Descripción, Cantidad y Llegada a mano) y luego edítala aquí si quieres usar el resto "
@@ -862,7 +862,7 @@ def _elegir_expediente(enriquecido: pd.DataFrame, clave: str, bl: str = None) ->
 def form_sin_mora(enriquecido: pd.DataFrame, bl_fila: str = None):
     """Fecha límite saludable de pago, a criterio de Logística. Ya no calcula
     ni guarda montos — el total sale en vivo de los conceptos."""
-    st.markdown("**Registrar fecha saludable (SIN MORA)**")
+    st.markdown(tb.titulo("Registrar fecha saludable (SIN MORA)"), unsafe_allow_html=True)
     en_fila = "_fila" if bl_fila else ""   # la misma pantalla puede tener este formulario dos veces
 
     if enriquecido.empty:
@@ -900,7 +900,7 @@ def form_pago_realizado(enriquecido: pd.DataFrame, bl_fila: str = None):
     """Fecha real de pago + el EXTRA pagado de más sobre los conceptos
     originales (0 si no hubo diferencia) — lo escribe Logística a mano, no se
     calcula solo. Marca el expediente como Pagado."""
-    st.markdown("**Registrar Pago Realizado**")
+    st.markdown(tb.titulo("Registrar Pago Realizado"), unsafe_allow_html=True)
     en_fila = "_fila" if bl_fila else ""
 
     if enriquecido.empty:
@@ -960,7 +960,7 @@ def form_pago_realizado(enriquecido: pd.DataFrame, bl_fila: str = None):
 
 
 def form_estado_pago(enriquecido: pd.DataFrame):
-    st.markdown("**Marcar estado (Pendiente / Pagado)**")
+    st.markdown(tb.titulo("Marcar estado (Pendiente / Pagado)"), unsafe_allow_html=True)
     if enriquecido.empty:
         st.info("No hay expedientes registrados.")
         return
@@ -991,7 +991,7 @@ def form_prioridad_pago(enriquecido: pd.DataFrame, bl_fila: str = None):
     """Prioridad de pago (1 = pagar primero; entero libre hasta PRIORIDAD_MAX). Es exactamente
     la misma columna 'Prioridad' de la pestaña Pagos del Sheet: lo que se guarde
     aquí se ve allá y viceversa — esto solo evita abrir el Sheet para cambiarla."""
-    st.markdown("**Fijar prioridad de pago**")
+    st.markdown(tb.titulo("Fijar prioridad de pago"), unsafe_allow_html=True)
     en_fila = "_fila" if bl_fila else ""
     if enriquecido.empty:
         st.info("No hay expedientes registrados.")

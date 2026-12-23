@@ -1803,7 +1803,7 @@ def _resumen_pdfs(lineas: list, nuevas: list) -> pd.DataFrame:
 
 
 def _ui_carga_masiva(d: dict, t: dict, usuario: str, rol: str) -> None:
-    st.markdown("#### Cargar órdenes de compra")
+    st.markdown(tb.titulo("Cargar órdenes de compra"), unsafe_allow_html=True)
     st.caption("Sube el PDF de la orden (uno o varios): la app llena el Sheet y la orden queda en la pestaña de quien "
                "la solicitó. Si solo agrega datos, se guarda al subirlo; si cambiaría algo ya escrito, primero te lo "
                "muestra. También acepta Excel o CSV.")
@@ -1887,7 +1887,7 @@ def _ui_carga_masiva(d: dict, t: dict, usuario: str, rol: str) -> None:
 
 
 def _ui_editar(d: dict, usuario: str) -> None:
-    st.markdown("#### Actualizar una orden")
+    st.markdown(tb.titulo("Actualizar una orden"), unsafe_allow_html=True)
     o = d["ordenes"]
     if o.empty:
         st.info("No hay órdenes abiertas para actualizar.")
@@ -1994,9 +1994,10 @@ def _form_editar(d: dict, doc: str, pre: str = "") -> None:
 
 
 def _vista_cargar(d: dict, t: dict, usuario: str, rol: str) -> None:
-    _ui_carga_masiva(d, t, usuario, rol)
-    st.divider()
-    _ui_editar(d, usuario)
+    with st.container(key="tbcargar"):   # títulos, textos y botones centrados (v6.6)
+        _ui_carga_masiva(d, t, usuario, rol)
+        st.divider()
+        _ui_editar(d, usuario)
 
 
 def _cargas(t: dict) -> tuple:

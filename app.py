@@ -366,20 +366,16 @@ def _pintar_seccion(cuerpo, seccion: str, datos: dict, es_admin: bool, taller_es
             mostrar_dashboard(datos)
         elif seccion == "Analítica":
             panel_analitica(datos)
-        elif seccion == "Agregar":
-            form_alta_manual(datos)
-        elif seccion == "Editar":
-            form_editar(datos)
-        elif seccion == "Carga masiva":
-            form_carga_masiva(datos)
+        elif seccion in ("Agregar", "Editar", "Carga masiva", "Herramientas"):
+            with st.container(key="tbadm"):   # títulos, textos y botones centrados (v6.6): el CSS va por esta clave
+                {"Agregar": form_alta_manual, "Editar": form_editar, "Carga masiva": form_carga_masiva,
+                 "Herramientas": herramientas}[seccion](datos)
         elif seccion == "Histórico":
             mostrar_historico(datos, "admin" if es_admin else "viewer")
         elif seccion == "Estatus de Pago":
             panel_pagos(datos, es_admin, taller_escribe)
         elif seccion == SECCION_ORDENES:
             _vista_ordenes(st.session_state.rol, str(datos.get("token") or datos.get("hora") or ""))
-        elif seccion == "Herramientas":
-            herramientas(datos)
 
 
 if __name__ == "__main__":

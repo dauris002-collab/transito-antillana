@@ -1014,7 +1014,7 @@ def _form_fechas_recibido(fila_f: dict, sfx: str, llave: str):
     sufijo = f"{bl_f}_{fila_f.get('FilaSheet', '')}"
     f_puerto, f_decl, f_alm = (_fecha_o_none(fila_f.get(k)) for k in ("F_Puerto", "F_Declaracion", "F_Almacen"))
     es_cif_f = str(fila_f.get("Tipo_Recepcion", "") or "").strip() in ("Venta CIF", "Enviado al Cliente")
-    st.markdown(f"**Fecha de recibido de {esc(bl_f)}**")
+    st.markdown(tb.titulo(f"Fecha de recibido de {bl_f}"), unsafe_allow_html=True)
     st.caption("Si la cambias a otro mes, el embarque pasa a ese mes en el histórico."
                + (" En Venta CIF y Enviado al cliente, la fecha de recibido es la de la declaración." if es_cif_f else ""))
     with st.form(f"form_fechas_recibido_{sufijo}"):
@@ -1102,7 +1102,7 @@ def _resumen_anual(df: pd.DataFrame, sfx: str, arch: str):
 # HERRAMIENTAS DE ADMINISTRACIÓN
 # ---------------------------------------------------------------------------
 def _herramienta_fechas(df: pd.DataFrame):
-    st.markdown("**Normalizar fechas de ETA**")
+    st.markdown(tb.titulo("Normalizar fechas de ETA"), unsafe_allow_html=True)
     st.caption(
         "Google Sheets interpreta las fechas según el locale del archivo, así que una celda escrita "
         "como 06/08/2026 puede quedar guardada como 6 de agosto o como 8 de junio, y quien la lea "
@@ -1190,7 +1190,7 @@ def _herramienta_salud(df: pd.DataFrame, historico: pd.DataFrame):
     """Lo que el tablero no muestra pero envenena los números: BLs repetidos,
     campos vacíos, fechas imposibles. Vale más media hora limpiando esto que
     cualquier gráfico nuevo."""
-    st.markdown("**Salud de los datos**")
+    st.markdown(tb.titulo("Salud de los datos"), unsafe_allow_html=True)
     problemas = []
 
     bls = df[df[COL_BL].astype(str).str.strip() != ""][COL_BL].astype(str).str.strip()
@@ -1329,7 +1329,7 @@ def respaldo_completo() -> tuple:
 
 
 def _herramienta_respaldo():
-    st.markdown("**Respaldo**")
+    st.markdown(tb.titulo("Respaldo"), unsafe_allow_html=True)
     st.caption("Copia cruda de todas las pestañas, tal como están en este momento. "
                "Guárdala fuera de Google Drive: un respaldo dentro de la misma cuenta "
                "no protege contra perder la cuenta.")
@@ -1463,7 +1463,7 @@ def archivar_bitacora():
 
 
 def _herramienta_bitacora():
-    st.markdown("**Bitácora**")
+    st.markdown(tb.titulo("Bitácora"), unsafe_allow_html=True)
     st.caption("Movimientos registrados en el Sheet: quién cargó, editó, confirmó una llegada, archivó o "
                "borró, y cuándo. Los años cerrados se guardan en su propia pestaña («Log 2026», …) y se "
                "consultan aquí mismo.")
@@ -1539,7 +1539,7 @@ def herramientas(datos: dict):
     _herramienta_bitacora()
 
     st.divider()
-    st.markdown("**Estructura del Google Sheet**")
+    st.markdown(tb.titulo("Estructura del Google Sheet"), unsafe_allow_html=True)
     st.caption("Usa esto si creaste o renombraste una pestaña y la app todavía no la ve.")
     if st.button("Releer estructura del Sheet"):
         _refrescar_estructura()

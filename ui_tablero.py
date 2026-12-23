@@ -193,6 +193,24 @@ CSS = f"""<style>
 }}
 [class*="st-key-tbsolomovil"], [class*="st-key-tbfijo_movil"] {{ display:none; }}
 @media (max-width:1240px) {{ [class*="st-key-tbsolomovil"], [class*="st-key-tbfijo_movil"] {{ display:block; }} }}
+/* Todo título va centrado, con su valor debajo (v6.6). El relleno de la izquierda iguala el ancho de la flecha. */
+[class*="st-key-tbflt_"] [data-testid="stWidgetLabel"] {{ width:100%; justify-content:center; text-align:center; }}
+[class*="st-key-tbflt_"] [data-testid="stWidgetLabel"] > span {{ width:100%; }}
+[class*="st-key-tbflt_"] input {{ text-align:center; text-overflow:ellipsis; }}
+[class*="st-key-tbflt_"] [data-testid="stSelectbox"] input {{ padding-left:1.35rem !important; }}
+[data-testid="stHeading"] :is(h1,h2,h3,h4) {{ text-align:center; }}
+[data-testid="stAlert"] [data-testid="stMarkdownContainer"] {{ text-align:center; width:100%; }}
+.st-key-tbadm [data-testid="stHeading"] h3 {{ font-size:2rem; font-weight:700; letter-spacing:-.02em; color:{TINTA}; }}
+:is(.st-key-tbadm,.st-key-tbcargar) [data-testid="stCaptionContainer"] {{ text-align:center; max-width:60rem; margin-left:auto; margin-right:auto; }}
+:is(.st-key-tbadm,.st-key-tbcargar) [data-testid="stElementContainer"]:has(:is([data-testid="stButton"],[data-testid="stDownloadButton"],[data-testid="stFormSubmitButton"],[data-testid="stCheckbox"])) {{
+    width:100% !important; display:flex; justify-content:center; }}
+:is(.st-key-tbadm,.st-key-tbcargar) :is([data-testid="stButton"],[data-testid="stDownloadButton"],[data-testid="stFormSubmitButton"]) {{ width:auto !important; }}
+/* Formularios: el rótulo de cada campo y lo que se escribe, también centrados */
+[data-testid="stMain"] :is([data-testid="stTextInput"],[data-testid="stSelectbox"],[data-testid="stDateInput"],[data-testid="stNumberInput"],[data-testid="stTextArea"],[data-testid="stFileUploader"]) > label {{
+    width:100%; justify-content:center; text-align:center; }}
+[data-testid="stMain"] :is([data-testid="stTextInput"],[data-testid="stSelectbox"],[data-testid="stDateInput"],[data-testid="stNumberInput"]) input {{ text-align:center; }}
+[data-testid="stMain"] [data-testid="stSelectbox"] input {{ padding-left:1.75rem; }}
+[data-testid="stMain"] label > div:has([data-testid="stTooltipIcon"]) {{ flex:0 0 auto; margin-left:.35rem; }}
 /* ---------- Contenedores ---------- */
 [class*="st-key-tbk_"] {{ gap:.75rem !important; flex-wrap:nowrap; align-items:stretch; }}
 [class*="st-key-tbk_"] > [data-testid="stElementContainer"] {{ flex:1 1 0; min-width:0; width:auto !important; }}

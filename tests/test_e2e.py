@@ -1265,11 +1265,11 @@ def test_transito_dice_cuantos_vienen_por_mar_y_por_aire(libros):
 def test_filtros_sin_cantidades_y_con_borde_solo_el_que_esta_puesto(libros):
     at = abrir_app("2222")
     filtro = lambda t: next(s for s in at.selectbox if s.label == t)   # noqa: E731
-    for t in ("País", "Llegada por mes", "Empresa"):
+    for t in ("País de origen", "Llegada por mes", "Empresa"):
         assert not [o for o in filtro(t).options if re.search(r", \d+$", o)], t
     borde = lambda: re.findall(r'> \.st-key-([\w-]+)\{box-shadow', _md(at))   # noqa: E731
     assert borde() == []
-    filtro("País").set_value(filtro("País").options[1]).run()
+    filtro("País de origen").set_value(filtro("País de origen").options[1]).run()
     sin_errores(at)
     assert [b.split("_")[0] for b in borde()] == ["pais"]
     next(b for b in at.button if str(b.key) == "limpiar_Todos").click().run()
@@ -1405,3 +1405,106 @@ def test_lo_que_llega_pronto_dice_en_cuantos_dias_una_sola_vez(libros):
         assert renglon.count(texto) == 2, "una vez en la tabla y otra en la versión de teléfono"
         assert ">en 2 días<" not in renglon and ">mañana<" not in renglon
     assert "Llega pronto" not in html
+
+
+# ------------------------------------------------ v6.6: los filtros mandan sobre toda la pantalla
+def _filtro(at, rotulo):
+    return next(s for s in at.selectbox if s.label == rotulo)
+
+
+def _elegir(at, rotulo, texto):
+    """Elige por el texto que se ve en la lista."""
+    s = _filtro(at, rotulo)
+    s.set_value(next(o for o in s.options if o == texto)).run()
+    sin_errores(at)
+
+
+def _cuenta(at, titulo):
+    return int(next(str(b.label) for b in at.button if str(b.label).startswith(titulo + "\n")).split("\n\n")[1])
+
+
+def _barra(at):
+    pares = [str(o).rsplit(" · ", 1) for o in at.segmented_control(key="categoria_activa").options]
+    return {c: int(n) for c, n in ((p[0], p[1]) for p in pares if len(p) == 2)}
+
+
+def _filas_vistas(at):
+    return _md(at).count('"tb-g tb-gT"')
+
+
+def _todo_cuadra(at):
+    """Contenedor, barra de categorías, Marítimo + Aéreo y tabla dicen el mismo número."""
+    html, barra = _md(at), _barra(at)
+    total = _cuenta(at, "En tránsito")
+    por_via = sum(int(n) for n in re.findall(r'(?:Marítimo|Aéreo): <b class="tb-n">(\d+)</b>', html))
+    por_cat = sum(n for c, n in barra.items() if c != "Todos" and not c.startswith("Puerto"))
+    assert total == _filas_vistas(at) == por_via == por_cat == barra["Todos"], (total, _filas_vistas(at), por_via, barra)
+    return total
+
+
+def test_filtros_en_el_orden_pedido(libros):
+    at = abrir_app("2222")
+    assert [s.label for s in at.selectbox if s.label != "Categoría"] == ["Empresa", "Llegada por mes", "País de origen"]
+
+
+def test_todo_cambia_con_cada_filtro(libros, monkeypatch):
+    import ui_componentes as ui
+    monkeypatch.setattr(ui, "TOPE_LISTA", 500)
+    at = abrir_app("2222")
+    todos = _todo_cuadra(at)
+    for rotulo in ("Empresa", "Llegada por mes", "País de origen"):
+        suma = 0
+        for opcion in [o for o in _filtro(at, rotulo).options][1:]:
+            _elegir(at, rotulo, opcion)
+            n = _todo_cuadra(at)
+            assert 0 < n, f"{rotulo} = {opcion} se ofrece y no tiene nada"
+            suma += n
+        assert suma == todos, "entre todas las opciones suman el total"
+        _elegir(at, rotulo, _filtro(at, rotulo).options[0])
+    at.text_input(key="busca_Todos").set_value("yale").run()
+    assert 0 < _todo_cuadra(at) < todos
+
+
+def test_cada_filtro_ofrece_solo_lo_que_hay_y_nunca_queda_en_blanco_por_otro(libros):
+    at = abrir_app("2222")
+    _elegir(at, "País de origen", "Japón")                       # solo Antillana
+    _elegir(at, "Empresa", "Motor Ibérico")
+    assert _filtro(at, "País de origen").value == "Todos" and _cuenta(at, "En tránsito") > 0
+    assert "Japón" not in _filtro(at, "País de origen").options
+
+
+def test_el_filtro_sigue_puesto_al_cambiar_de_categoria(libros):
+    at = abrir_app("2222")
+    _elegir(at, "Empresa", "Antillana Comercial")
+    esperado = _barra(at)["Montacargas"]
+    at.segmented_control(key="categoria_activa").set_value("Montacargas").run()
+    assert _filtro(at, "Empresa").value == "Antillana Comercial" and _cuenta(at, "En tránsito") == esperado
+    at.segmented_control(key="categoria_activa").set_value("Generadores").run()       # Tecnicaribe
+    assert _barra(at)["Generadores"] == 0 == _cuenta(at, "En tránsito")
+    at.segmented_control(key="categoria_activa").set_value("Puerto/Aeropuerto · Estatus").run()
+    next(b for b in at.button if str(b.key) == "limpiar_puerto").click().run()
+    assert _filtro(at, "Empresa").value == "Antillana Comercial"
+
+
+def test_recibidas_y_avisos_siguen_los_filtros(libros):
+    _recibir_este_mes(libros, 3)
+    at = abrir_app("1111")
+    assert any("ETA que la app no puede" in w.value for w in at.warning)
+    total = _cuenta(at, "Recibidas")
+    _elegir(at, "Empresa", "Tecnicaribe")
+    n = _cuenta(at, "Recibidas")
+    assert n < total and not any("ETA que la app no puede" in w.value for w in at.warning), "el ETA ilegible es de Motor Ibérico"
+    _tocar(at, "tbk", "_Recibidas")
+    assert _md(at).count('"tb-g tb-gH"') == n == _cuenta(at, "Recibidas")
+
+
+def test_la_semana_tocada_tambien_filtra_los_contenedores_y_se_suelta_si_queda_vacia(libros):
+    at = abrir_app("2222")
+    toque = lambda: next(s for s in at.segmented_control if s.key == "tbtoque_sem_todos")   # noqa: E731
+    total = _cuenta(at, "En tránsito")
+    toque().set_value(0).run()
+    sin_errores(at)
+    n = _cuenta(at, "En tránsito")
+    assert 0 < n < total and _filas_vistas(at) == n
+    _elegir(at, "Empresa", "Tecnicaribe")                       # nada en esta semana
+    assert _cuenta(at, "En tránsito") == _filas_vistas(at) > 0

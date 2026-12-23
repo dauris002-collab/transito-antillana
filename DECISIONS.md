@@ -568,3 +568,13 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **Cliente en todas las categorías:** Agregar, Editar y Carga masiva lo piden también en General, Carga Suelta y Consolidados. `Fecha_Salida` y el ETA ya estaban en las nueve pestañas.
 - **Orden al publicar:** fusionar, Reboot y solo entonces renombrar en el Sheet. Con la versión anterior en memoria, «Cliente» no se reconoce: se vería vacío y al archivar crearía otra vez «CLIENTE / STOCK».
 - **Sin verificar:** Community Cloud y el Sheet real ya renombrado.
+
+76. **v6.6 (22 dic 2026): los filtros de Tránsito mandan sobre toda la pantalla.** Pedido de Dauris («todo debe estar sincronizado»): con «dic 2026» puesto, el contenedor seguía diciendo 22 y la tabla 7. Modifica #70, #72 y #73.
+- **Todo cuenta lo mismo:** contenedores (también «Recibidas»), barra de categorías, «Marítimo / Aéreo», «¿Ya llegó?», el aviso de ETA ilegible, la gráfica, la tabla y la descarga salen de las mismas filas. La semana tocada en la gráfica también filtra los contenedores; si con otro filtro se queda sin nada, se suelta sola.
+- **Orden:** Empresa, Llegada por mes, País de origen (antes País, Llegada por mes, Empresa). Cada uno ofrece solo lo que existe con los anteriores ya puestos. Si al cambiar uno, el siguiente deja de existir, ese vuelve a «Todos» (misma regla de Puerto).
+- **Un solo juego de filtros para todas las categorías** (antes cada una guardaba el suyo): el número de la barra es el que se ve al tocarla, aunque sea 0. El estado (Por confirmar, Retrasados…) sigue siendo de cada categoría.
+- **No cambia:** «Puerto/Aeropuerto · N» en la barra es el total; esa vista tiene sus propios filtros.
+- **Fragmento:** la barra y la vista van juntas en `_vista_transito`. Tocar un filtro o una categoría ya no recalcula el resto de la página; toma la última lectura en caché, así que no enseña datos más viejos que antes. No renueva el reloj de sesión, igual que ya pasaba con los filtros.
+- **`verificar.sh`, paso 5:** falla `test_filtros_sin_cantidades_y_con_borde_solo_el_que_esta_puesto` de la base, que busca el rótulo «País» en Tránsito (ahora «País de origen»). Al entrar a `main` vuelve a verde.
+- **Al publicar:** Reboot en Community Cloud.
+- **Sin verificar:** Community Cloud y el Sheet real.

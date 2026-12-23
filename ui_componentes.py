@@ -20,7 +20,7 @@ import ui_historico as uh
 import ui_tablero as tb
 
 from sheets_io import (
-    CACHE_TTL, CATEGORIAS, COL_ACTUALIZACION, COL_ACTUALIZADO_POR, COL_BL, COL_CANT,
+    CACHE_TTL, CATEGORIAS, COL_ACTUALIZACION, COL_ACTUALIZADO_POR, COL_BL, COL_CANT, cargar_todo,
     COL_CLIENTE_STOCK, COL_DESC, COL_EE, COL_ETA, COL_LLEGO, COL_MODELO,
     COL_EMPRESA_EMBARQUE, COL_FECHA_ALMACEN, COL_FECHA_DECLARACION, COL_FECHA_LLEGADA_PUERTO,
     COL_OC, COL_PAIS, COL_VIA, ETAPAS_PUERTO, INDICE_ETAPA, MESES_ES,
@@ -42,7 +42,7 @@ from logica import (
 # ---------------------------------------------------------------------------
 # CONFIGURACIÓN GENERAL
 # ---------------------------------------------------------------------------
-VERSION_APP = "6.5"
+VERSION_APP = "6.6"
 
 
 VISTA_EN_PROCESO_PUERTO = "Puerto/Aeropuerto · Estatus"
@@ -512,13 +512,14 @@ def _semana_por_llegar(f, hoy):
     return min((f - hoy).days // 7, SEMANAS_POR_LLEGAR - 1)
 
 
-def _grafica_semanas(por_llegar: pd.DataFrame, clave: str, elegida):
-    """Curva de lo que viene, por semana de 7 días desde hoy. Devuelve la semana tocada."""
+def _grafica_semanas(por_llegar: pd.DataFrame, clave: str, elegida, vista: pd.DataFrame):
+    """Curva de lo que viene, por semana de 7 días desde hoy. Devuelve la semana tocada. `vista`: lo que
+    muestra la tabla (con la semana ya aplicada); de ahí salen Marítimo y Aéreo."""
     hoy = hoy_rd()
     semanas = [_semana_por_llegar(f, hoy) for f in por_llegar["ETAFecha"]]
     conteo = [semanas.count(i) for i in range(SEMANAS_POR_LLEGAR)]
-    aereos = sum(es_aereo(v) for v in por_llegar[COL_VIA]) if COL_VIA in por_llegar.columns else 0
-    por_via = (f'<div class="tb-via"><span>Marítimo: <b class="tb-n">{len(por_llegar) - aereos}</b></span>'
+    aereos = sum(es_aereo(v) for v in vista[COL_VIA]) if COL_VIA in vista.columns else 0
+    por_via = (f'<div class="tb-via"><span>Marítimo: <b class="tb-n">{len(vista) - aereos}</b></span>'
                f'<span>Aéreo: <b class="tb-n">{aereos}</b></span></div>')
     if sum(conteo) < 2:
         st.markdown(por_via, unsafe_allow_html=True)
@@ -989,34 +990,83 @@ def _opciones_empresa(df: pd.DataFrame) -> list:
     return ["Todas"] + orden + ([EMPRESA_SIN_ASIGNAR] if EMPRESA_SIN_ASIGNAR in existentes else [])
 
 
+# Los filtros de Tránsito son los mismos en todas las categorías (v6.6): Empresa manda, después el mes y después
+# el país. (clave, columna, rótulo, valor que no filtra)
+FILTROS_TRANSITO = (("empresa", "EmpresaTransito", "Empresa", "Todas"), ("mes_eta", "MesETA", "Llegada por mes", "Todos"),
+                    ("pais", COL_PAIS, "País de origen", "Todos"))
+_BUSCA = "busca_Todos"
+
+
+def _opciones_filtro(df: pd.DataFrame, clave: str) -> list:
+    """Valores de un filtro presentes en `df`, con el que no filtra de primero."""
+    if clave == "empresa":
+        return _opciones_empresa(df)
+    if clave == "mes_eta":
+        existentes = set(df["MesETA"])
+        return ["Todos"] + sorted(existentes - {"sin_eta"}) + (["sin_eta"] if "sin_eta" in existentes else [])
+    return ["Todos"] + sorted({p for p in df[COL_PAIS] if str(p).strip()})
+
+
+def _aplicar_filtros(df: pd.DataFrame, vigente: dict, buscado: str = "") -> pd.DataFrame:
+    for k, columna, _, neutro in FILTROS_TRANSITO:
+        if vigente[k] != neutro:
+            df = df[df[columna] == vigente[k]]
+    return df[df["Buscar"].str.contains(buscado, regex=False, na=False)] if buscado else df
+
+
+def _filtros_vigentes(todo: pd.DataFrame) -> tuple:
+    """({filtro: valor}, texto buscado), leídos antes de dibujar los widgets. `todo`: lo que está en tránsito y lo
+    recibido del mes, de todas las categorías. Un mes que la empresa elegida no tiene, o un país que no está en esa
+    empresa y ese mes, vuelve a «Todos»: así cambiar un filtro no deja la pantalla vacía por culpa de otro."""
+    vigente = {}
+    for k, columna, _, neutro in FILTROS_TRANSITO:
+        vigente[k] = valor_previo(f"{k}_Todos", _opciones_filtro(todo, k), neutro)
+        if vigente[k] != neutro:
+            todo = todo[todo[columna] == vigente[k]]
+    if _BUSCA not in st.session_state:   # Streamlit olvida lo escrito cuando la caja no se dibuja (Puerto, otra sección)
+        st.session_state[_BUSCA] = st.session_state.get(f"{_BUSCA}_ult", "")
+    st.session_state[f"{_BUSCA}_ult"] = st.session_state[_BUSCA]
+    return vigente, _norm(str(st.session_state[_BUSCA] or ""))
+
+
 def _limpiar_transito(tab_key: str):
     """Se asigna el valor vacío en vez de borrar la clave: así el navegador también borra lo escrito
     (con la clave borrada, el texto se quedaba en la caja y volvía a filtrar con el siguiente toque)."""
-    st.session_state[f"busca_{tab_key}"] = ""
+    st.session_state[_BUSCA] = ""
     st.session_state[f"tbtoque_sem_{_slug_css(tab_key)}"] = None
     st.session_state.pop(f"estado_{tab_key}", None)
-    for k in ("pais", "mes_eta", "empresa"):
-        limpiar_filtro(f"{k}_{tab_key}")
+    for k, *_ in FILTROS_TRANSITO:
+        limpiar_filtro(f"{k}_Todos")
 
 
 VER_RECIBIDAS = "Recibidas"   # contenedor de Tránsito que muestra lo archivado este mes, sin salir de la pantalla
 
 
-def _tabla_recibidas(df: pd.DataFrame, clave: str, vigente: dict, buscado: str, datos: dict):
-    """Lo recibido en el mes en curso, con los filtros de Tránsito. Solo consulta: liquidar, corregir fechas o
-    devolver a puerto se hace en el Histórico."""
+@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+def _recibidas_filtrables(historico: pd.DataFrame) -> pd.DataFrame:
+    """Lo recibido en el mes en curso con las mismas columnas de filtro que lo que está en tránsito."""
+    df = recibidas_del_mes(historico)
+    registros = df.to_dict("records")
+    llegadas = [parsear_fecha(f.get(COL_FECHA_LLEGADA_PUERTO, "")) or parsear_fecha(f.get(COL_ETA, "")) for f in registros]
+    campos = (COL_BL, COL_DESC, COL_MODELO, COL_PAIS, COL_OC, COL_EE, COL_CLIENTE_STOCK)
+    texto = lambda columna: [str(f.get(columna, "") or "").strip() for f in registros]   # noqa: E731
+    return df.assign(**{
+        "Categoria_Origen": texto("Categoria_Origen"), COL_PAIS: texto(COL_PAIS), "F_Llegada": pd.Series(llegadas, index=df.index, dtype=object),
+        "MesETA": [_clave_mes_eta(f) for f in llegadas],
+        "EmpresaTransito": [empresa_de_embarque(c, f.get(COL_EMPRESA_EMBARQUE, "")) for c, f in zip(texto("Categoria_Origen"), registros)],
+        "Buscar": [_norm(" ".join(str(f.get(c, "") or "") for c in campos)) for f in registros],
+    })
+
+
+def _tabla_recibidas(df: pd.DataFrame, clave: str, datos: dict):
+    """Lo recibido en el mes en curso, ya filtrado. Solo consulta: liquidar, corregir fechas o devolver a puerto se
+    hace en el Histórico."""
     st.markdown(uh.CSS + tz.CSS, unsafe_allow_html=True)
     filas = []
     for f in df.to_dict("records"):
-        llegada = parsear_fecha(f.get(COL_FECHA_LLEGADA_PUERTO, "")) or parsear_fecha(f.get(COL_ETA, ""))
-        almacen = parsear_fecha(f.get(COL_FECHA_ALMACEN, ""))
-        empresa = empresa_de_embarque(str(f.get("Categoria_Origen", "")).strip(), f.get(COL_EMPRESA_EMBARQUE, ""))
-        texto = _norm(" ".join(str(f.get(c, "") or "") for c in (COL_BL, COL_DESC, COL_MODELO, COL_CLIENTE_STOCK, COL_OC)))
-        if (vigente["pais"] not in ("Todos", str(f.get(COL_PAIS, "")).strip()) or vigente["empresa"] not in ("Todas", empresa)
-                or vigente["mes_eta"] not in ("Todos", _clave_mes_eta(llegada)) or buscado not in texto):
-            continue
+        llegada, almacen = f["F_Llegada"], parsear_fecha(f.get(COL_FECHA_ALMACEN, ""))
         dias = (almacen - llegada).days if almacen and llegada and almacen >= llegada else None
-        filas.append((f, empresa, dias, (llegada, parsear_fecha(f.get(COL_FECHA_DECLARACION, "")), almacen)))
+        filas.append((f, f["EmpresaTransito"], dias, (llegada, parsear_fecha(f.get(COL_FECHA_DECLARACION, "")), almacen)))
     cargos, aviso = tz.leer_cargos(datos, [f.get(COL_BL) for f, *_ in filas]) if filas else ({}, "")
     if aviso:
         st.caption(aviso)
@@ -1032,61 +1082,54 @@ def _tabla_recibidas(df: pd.DataFrame, clave: str, vigente: dict, buscado: str, 
             st.rerun()
 
 
-@st.fragment
-def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas: pd.DataFrame, conteo_categorias: dict, datos: dict):
+def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas: pd.DataFrame, conteo_categorias: dict,
+                      datos: dict, vigente: dict, buscado: str):
+    """`df` y `recibidas`: todo lo de esta categoría. Los filtros vigentes mandan sobre toda la pantalla (v6.6):
+    contenedores, avisos, gráfica, tabla y descarga cuentan lo mismo."""
     es_admin = rol == "admin"
-    if tab_key != "Todos" and "Categoria_Origen" in recibidas.columns:
-        recibidas = recibidas[recibidas["Categoria_Origen"].astype(str).str.strip() == tab_key]
     clave = _slug_css(tab_key)
     hoy = hoy_rd()
+    estado_sel = st.session_state.get(f"estado_{tab_key}", "Todos")
 
     # -------------------- FILTROS --------------------
-    # Las OPCIONES salen de todo lo que hay en esta vista (no cambian al filtrar, para que la opción
-    # elegida nunca desaparezca). Sin cantidades: ya las dicen los contenedores (v6.3). La selección
-    # vigente se lee con valor_previo porque los widgets todavía no se han dibujado en esta pasada.
-    existentes_mes = set(df["MesETA"])
-    opciones = {
-        "pais": ["Todos"] + sorted({p for p in df[COL_PAIS] if str(p).strip()}),
-        "mes_eta": ["Todos"] + sorted(k for k in existentes_mes if k != "sin_eta")
-                   + (["sin_eta"] if "sin_eta" in existentes_mes else []),
-        "empresa": _opciones_empresa(df),
-    }
-    columnas = {"pais": COL_PAIS, "mes_eta": "MesETA", "empresa": "EmpresaTransito"}
-    vigente = {k: valor_previo(f"{k}_{tab_key}", o, o[0]) for k, o in opciones.items()}
-    estado_sel = st.session_state.get(f"estado_{tab_key}", "Todos")
-    buscado = _norm(str(st.session_state.get(f"busca_{tab_key}", "") or ""))
-    semana = st.session_state.get(f"tbtoque_sem_{clave}") if tab_key == "Todos" else None
-
-    def _recortar(d, con_estado: bool = True):
-        """`d` con los filtros vigentes. `con_estado` incluye contenedor y semana."""
-        for k, columna in columnas.items():
-            if vigente[k] != opciones[k][0] and columna in d.columns:
-                d = d[d[columna] == vigente[k]]
-        if buscado:
-            d = d[d["Buscar"].str.contains(buscado, regex=False, na=False)]
-        if con_estado and "EstadoTexto" in d.columns:
-            if estado_sel != "Todos":
-                d = d[d["EstadoTexto"] == estado_sel]
-            if semana is not None:
-                d = d[[_semana_por_llegar(f, hoy) == semana for f in d["ETAFecha"]]]
-        return d
-
-    rotulos = {"pais": "País", "mes_eta": "Llegada por mes", "empresa": "Empresa"}
+    # Cada uno ofrece solo lo que existe con los anteriores ya puestos (y el valor elegido, aunque en esta
+    # categoría no haya nada de él). Sin cantidades: ya las dicen los contenedores (v6.3).
     with st.container(key=f"tbflt_{clave}", horizontal=True):
-        st.text_input("Buscar", key=f"busca_{tab_key}", placeholder="BL, descripción, modelo, OC o cliente")
+        st.text_input("Buscar", key=_BUSCA, placeholder="BL, descripción, modelo, OC o cliente")
         # Solo en teléfono y tableta: allá la barra de categorías no cabe (el CSS la oculta).
         otra = selectbox_sincronizado("Categoría", list(conteo_categorias), f"tbfijo_movil_{tab_key}",
                                       lambda c: f"{c}, {conteo_categorias[c]}", tab_key)
         if otra != tab_key:
             st.session_state["ir_a_categoria"] = otra
-            st.rerun()
-        for k, o in opciones.items():
-            selectbox_sincronizado(rotulos[k], o, f"{k}_{tab_key}",
-                                   lambda v, k=k: _etiqueta_mes_eta(v) if k == "mes_eta" and v != "Todos" else v, vigente[k])
+            rerun_fragmento()
+        alcance = recibidas if estado_sel == VER_RECIBIDAS else df
+        for k, columna, rotulo, neutro in FILTROS_TRANSITO:
+            valor = vigente[k]
+            opciones = _opciones_filtro(alcance, k)
+            if valor not in opciones:
+                opciones.append(valor)
+            selectbox_sincronizado(rotulo, opciones, f"{k}_Todos",
+                                   lambda v, k=k: _etiqueta_mes_eta(v) if k == "mes_eta" and v != "Todos" else v, valor)
+            if valor != neutro:
+                alcance = alcance[alcance[columna] == valor]
         if st.button("Limpiar", key=f"limpiar_{tab_key}", on_click=_limpiar_transito, args=(tab_key,)) and tab_key != "Todos":
             st.session_state["ir_a_categoria"] = "Todos"   # la barra no trae «Todos» (v6.1): se vuelve por aquí
-            st.rerun()
-        tb.pie_filtros({f"busca_{tab_key}": "", st.session_state[f"tbfijo_movil_{tab_key}_wk"]: "Todos"} | {st.session_state[f"{k}_{tab_key}_wk"]: o[0] for k, o in opciones.items()})
+            rerun_fragmento()
+        tb.pie_filtros({_BUSCA: "", st.session_state[f"tbfijo_movil_{tab_key}_wk"]: "Todos"}
+                       | {st.session_state[f"{k}_Todos_wk"]: neutro for k, _, _, neutro in FILTROS_TRANSITO})
+
+    df, recibidas = _aplicar_filtros(df, vigente, buscado), _aplicar_filtros(recibidas, vigente, buscado)
+    del_estado = lambda d: d if estado_sel in ("Todos", VER_RECIBIDAS) else d[d["EstadoTexto"] == estado_sel]   # noqa: E731
+
+    # Semana tocada en la gráfica. Si con los filtros de ahora no le queda nada, se suelta sola.
+    por_llegar, semana = del_estado(df), None
+    if tab_key == "Todos" and estado_sel != VER_RECIBIDAS:
+        semana = st.session_state.get(f"tbtoque_sem_{clave}")
+        semanas = [_semana_por_llegar(f, hoy) for f in por_llegar["ETAFecha"]]
+        if semana is not None and (semana not in semanas or sum(s is not None for s in semanas) < 2):
+            semana = st.session_state[f"tbtoque_sem_{clave}"] = None
+        if semana is not None:
+            df = df[[_semana_por_llegar(f, hoy) == semana for f in df["ETAFecha"]]]
 
     # -------------------- CONTENEDORES --------------------
     conteo_estado = df["EstadoTexto"].value_counts().to_dict()
@@ -1108,30 +1151,34 @@ def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas: pd.Da
         rerun_fragmento()
 
     if estado_sel == VER_RECIBIDAS:
-        _tabla_recibidas(recibidas, clave, vigente, buscado, datos)
+        _tabla_recibidas(recibidas, clave, datos)
         return
 
     # -------------------- Valor en tránsito (solo si el Sheet lo trae) --------------------
-    valores = [v for v in df.get("ValorNum", []) if es_numero(v)]
-    if sum(valores):
-        por_confirmar = sum(v for v, e in zip(df["ValorNum"], df["EstadoTexto"]) if es_numero(v) and e == EST_PUERTO)
-        st.caption(f"Valor en tránsito: {formato_dinero(sum(valores))} ({len(valores)} de {len(df)} con valor declarado). "
-                   f"Con ETA vencido y sin confirmar: {formato_dinero(por_confirmar)}.")
+    # Lo que a veces sale y a veces no va en un hueco fijo: sin él, al filtrar la gráfica y la tabla cambiaban de lugar y
+    # por un momento se veían dos veces.
+    with st.container():
+        valores = [v for v in df.get("ValorNum", []) if es_numero(v)]
+        if sum(valores):
+            por_confirmar = sum(v for v, e in zip(df["ValorNum"], df["EstadoTexto"]) if es_numero(v) and e == EST_PUERTO)
+            st.caption(f"Valor en tránsito: {formato_dinero(sum(valores))} ({len(valores)} de {len(df)} con valor declarado). "
+                       f"Con ETA vencido y sin confirmar: {formato_dinero(por_confirmar)}.")
 
-    if es_admin:
-        _franja_llegadas(df, tab_key)
-        if conteo_estado.get(EST_SIN_FECHA):
-            st.warning(
-                f"{conteo_estado[EST_SIN_FECHA]} embarque(s) tienen un ETA que la app no puede interpretar y quedan fuera de "
-                "los conteos por fecha. Revísalos en Herramientas → Normalizar fechas."
-            )
+        if es_admin:
+            _franja_llegadas(df, tab_key)
+            if conteo_estado.get(EST_SIN_FECHA):
+                st.warning(
+                    f"{conteo_estado[EST_SIN_FECHA]} embarque(s) tienen un ETA que la app no puede interpretar y quedan fuera de "
+                    "los conteos por fecha. Revísalos en Herramientas → Normalizar fechas."
+                )
 
     # -------------------- LO QUE VIENE --------------------
+    filtrado = ordenar_vista(del_estado(df), "ETA más próximo")
     if tab_key == "Todos":
-        _grafica_semanas(_recortar(df, con_estado=False), f"sem_{clave}", semana)
+        with st.container():
+            _grafica_semanas(por_llegar, f"sem_{clave}", semana, filtrado)
 
     # -------------------- TABLA --------------------
-    filtrado = ordenar_vista(_recortar(df), "ETA más próximo")
     _tabla_transito(filtrado, tab_key, es_admin)
 
     with st.container(key=f"tblnk_pie_{clave}", horizontal=True):
@@ -1218,8 +1265,21 @@ def mostrar_dashboard(datos: dict):
         st.info("Todavía no hay embarques cargados.")
         return
 
-    df_todo = _enriquecer_cacheado(df_todo)
-    recibidas = recibidas_del_mes(datos["historico"])
+    st.session_state["_transito_recien_leido"] = True
+    _vista_transito(datos)
+
+
+@st.fragment
+def _vista_transito(datos: dict):
+    """Barra de categorías y vista elegida en un solo fragmento (v6.6): al filtrar cambian también las cantidades de
+    la barra, y tocar un filtro o una categoría no recalcula el resto de la página."""
+    if not st.session_state.pop("_transito_recien_leido", False):
+        # Corrió solo el fragmento: `datos` es de la última corrida completa. Se toma la lectura vigente (en caché).
+        nuevos = cargar_todo()
+        if not nuevos["error"] and not nuevos["activos"].empty:
+            datos = nuevos
+    df_todo = _enriquecer_cacheado(datos["activos"])
+    recibidas = _recibidas_filtrables(datos["historico"])
     rol = st.session_state.get("rol", "viewer")
 
     # Tránsito = salió y NO tiene confirmada su llegada a puerto/aeropuerto. En
@@ -1232,8 +1292,10 @@ def mostrar_dashboard(datos: dict):
     # categoría cuya carga ya llegó entera no desaparezca bajo los pies de quien
     # la tenía seleccionada; muestra su conteo de tránsito (0 si ya no hay).
     opciones = ["Todos"] + [c for c in CATEGORIAS if (df_todo["Categoria"] == c).any()]
-    por_categoria = df_transito["Categoria"].value_counts().to_dict()
-    conteos = {c: len(df_transito) if c == "Todos" else por_categoria.get(c, 0) for c in opciones}
+    columnas = [c for _, c, *_ in FILTROS_TRANSITO]
+    vigente, buscado = _filtros_vigentes(pd.concat([df_transito[columnas], recibidas[columnas]], ignore_index=True))
+    por_categoria = _aplicar_filtros(df_transito, vigente, buscado)["Categoria"].value_counts().to_dict()
+    conteos = {c: sum(por_categoria.values()) if c == "Todos" else por_categoria.get(c, 0) for c in opciones}
     etiquetas = {c: f"{c} · {n}" for c, n in conteos.items()}
     if not en_proceso_df.empty:
         opciones.append(VISTA_EN_PROCESO_PUERTO)
@@ -1253,7 +1315,7 @@ def mostrar_dashboard(datos: dict):
             st.segmented_control(
                 "Vista", ["transito", "puerto"], key="vista_movil", required=True, label_visibility="collapsed",
                 width="stretch", on_change=_ver_transito_o_puerto,
-                format_func=lambda v: (f"En tránsito **{len(df_transito)}**" if v == "transito"
+                format_func=lambda v: (f"En tránsito **{conteos['Todos']}**" if v == "transito"
                                        else f"En puerto **{len(en_proceso_df)}**"))
 
     # Una confirmación de eliminación abierta en otra categoría no debe
@@ -1287,4 +1349,6 @@ def mostrar_dashboard(datos: dict):
         if sub.empty:
             st.info("No hay embarques en tránsito en esta categoría.")
             return
-        _render_categoria(sub, rol, seleccion, recibidas, conteos, datos)
+        if seleccion != "Todos":
+            recibidas = recibidas[recibidas["Categoria_Origen"] == seleccion]
+        _render_categoria(sub, rol, seleccion, recibidas, conteos, datos, vigente, buscado)

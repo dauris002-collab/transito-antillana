@@ -916,6 +916,12 @@ def test_solicitante_del_pdf_a_su_pestana():
     assert cp.responsable_de("DAVID TEJADA", equipo) == "David Tejeda"
     assert cp.responsable_de("Gabriel Cruz / Yokaira Martes", equipo) == "Yokairis Martes"
     assert cp.responsable_de("David Ventura", equipo) is None and cp.responsable_de("", equipo) is None
+    con_juan = equipo + ["Juan de Dios"]
+    assert cp.responsable_de("JUAN DE DIOS APELLIDO", con_juan) == "Juan de Dios"
+    assert cp.responsable_de("Juan de la Cruz", con_juan) is None and cp.responsable_de("Juan Pérez", con_juan) is None
+    assert cp.proveedor_limpio("CASCADE CORPORATION") == "Cascade"
+    for texto in ("SOL. P . # 10999999", "sol. 10999999", "Pedido: 10999999 POS 10"):
+        assert cp.datos_del_comentario("SOLICITADO POR: X VIA: MARITIMO " + texto)["nosol"] == "10999999", texto
     assert cp.proveedor_limpio("HITACHI CONSTRUCTION MACHINERY AMERICAS INC.") == "Hitachi"
     assert cp.proveedor_limpio("Otro Suplidor SRL") == "Otro Suplidor SRL"
 

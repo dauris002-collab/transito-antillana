@@ -560,3 +560,11 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **`verificar.sh`, paso 5:** falla `test_abono_parcial_se_suma_se_descuenta_y_queda_en_la_bitacora` de la base, que busca el texto anterior («abonado»). Al entrar a `main` vuelve a verde.
 - **Al publicar:** Reboot en Community Cloud.
 - **Sin verificar:** Community Cloud, los Sheets reales y un iPhone de verdad.
+
+75. **v6.5 (22 dic 2026): BL y Modelo solos en la tabla de Tránsito, y «Cliente» en vez de «CLIENTE / STOCK».** Pedido de Dauris sobre una captura.
+- **Tabla de Tránsito:** las columnas son BL, Modelo y Cantidad (antes «BL y OC», «Modelo y cliente» y «Cant.»). Al abrir la fila salen OC, EE, Cliente, Fecha de salida y En tránsito, solo los que tengan dato; Modelo y Cantidad, solo en teléfono, donde la fila cerrada no los trae. Categoría y Vía ya no salen ahí; siguen en «Ver ficha completa». El aviso «BL repetido» se queda bajo el BL.
+- **Lo que llega en 3 días o menos:** el Estado dice «Llega hoy», «Llega mañana» o «Llega en N días» (antes «Llega pronto»), y ese plazo no se repite bajo el ETA. Sale el contenedor «Próximos 3 días», que decía lo mismo.
+- **Columna del Sheet:** se llama «Cliente» en las nueve categorías y en `Recibido (Mes)`. El código lee los dos nombres (`_norm_encabezado`) y, cuando crea la columna, la escribe «Cliente». El nombre interno sigue siendo `COL_CLIENTE_STOCK` = «CLIENTE / STOCK», para no mover el resto del código.
+- **Cliente en todas las categorías:** Agregar, Editar y Carga masiva lo piden también en General, Carga Suelta y Consolidados. `Fecha_Salida` y el ETA ya estaban en las nueve pestañas.
+- **Orden al publicar:** fusionar, Reboot y solo entonces renombrar en el Sheet. Con la versión anterior en memoria, «Cliente» no se reconoce: se vería vacío y al archivar crearía otra vez «CLIENTE / STOCK».
+- **Sin verificar:** Community Cloud y el Sheet real ya renombrado.

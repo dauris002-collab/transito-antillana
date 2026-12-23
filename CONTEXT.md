@@ -7,7 +7,7 @@ Repo PÚBLICO: aquí no van credenciales, PINs, correos de cuentas de servicio n
 
 ## Qué es
 
-App Streamlit (v6.4 [L]) sobre un Google Sheet vía gspread. Secciones: Tránsito (clave interna "Dashboard"; rótulo desde v5.57), Analítica (solo lectura), Histórico, Estatus de Pago y, solo para admin, Agregar, Editar, Carga masiva y Herramientas.
+App Streamlit (v6.5 [L]) sobre un Google Sheet vía gspread. Secciones: Tránsito (clave interna "Dashboard"; rótulo desde v5.57), Analítica (solo lectura), Histórico, Estatus de Pago y, solo para admin, Agregar, Editar, Carga masiva y Herramientas.
 Despliegue: Streamlit Community Cloud, gratis, rama `main` [D]. No hay README.
 - OJO (17 nov 2026): al subir a `main`, Community Cloud recarga los módulos cambiados en caliente y puede quedarse con la versión VIEJA de `sheets_io.py` en memoria. Si un módulo nuevo importa nombres nuevos de `sheets_io`, la app cae con ImportError hasta reiniciarla: después de un push así, Reboot desde share.streamlit.io (pasó con la v5.15, ~4 min caída).
 
@@ -39,7 +39,7 @@ Pestañas que usa la app [L]:
 
 Columnas: la fuente de verdad son las constantes de `sheets_io.py` (`REQUIRED_COLUMNS`, `ALL_COLUMNS`, `OPCIONALES_CATEGORIA`, `COLUMNAS_RECIBIDO`, `COLUMNAS_PAGOS`, `COLUMNAS_LOG`, `CONCEPTOS_PAGO`, `MONEDA_CONCEPTO`). Los encabezados se comparan sin distinguir acentos, mayúsculas, espacios, guion bajo ni barra.
 - Obligatorias en cada categoría: `BL`, `Descripcion`, `Cantidad`, `Pais_Origen`, `Llegada a Puerto (ETA)`.
-- Opcionales por categoría (la app solo crea la columna si el dato trae valor): `Modelo_Serie`, `Fecha_Salida`, `OC`, `EE`, `CLIENTE / STOCK`, `Empresa` (v5.0; solo se llena en General, Aéreos, Carga Suelta y Consolidados; en las demás categorías la empresa sale de la categoría y esa columna se ignora).
+- Opcionales por categoría (la app solo crea la columna si el dato trae valor): `Modelo_Serie`, `Fecha_Salida`, `OC`, `EE`, `Cliente` (v6.5, en las nueve; se siguen leyendo `CLIENTE / STOCK` y `CLIENTE_STOCK`, que era su nombre), `Empresa` (v5.0; solo se llena en General, Aéreos, Carga Suelta y Consolidados; en las demás categorías la empresa sale de la categoría y esa columna se ignora).
 - `Fecha_Liquidado` (v5.45): en las categorías y en `Recibido (Mes)`. Con fecha = liquidado; vacío o texto que no es fecha = sin liquidar. La app la crea al marcar o archivar y viaja con el embarque.
 - Del flujo: `¿Llegó? SI/NO`, `Fecha_Declaracion`, `Via_Transporte`, `Fecha_Actualizacion`, `Actualizado_Por`. `Dias en puerto` existe en el Sheet pero la app lo calcula en vivo y no lo escribe.
 - Pagos: una fila por BL; 13 conceptos con moneda fija por columna; además `Empresa`, `Estado_Pago`, `Prioridad`, `Fecha_SinMora`, `Fecha_PagoRealizado`, `PagoRealizado_USD/DOP`, `Llegada`.

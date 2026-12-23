@@ -1341,3 +1341,67 @@ def test_en_el_telefono_la_categoria_elegida_tambien_lleva_borde(libros):
     sin_errores(at)
     assert [b for b in borde() if b.startswith("tbfijo_movil")] == borde() != []
     assert 'class="tb-mas"' in _md(at), "la categoría se ve siempre: no marca el botón «Filtros»"
+
+
+# ------------------------------------------------ v6.5: columna Cliente; BL y Modelo solos
+def _renombrar_cliente(libro):
+    """Como queda el Sheet real: «Cliente» en vez de «CLIENTE / STOCK» o «CLIENTE_STOCK»."""
+    for h in libro.hojas:
+        for (f, c), v in list(h.celdas.items()):
+            if f == 1 and str(v).replace("_", "").replace(" ", "").replace("/", "").upper() == "CLIENTESTOCK":
+                h.celdas[(f, c)] = "Cliente"
+
+
+@pytest.mark.parametrize("encabezado", ["Cliente", "CLIENTE / STOCK", "CLIENTE_STOCK"])
+def test_cliente_se_lee_con_el_encabezado_nuevo_y_con_los_anteriores(encabezado):
+    df = sio._df_desde_valores([["BL", encabezado], ["X", "BIONUCLEAR"]], sio.ALL_COLUMNS)
+    assert df.loc[0, sio.COL_CLIENTE_STOCK] == "BIONUCLEAR"
+    assert [c for c in df.columns if "cliente" in c.lower()] == [sio.COL_CLIENTE_STOCK], "no queda como columna suelta"
+
+
+def test_cliente_en_carga_suelta_se_guarda_bajo_cliente(libros):
+    """La pestaña no tiene la columna: la app la crea y la llama «Cliente»."""
+    at = ir(abrir_app("1111"), "Agregar")
+    at.selectbox(key="alta_categoria").set_value("Carga Suelta").run()
+    for rotulo, valor in (("BL *", "CS-CLI"), ("Descripción del producto *", "Baterías"), ("Cliente", "RAEM")):
+        next(t for t in at.text_input if t.label == rotulo).set_value(valor)
+    boton(at, "Guardar embarque").click().run()
+    sin_errores(at)
+    h = libros.LIBRO.hoja("Carga Suelta")
+    assert h.valor(fila_de(h, "CS-CLI"), "Cliente") == "RAEM"
+
+
+def test_archivar_con_el_sheet_renombrado_no_duplica_la_columna(libros):
+    _renombrar_cliente(libros.LIBRO)
+    ok, mensaje = sio.marcar_como_recibido("MON-DECL", "Montacargas", fecha_almacen=sio.hoy_rd())
+    assert ok, mensaje
+    rec = libros.LIBRO.hoja("Recibido (Mes)")
+    encabezados = [str(v) for (f, _), v in rec.celdas.items() if f == 1]
+    assert [e for e in encabezados if "cliente" in e.lower()] == ["Cliente"]
+    assert rec.valor(fila_de(rec, "MON-DECL"), "Cliente") == "Cliente Y"
+
+
+def test_transito_bl_y_modelo_solos_y_el_resto_al_abrir(libros):
+    _renombrar_cliente(libros.LIBRO)
+    html = _md(abrir_app("2222"))
+    assert "BL y OC" not in html and "Modelo y cliente" not in html and "Cant.<" not in html and ">Cantidad<" in html
+    fila = lambda bl: next(p for p in html.split('<details class="tb-f"') if f">{bl}</b>" in p)   # noqa: E731
+    renglon, abierta = fila("GRL-2").split("</summary>", 1)
+    assert "4500002" not in renglon and "<small>OC</small>4500002" in abierta
+    renglon, abierta = fila("MON-TRANSITO").split("</summary>", 1)
+    datos = abierta.split("Ver ficha completa")[0]
+    assert "GLP050" in renglon and "STOCK" not in renglon
+    assert '<span class="tb-solo-m"><small>Modelo</small>GLP050' in datos, "en PC ya está en la tabla"
+    assert "<small>Cliente</small>STOCK" in datos and "Fecha de salida" in datos and "<small>BL</small>" not in datos
+    assert "Categoría" not in datos and "Vía" not in datos and "<small>OC</small>" not in datos
+
+
+def test_lo_que_llega_pronto_dice_en_cuantos_dias_una_sola_vez(libros):
+    at = abrir_app("2222")
+    html = _md(at)
+    assert not [b for b in at.button if "Próximos" in str(b.label)]
+    for bl, texto in (("MON-PROXIMO", "Llega en 2 días"), ("AIR-2", "Llega mañana")):
+        renglon = next(p for p in html.split('<details class="tb-f"') if f">{bl}</b>" in p).split("</summary>")[0]
+        assert renglon.count(texto) == 2, "una vez en la tabla y otra en la versión de teléfono"
+        assert ">en 2 días<" not in renglon and ">mañana<" not in renglon
+    assert "Llega pronto" not in html

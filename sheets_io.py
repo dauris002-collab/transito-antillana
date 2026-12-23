@@ -108,7 +108,14 @@ COL_OC = "OC"                        # Carga Suelta y General
 COL_EE = "EE"                        # Carga Suelta y General
 
 
-COL_CLIENTE_STOCK = "CLIENTE / STOCK"   # Montacargas, Construcción y Minería, Agrícola, Elevadores, Generadores
+# Cliente del embarque, en las nueve categorías (v6.5). En el Sheet el encabezado es «Cliente»; «CLIENTE / STOCK» es
+# el nombre anterior: queda como nombre interno y se sigue leyendo (ver _norm_encabezado).
+COL_CLIENTE_STOCK = "CLIENTE / STOCK"
+ENCABEZADO_CLIENTE = "Cliente"
+
+
+# Cómo escribe la app un encabezado que tiene que crear, cuando no es igual a su nombre interno.
+ENCABEZADO_EN_SHEET = {COL_CLIENTE_STOCK: ENCABEZADO_CLIENTE}
 
 
 # Empresa dueña del embarque en tránsito. Solo se LLENA en las pestañas donde la
@@ -462,7 +469,8 @@ def _norm_encabezado(texto) -> str:
     canónicas (COL_*). NUNCA para texto libre (el buscador de la lista) ni para
     valores de datos (BL, país, '¿Llegó?'), donde los espacios sí distinguen
     palabras y usar esto rompería esas comparaciones."""
-    return re.sub(r"[\s_/]+", "", _norm(texto))
+    clave = re.sub(r"[\s_/]+", "", _norm(texto))
+    return "cliente" if clave == "clientestock" else clave   # nombre anterior de la columna Cliente (v6.5)
 
 
 def _slug_css(texto) -> str:
@@ -841,7 +849,7 @@ def _asegurar_columnas(ws, nombres: list) -> list:
     constantes de arriba y desplegar, y solo después borrarla del Sheet.
 
     Por eso las columnas opcionales por categoría (Modelo_Serie, OC, EE,
-    CLIENTE / STOCK, Fecha_Salida) nunca se pasan a esta función 'por si
+    Cliente, Fecha_Salida) nunca se pasan a esta función 'por si
     acaso': solo cuando traen un valor real. Así Carga Suelta no termina con una
     columna Modelo_Serie vacía que nadie pidió."""
     headers = _encabezados(ws)
@@ -849,7 +857,7 @@ def _asegurar_columnas(ws, nombres: list) -> list:
     faltan = []
     for n in nombres:
         if _norm_encabezado(n) not in existentes and _norm_encabezado(n) not in {_norm_encabezado(f) for f in faltan}:
-            faltan.append(n)
+            faltan.append(ENCABEZADO_EN_SHEET.get(n, n))
     if not faltan:
         return headers
     inicio = len(headers) + 1

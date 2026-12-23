@@ -32,7 +32,7 @@ from sheets_io import (
 )
 from logica import (
     CATEGORIAS_CON_OC_EE, EMPRESA_SIN_ASIGNAR, EST_PROXIMO,
-    EST_PUERTO, EST_RETRASADO, EST_SIN_FECHA, EST_TRANSITO, ICONO_ALMACEN, ICONO_ETAPA, UMBRAL_PROXIMO,
+    EST_PUERTO, EST_RETRASADO, EST_SIN_FECHA, EST_TRANSITO, ICONO_ALMACEN, ICONO_ETAPA,
     _en_proceso, _etiquetas_desambiguadas, _etiqueta_mes_eta, _lleno,
     _clave_mes_eta, clave_bl, clave_fila, empresa_de_embarque, recibidas_del_mes, enriquecer, es_aereo,
     esc, fechas_flujo_de_fila, formato_corto, ordenar_vista, texto_dias, texto_estado,
@@ -42,7 +42,7 @@ from logica import (
 # ---------------------------------------------------------------------------
 # CONFIGURACIÓN GENERAL
 # ---------------------------------------------------------------------------
-VERSION_APP = "6.4"
+VERSION_APP = "6.5"
 
 
 VISTA_EN_PROCESO_PUERTO = "Puerto/Aeropuerto · Estatus"
@@ -371,7 +371,7 @@ def _html_ficha(fila, extras: list) -> str:
         if categoria in CATEGORIAS_CON_OC_EE and _dato(fila, columna):
             campos.append((columna, fila[columna]))
     if _dato(fila, COL_CLIENTE_STOCK):
-        campos.append(("Cliente / Stock", fila[COL_CLIENTE_STOCK]))
+        campos.append(("Cliente", fila[COL_CLIENTE_STOCK]))
     if fila.get("F_Salida"):
         campos.append(("Fecha de salida", formato_eta(fila["F_Salida"])))
     if es_numero(fila.get("DiasTransito")):
@@ -393,24 +393,23 @@ def _html_ficha(fila, extras: list) -> str:
 def _html_fila_transito(fila, extras: list, abierta: bool = False) -> str:
     """Una fila de la tabla: los campos de siempre y, al abrirla, el resto."""
     bl, desc = _dato(fila, COL_BL) or "(sin BL)", _dato(fila, COL_DESC)
-    referencias = " · ".join(f"{c} {_dato(fila, c)}" for c in (COL_OC, COL_EE) if _dato(fila, c))
     modelo, cliente = _dato(fila, COL_MODELO), _dato(fila, COL_CLIENTE_STOCK)
     cantidad, pais = _dato(fila, COL_CANT), _dato(fila, COL_PAIS)
     empresa = str(fila.get("EmpresaTransito", "") or "").strip() or EMPRESA_SIN_ASIGNAR
     estado, color = ESTADO_EN_TABLA.get(fila["EstadoTexto"], (fila["EstadoTexto"], ""))
     plazo, color_plazo = _plazo(fila)
+    if fila["EstadoTexto"] == EST_PROXIMO:   # el estado ya dice cuánto falta: no se repite bajo el ETA (v6.5)
+        estado, plazo = texto_estado(EST_PROXIMO, fila["DiasRel"]), ""
     eta = formato_eta(fila[COL_ETA])
-    via = _dato(fila, COL_VIA) or VIA_MARITIMA
     repetido = (f'<small class="tb-rojo" title="Este BL aparece en más de una fila">BL repetido, fila '
                 f'{esc(fila.get("FilaSheet", "?"))}</small>' if fila.get("BLRepetido") else "")
-    junto = ", ".join(t for t in (modelo, cliente) if t)
     chico = lambda t, c="": f'<small class="{c}">{esc(t)}</small>' if t else ""   # noqa: E731
     # esc() convierte lo vacío en «—»; en la tabla un dato que no se llenó queda en blanco.
     celdas = [
         esc(empresa),
-        f'<b class="tb-n">{esc(bl)}</b>{chico(referencias)}{repetido}',
-        f"<b>{esc(desc)}</b>{chico(junto, 'tb-cq')}",
-        (f"{esc(modelo) if modelo else ''}{chico(cliente)}", "tb-dq"),
+        f'<b class="tb-n">{esc(bl)}</b>{repetido}',
+        f"<b>{esc(desc)}</b>{chico(modelo, 'tb-cq')}",
+        (esc(modelo) if modelo else "", "tb-dq"),
         (esc(cantidad) if cantidad else "", "tb-n"),
         esc(pais) if pais else "",
         (f"{esc(eta)}{chico(plazo, color_plazo)}", "tb-n"),
@@ -424,9 +423,8 @@ def _html_fila_transito(fila, extras: list, abierta: bool = False) -> str:
     ]
     dias_transito = fila.get("DiasTransito")
     detalle = tb.datos_fila([
-        ("OC y EE", referencias, True), ("Modelo o serie", modelo, True), ("Cliente", cliente, True),
-        ("Cantidad", cantidad, True),
-        ("Categoría", fila["Categoria"]), ("Vía", via),
+        ("OC", _dato(fila, COL_OC)), ("EE", _dato(fila, COL_EE)),
+        ("Modelo", modelo, True), ("Cliente", cliente), ("Cantidad", cantidad, True),
         ("Fecha de salida", formato_eta(fila["F_Salida"]) if fila.get("F_Salida") else ""),
         ("En tránsito", texto_dias(dias_transito) if es_numero(dias_transito) else ""),
     ])
@@ -438,7 +436,7 @@ def _html_fila_transito(fila, extras: list, abierta: bool = False) -> str:
                         abierta)
 
 
-COLUMNAS_TRANSITO = ["Empresa", "BL y OC", "Descripción", ("Modelo y cliente", "tb-dq"), "Cant.", "País", "ETA", "Estado"]
+COLUMNAS_TRANSITO = ["Empresa", "BL", "Descripción", ("Modelo", "tb-dq"), "Cantidad", "País", "ETA", "Estado"]
 
 
 def _tabla_transito(df: pd.DataFrame, tab_key: str, es_admin: bool):
@@ -886,7 +884,7 @@ def tabla_exportable(df: pd.DataFrame) -> pd.DataFrame:
         "BL": df[COL_BL],
         "OC": df[COL_OC] if COL_OC in df.columns else "",
         "EE": df[COL_EE] if COL_EE in df.columns else "",
-        "Cliente / Stock": df[COL_CLIENTE_STOCK] if COL_CLIENTE_STOCK in df.columns else "",
+        "Cliente": df[COL_CLIENTE_STOCK] if COL_CLIENTE_STOCK in df.columns else "",
         "Descripción": df[COL_DESC],
         "Modelo/Serie": df[COL_MODELO] if COL_MODELO in df.columns else "",
         "Cantidad": df[COL_CANT],
@@ -1098,7 +1096,6 @@ def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas: pd.Da
              activo=estado_sel == "Todos", base=True),
         pieza(EST_PUERTO, "Por confirmar", conteo_estado.get(EST_PUERTO, 0), "", "ambar"),
         pieza(EST_RETRASADO, "Retrasados", conteo_estado.get(EST_RETRASADO, 0), "", "rojo"),
-        pieza(EST_PROXIMO, f"Próximos {UMBRAL_PROXIMO} días", conteo_estado.get(EST_PROXIMO, 0), "", "indigo"),
         # El rol compras no ve el Histórico ni los pagos: para él sigue siendo solo un número.
         pieza(VER_RECIBIDAS, "Recibidas", len(recibidas), f"en {MESES_ES[hoy.month].lower()}", "verde", fijo=rol == "compras"),
     ])

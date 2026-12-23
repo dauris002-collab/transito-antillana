@@ -240,7 +240,7 @@ CSS = f"""<style>
 .tb-via b {{ font-weight:700; color:{TINTA}; }}
 .tb-h2 span {{ display:block; margin-top:2px; font-size:.94rem; color:{GRIS}; line-height:1.35; }}
 .tb-g {{ display:grid; gap:0 .75rem; align-items:center; text-align:center; padding:0 1.25rem; box-sizing:border-box; width:100%; }}
-.tb-gT {{ grid-template-columns:minmax(0,1.1fr) minmax(8.5rem,1.1fr) minmax(0,1.6fr) minmax(0,1.05fr) 3.4rem minmax(0,.95fr) minmax(0,.95fr) minmax(7.75rem,1fr) 1rem; }}
+.tb-gT {{ grid-template-columns:minmax(0,1.1fr) minmax(8.5rem,1.1fr) minmax(0,1.6fr) minmax(0,1.05fr) 4.8rem minmax(0,.95fr) minmax(0,.95fr) minmax(7.75rem,1fr) 1rem; }}
 .tb-gP {{ grid-template-columns:minmax(8.75rem,1.05fr) minmax(0,1.6fr) minmax(0,1.25fr) 5.4rem minmax(11rem,1.2fr) minmax(0,1.2fr) 1rem; }}
 .tb-gG {{ grid-template-columns:minmax(8.75rem,1.05fr) minmax(0,1.05fr) 5.6rem minmax(0,1.6fr) minmax(0,.8fr) minmax(0,.85fr) minmax(6rem,.8fr) minmax(7.2rem,.9fr) 1rem; }}
 .tb-gH {{ grid-template-columns:minmax(0,1.15fr) minmax(8.75rem,1.1fr) minmax(0,1.6fr) minmax(0,.95fr) minmax(0,.9fr) minmax(0,1fr) minmax(7rem,1fr) 1rem; }}
@@ -345,7 +345,7 @@ CSS = f"""<style>
 [class*="st-key-tbd_"] button[kind="primary"] p, [class*="st-key-tbd_"] button[kind="primaryFormSubmit"] p {{ font-weight:600; white-space:nowrap; }}
 @media (max-width:1240px) {{
   .tb-g {{ gap:0 .5rem; padding:0 .75rem; }} .tb-enc {{ font-size:.88rem; }} .tb-f > summary {{ font-size:.94rem; }}
-  .tb-gT {{ grid-template-columns:5.5rem 8.4rem minmax(0,1.5fr) 2.6rem minmax(0,.75fr) 5.8rem 7rem .9rem; }}
+  .tb-gT {{ grid-template-columns:5.5rem 8.4rem minmax(0,1.5fr) 4.2rem minmax(0,.75fr) 5.8rem 7rem .9rem; }}
   .tb-gP, .tb-gL {{ grid-template-columns:8.4rem minmax(0,1.5fr) minmax(0,1.05fr) 4.2rem 9.6rem minmax(0,1.05fr) .9rem; }} .tz-mini {{ width:9.4rem; }}
   .tb-gG {{ grid-template-columns:8.4rem 5rem minmax(0,1.3fr) 5.4rem 4.6rem 5.4rem 6.5rem .9rem; }}
   .tb-gH {{ grid-template-columns:5.5rem 8.4rem minmax(0,1.5fr) minmax(0,.8fr) 5.8rem 5rem 6.2rem .9rem; }}

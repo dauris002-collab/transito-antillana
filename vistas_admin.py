@@ -60,7 +60,7 @@ def form_alta_manual(datos: dict):
     # La Categoría vive FUERA del form: así, al elegirla, la app puede mostrar
     # solo los campos que esa categoría usa de verdad (dentro de un st.form los
     # demás widgets no reaccionan hasta el submit). No todas traen Modelo/Serie,
-    # OC/EE ni Cliente/Stock, y pedir campos que nadie llena solo genera
+    # ni OC/EE, y pedir campos que nadie llena solo genera
     # columnas vacías en el Sheet.
     categoria = st.selectbox("Categoría", CATEGORIAS, key="alta_categoria")
     con_oc_ee = categoria in CATEGORIAS_CON_OC_EE
@@ -88,7 +88,7 @@ def form_alta_manual(datos: dict):
             c7, c8 = st.columns(2)
             oc = c7.text_input("OC")
             ee = c8.text_input("EE")
-        cliente = st.text_input("Cliente / Stock") if con_cliente else ""
+        cliente = st.text_input("Cliente") if con_cliente else ""
         empresa = ""
         if opciones_empresa:
             empresa = st.selectbox("Empresa", ["— Sin asignar —", *opciones_empresa])
@@ -256,7 +256,7 @@ def form_editar(datos: dict):
             c6, c7 = st.columns(2)
             oc = c6.text_input("OC", value=str(fila.get(COL_OC, "")), key=k("oc"))
             ee = c7.text_input("EE", value=str(fila.get(COL_EE, "")), key=k("ee"))
-        cliente = (st.text_input("Cliente / Stock", value=str(fila.get(COL_CLIENTE_STOCK, "")), key=k("cliente"))
+        cliente = (st.text_input("Cliente", value=str(fila.get(COL_CLIENTE_STOCK, "")), key=k("cliente"))
                    if con_cliente else "")
         empresa = ""
         if opciones_empresa:
@@ -369,7 +369,7 @@ def _plantilla_excel() -> bytes:
         columns=columnas,
     )
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
-        ejemplo.to_excel(writer, index=False, sheet_name="Embarques")
+        ejemplo.rename(columns=_sio.ENCABEZADO_EN_SHEET).to_excel(writer, index=False, sheet_name="Embarques")
     return buffer.getvalue()
 
 
@@ -394,7 +394,7 @@ def form_carga_masiva(datos: dict):
         columnas_opcionales.append(COL_EMPRESA_EMBARQUE)
     via_defecto_caption = VIA_AEREA if categoria == "Aéreos" else VIA_MARITIMA
     st.caption("Columnas obligatorias: " + ", ".join(REQUIRED_COLUMNS) +
-               ". Opcionales para esta categoría: " + ", ".join(f"'{c}'" for c in columnas_opcionales) +
+               ". Opcionales para esta categoría: " + ", ".join(f"'{_sio.ENCABEZADO_EN_SHEET.get(c, c)}'" for c in columnas_opcionales) +
                f". Si no incluyes '{COL_VIA}', se asume {via_defecto_caption} (según la categoría de destino). "
                "El ETA puede venir en cualquier formato reconocible; se guarda como AAAA-MM-DD.")
     if categoria in EMPRESAS_POR_CATEGORIA_FILA:
@@ -422,7 +422,7 @@ def form_carga_masiva(datos: dict):
     for canon in REQUIRED_COLUMNS + columnas_opcionales:
         for real in nuevo.columns:
             # Mismo criterio que al leer el Sheet: 'Cliente/Stock' o 'Pais Origen' valen
-            # por 'CLIENTE / STOCK' y 'Pais_Origen'. Antes una columna opcional escrita
+            # por 'Cliente' y 'Pais_Origen'. Antes una columna opcional escrita
             # así se descartaba sin avisar.
             if real not in mapa and _norm_encabezado(real) == _norm_encabezado(canon):
                 mapa[real] = canon
@@ -599,7 +599,7 @@ def _preparar_historico(historico: pd.DataFrame) -> pd.DataFrame:
 def _tabla_detalle(df: pd.DataFrame) -> pd.DataFrame:
     """Vista legible del histórico, con la fecha ya formateada en español."""
     if df.empty:
-        return pd.DataFrame(columns=["BL", "Descripción", "Modelo/Serie", "Cliente / Stock",
+        return pd.DataFrame(columns=["BL", "Descripción", "Modelo/Serie", "Cliente",
                                      "Cantidad", "Origen", "Fecha recibido", "Liquidación",
                                      "Fecha liquidado", "Categoría", "Registrado por"])
     liquidados = tz.fechas_liquidacion(df)
@@ -607,7 +607,7 @@ def _tabla_detalle(df: pd.DataFrame) -> pd.DataFrame:
         "BL": df.get(COL_BL, ""),
         "Descripción": df.get(COL_DESC, ""),
         "Modelo/Serie": df.get(COL_MODELO, ""),
-        "Cliente / Stock": df.get(COL_CLIENTE_STOCK, ""),
+        "Cliente": df.get(COL_CLIENTE_STOCK, ""),
         "Cantidad": df.get(COL_CANT, ""),
         "Origen": df.get(COL_PAIS, ""),
         "Fecha recibido": [f"{f.day:02d} {MESES_ES_CORTO[f.month]} {f.year}" for f in df["FechaParsed"]],

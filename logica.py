@@ -45,9 +45,9 @@ CATEGORIAS_CON_MODELO = ["Montacargas", "Construcción y Minería", "Agrícola",
                          "Generadores", "Consolidados"]
 
 
-# Dónde se rastrea la carga por cliente y stock disponible.
+# Todas las categorías llevan Cliente (v6.5, DECISIONS #75).
 CATEGORIAS_CON_CLIENTE_STOCK = ["Montacargas", "Construcción y Minería", "Agrícola", "Elevadores",
-                                "Generadores", "Aéreos"]
+                                "Generadores", "General", "Aéreos", "Carga Suelta", "Consolidados"]
 
 
 # Empresa de cada embarque en tránsito (v5.0). En estas categorías la empresa es

@@ -32,7 +32,7 @@ from sheets_io import (
 )
 from logica import (
     CATEGORIAS_CON_OC_EE, EMPRESA_SIN_ASIGNAR, EST_PROXIMO,
-    EST_PUERTO, EST_RETRASADO, EST_SIN_FECHA, EST_TRANSITO, ICONO_ALMACEN, ICONO_ETAPA, UMBRAL_PROXIMO,
+    EST_PUERTO, EST_RETRASADO, EST_SIN_FECHA, EST_TRANSITO, ICONO_ALMACEN, ICONO_ETAPA,
     _en_proceso, _etiquetas_desambiguadas, _etiqueta_mes_eta, _lleno,
     _clave_mes_eta, clave_bl, clave_fila, empresa_de_embarque, recibidas_del_mes, enriquecer, es_aereo,
     esc, fechas_flujo_de_fila, formato_corto, ordenar_vista, texto_dias, texto_estado,
@@ -398,6 +398,8 @@ def _html_fila_transito(fila, extras: list, abierta: bool = False) -> str:
     empresa = str(fila.get("EmpresaTransito", "") or "").strip() or EMPRESA_SIN_ASIGNAR
     estado, color = ESTADO_EN_TABLA.get(fila["EstadoTexto"], (fila["EstadoTexto"], ""))
     plazo, color_plazo = _plazo(fila)
+    if fila["EstadoTexto"] == EST_PROXIMO:   # el estado ya dice cuánto falta: no se repite bajo el ETA (v6.5)
+        estado, plazo = texto_estado(EST_PROXIMO, fila["DiasRel"]), ""
     eta = formato_eta(fila[COL_ETA])
     repetido = (f'<small class="tb-rojo" title="Este BL aparece en más de una fila">BL repetido, fila '
                 f'{esc(fila.get("FilaSheet", "?"))}</small>' if fila.get("BLRepetido") else "")
@@ -421,8 +423,8 @@ def _html_fila_transito(fila, extras: list, abierta: bool = False) -> str:
     ]
     dias_transito = fila.get("DiasTransito")
     detalle = tb.datos_fila([
-        ("BL", _dato(fila, COL_BL)), ("OC", _dato(fila, COL_OC)), ("EE", _dato(fila, COL_EE)),
-        ("Modelo", modelo), ("Cliente", cliente), ("Cantidad", cantidad, True),
+        ("OC", _dato(fila, COL_OC)), ("EE", _dato(fila, COL_EE)),
+        ("Modelo", modelo, True), ("Cliente", cliente), ("Cantidad", cantidad, True),
         ("Fecha de salida", formato_eta(fila["F_Salida"]) if fila.get("F_Salida") else ""),
         ("En tránsito", texto_dias(dias_transito) if es_numero(dias_transito) else ""),
     ])
@@ -1094,7 +1096,6 @@ def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas: pd.Da
              activo=estado_sel == "Todos", base=True),
         pieza(EST_PUERTO, "Por confirmar", conteo_estado.get(EST_PUERTO, 0), "", "ambar"),
         pieza(EST_RETRASADO, "Retrasados", conteo_estado.get(EST_RETRASADO, 0), "", "rojo"),
-        pieza(EST_PROXIMO, f"Próximos {UMBRAL_PROXIMO} días", conteo_estado.get(EST_PROXIMO, 0), "", "indigo"),
         # El rol compras no ve el Histórico ni los pagos: para él sigue siendo solo un número.
         pieza(VER_RECIBIDAS, "Recibidas", len(recibidas), f"en {MESES_ES[hoy.month].lower()}", "verde", fijo=rol == "compras"),
     ])

@@ -1387,9 +1387,21 @@ def test_transito_bl_y_modelo_solos_y_el_resto_al_abrir(libros):
     assert "BL y OC" not in html and "Modelo y cliente" not in html and "Cant.<" not in html and ">Cantidad<" in html
     fila = lambda bl: next(p for p in html.split('<details class="tb-f"') if f">{bl}</b>" in p)   # noqa: E731
     renglon, abierta = fila("GRL-2").split("</summary>", 1)
-    assert "4500002" not in renglon and "<small>OC</small>4500002" in abierta and "<small>BL</small>GRL-2" in abierta
+    assert "4500002" not in renglon and "<small>OC</small>4500002" in abierta
     renglon, abierta = fila("MON-TRANSITO").split("</summary>", 1)
     datos = abierta.split("Ver ficha completa")[0]
     assert "GLP050" in renglon and "STOCK" not in renglon
-    assert "<small>Modelo</small>GLP050" in datos and "<small>Cliente</small>STOCK" in datos and "Fecha de salida" in datos
+    assert '<span class="tb-solo-m"><small>Modelo</small>GLP050' in datos, "en PC ya está en la tabla"
+    assert "<small>Cliente</small>STOCK" in datos and "Fecha de salida" in datos and "<small>BL</small>" not in datos
     assert "Categoría" not in datos and "Vía" not in datos and "<small>OC</small>" not in datos
+
+
+def test_lo_que_llega_pronto_dice_en_cuantos_dias_una_sola_vez(libros):
+    at = abrir_app("2222")
+    html = _md(at)
+    assert not [b for b in at.button if "Próximos" in str(b.label)]
+    for bl, texto in (("MON-PROXIMO", "Llega en 2 días"), ("AIR-2", "Llega mañana")):
+        renglon = next(p for p in html.split('<details class="tb-f"') if f">{bl}</b>" in p).split("</summary>")[0]
+        assert renglon.count(texto) == 2, "una vez en la tabla y otra en la versión de teléfono"
+        assert ">en 2 días<" not in renglon and ">mañana<" not in renglon
+    assert "Llega pronto" not in html

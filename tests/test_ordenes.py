@@ -108,14 +108,16 @@ def _fila_orden(ses, doc):
 def _etapas(h):
     """[(etapa, texto, estado)] del recorrido grande de una orden."""
     import re
-    return [(n, t or "", next(e for e in ("final", "falta", "amb", "pend", "ok", "no") if e in c.split()))
+    return [(n, t or "", next(e for e in ("final", "falta", "amb", "med", "pend", "ok", "no") if e in c.split()))
             for c, n, t in re.findall(r'<div class="tz-nd ([^"]*)"[^>]*>.*?<i class="tz-ti">(.*?)</i>(?:<small>(.*?)</small>)?', h)]
 
 
 def test_recorrido_de_la_orden_dice_cuantas_lineas_hay_en_cada_etapa(ses):
     h = _detalle(ses, "4300000448")   # 1 COLOCADA, 1 DESPACHADO con embarque (DHL), 1 COMPLETO cerrada
-    assert [e for e in _etapas(h) if e[1]] == [("Colocada", "1 línea", "pend"), ("Embarcada", "1 línea", "pend"),
-                                              ("Almacén", "1 línea", "pend")]
+    assert [e for e in _etapas(h) if e[1]] == [("Colocada", "25 nov 2026", "ok"), ("Embarcada", "1 línea", "med"),
+                                              ("Almacén", "1 línea", "med")]
+    assert _etapas(h)[1] == ("Salió de fábrica", "", "med"), "una ya salió y la otra no: verde a medias"
+    assert "Colocación</small>" not in h, "la fecha ya está en la ruta"
     assert [e[0] for e in _etapas(h)] == list(fr.NOMBRES)
     assert "4 de 14 (29%)" in h, "unidades despachadas"
     assert "1 línea completa o cancelada no se muestra." in h
@@ -124,14 +126,14 @@ def test_recorrido_de_la_orden_dice_cuantas_lineas_hay_en_cada_etapa(ses):
 def test_recorrido_avisa_el_backorder_y_el_eta_que_falta(ses):
     h = _detalle(ses, "4300000455")   # BACKORDER (2 de 5 enviadas) + DESPACHADO A INTRANS sin fechas
     e = _etapas(h)
-    assert e[0] == ("Colocada", "1 línea, 1 en backorder", "amb"), "el saldo sigue colocado"
-    assert e[1] == ("Salió de fábrica", "2 líneas", "pend")
+    assert e[0][1:] == ("05 dic 2026", "ok"), "colocada, con su fecha"
+    assert e[1] == ("Salió de fábrica", "2 líneas, 1 en backorder", "amb"), "lo que el proveedor debe no ha salido"
     assert "ETA</small>sin fecha" in h, "algo ya despachado y sin ETA se dice"
 
 
 def test_recorrido_de_orden_sin_estatus_ni_fechas_no_revienta(ses):
     h = _detalle(ses, "4100003641")   # línea sin estatus: igual está colocada
-    assert [x[2] for x in _etapas(h)] == ["pend"] + ["no"] * 9
+    assert [x[2] for x in _etapas(h)] == ["ok"] + ["no"] * 9
     assert "Sin estatus" not in h and "ETA</small>" not in h, "sin nada en camino no hay ETA que avisar"
     fila = _fila_orden(ses, "4100003641")
     assert "Colocada" in fila.split("</summary>")[0] and "Etapa</span>" not in h, "la etapa se dice en la fila; dentro no se repite"
@@ -469,7 +471,7 @@ def _puntos(h):
     """Los 6 puntos de la ruta pequeña, en orden: V verde, A ámbar, - gris (los mismos colores de trazabilidad)."""
     import re
     import trazabilidad as tz
-    color = {tz._COLOR_MINI["ok"][0]: "V", tz._COLOR_MINI["amb"][1]: "A"}
+    color = {tz._COLOR_MINI["ok"][0]: "V", tz._COLOR_MINI["amb"][1]: "A"}   # el aro verde (a medias) también es V
     return "".join(color.get(b, color.get(a, "-")) for a, b in re.findall(r'<circle [^>]*fill="(.*?)" stroke="(.*?)"', h))
 
 
@@ -950,3 +952,23 @@ def test_guardado_automatico_no_pisa_lo_ya_escrito(ses2):
     assert not oc.solo_agrega(oc.planificar(lineas, _t(ses2), "Admin", "admin"))
     ok, _ = oc.aplicar_carga(lineas, "oc.pdf", solo_agregar=True)
     assert not ok and _t(ses2)["idx_d"][("4100009999", "10")]["pedida"] == 10
+
+
+def _orden_de(*lns, **orden):
+    """(orden, líneas abiertas) mínimas para dibujar su recorrido."""
+    df = pd.DataFrame([{"Desp": 0, "Pend": 1, "Estatus": ln.get("estatus") or "", "Rango": fr.rango_linea(ln, None),
+                        "Etapa": "", "Pasos": fr.pasos_linea(ln, None)} for ln in lns])
+    datos = {"Lineas": len(lns), "Abiertas": len(lns), "Colocacion": date(2026, 11, 5)} | orden
+    return pd.Series(datos), df
+
+
+def test_cada_avance_de_la_orden_se_pone_en_verde():
+    """v6.7: verde lleno si todas las líneas pasaron, aro verde si solo una parte; en grande y en pequeño."""
+    f, c = date(2026, 11, 20), date(2026, 11, 28)
+    estados = lambda *a: [(t, e) for _, t, e, _ in oc._pasos_orden(*_orden_de(*a))][:4]   # noqa: E731
+    assert estados({}, {}) == [("05 nov 2026", "ok"), ("", "no"), ("", "no"), ("", "no")]
+    assert estados({"salfab": f}, {}) == [("05 nov 2026", "ok"), ("1 línea", "med"), ("", "no"), ("", "no")]
+    todas = estados({"salfab": f}, {"salfab": f})
+    assert todas[1][1] == "ok" and "nov" in todas[1][0], "todas salieron el mismo día: se dice la fecha"
+    assert [e for _, e in estados({"salfab": f, "consol": c}, {"salfab": f})] == ["ok", "ok", "med", "no"]
+    assert oc._pasos_orden(*_orden_de({}, Colocacion=None))[0][1:3] == ("", "ok"), "sin fecha no se inventa"

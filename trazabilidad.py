@@ -184,6 +184,7 @@ __ICONOS__
 .tz-nd.ok b { background:#E4F3EA; border-color:#E4F3EA; color:#1F7A4D; }
 .tz-nd.falta b { border-color:#C22A40; color:#B4233A; box-shadow:0 0 0 5px #FBE4E7; }
 .tz-nd.amb b { border-color:#D9A521; color:#8A5A00; box-shadow:0 0 0 5px #FDF3DC; }
+.tz-nd.med b { border-color:#3E9A68; color:#1F7A4D; } .tz-nd.med .tz-nt { color:#0F1B2D; }
 .tz-nd.pend b { border-color:#BFD3EA; color:#1F5FA8; }
 .tz-ruta.libre .tz-nt { font-weight:400; } .tz-ruta.libre .tz-nt small { font-size:1rem; font-weight:600; color:#0F1B2D; font-variant-numeric:tabular-nums; }
 .tz-nd.falta small { color:#B4233A; font-weight:600; } .tz-nd.amb small { color:#8A5A00; font-weight:600; }
@@ -357,7 +358,7 @@ def html_cinta(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "", f
 
 def html_ruta_libre(pasos: list) -> str:
     """La misma ruta para una lista cualquiera de pasos: [(nombre, valor, estado, ícono de ui_tablero)].
-    estado: ok, «ok final» (verde lleno), pend (azul, por hacer), falta, amb o no. La usa Pagos con los conceptos de cada expediente."""
+    estado: ok, «ok final» (verde lleno), med (aro verde: solo una parte), pend (azul, por hacer), falta, amb o no. La usa Pagos con los conceptos de cada expediente."""
     n = len(pasos)
     x = [50.0] if n == 1 else [9 + i * 82 / (n - 1) for i in range(n)]
     curvas, nodos = "", ""

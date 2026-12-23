@@ -199,7 +199,7 @@ def pago_pendiente(info) -> str:
     return "Faltan " + " y ".join(faltan) if faltan else ""
 
 
-_COLOR = {"ok": ("#3E9A68", "#3E9A68"), "falta": ("#fff", "#C22A40"), "amb": ("#fff", "#D9A521")}
+_COLOR = {"ok": ("#3E9A68", "#3E9A68"), "med": ("#fff", "#3E9A68"), "falta": ("#fff", "#C22A40"), "amb": ("#fff", "#D9A521")}
 
 
 def mini(estados: list) -> str:
@@ -209,8 +209,8 @@ def mini(estados: list) -> str:
                      f'fill="none" stroke="{"#A9D6BC" if estados[i - 1][2] == "ok" else "#DCE3EB"}" stroke-width="1.6"/>'
                      for i in range(1, len(estados)))
     puntos = "".join('<circle cx="{}" cy="{}" r="{}" fill="{}" stroke="{}" stroke-width="{}"/>'.format(
-        x[i], y[i], 3.6 if p[2] in ("falta", "amb") else 4.4, *_COLOR.get(p[2], ("#D3DBE5", "#D3DBE5")),
-        2 if p[2] in ("falta", "amb") else 0) for i, p in enumerate(estados))
+        x[i], y[i], 3.6 if p[2] in ("falta", "amb", "med") else 4.4, *_COLOR.get(p[2], ("#D3DBE5", "#D3DBE5")),
+        2 if p[2] in ("falta", "amb", "med") else 0) for i, p in enumerate(estados))
     dicho = ", ".join(n for n, _, estado, _ in estados if estado == "ok")
     return (f'<svg class="tz-mini" viewBox="0 0 196 34" aria-hidden="true">{lineas}{puntos}</svg>'
             f'<span class="tb-sr">{dicho}</span>')

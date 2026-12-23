@@ -211,6 +211,9 @@ CSS = f"""<style>
 [data-testid="stMain"] :is([data-testid="stTextInput"],[data-testid="stSelectbox"],[data-testid="stDateInput"],[data-testid="stNumberInput"]) input {{ text-align:center; }}
 [data-testid="stMain"] [data-testid="stSelectbox"] input {{ padding-left:1.75rem; }}
 [data-testid="stMain"] label > div:has([data-testid="stTooltipIcon"]) {{ flex:0 0 auto; margin-left:.35rem; }}
+/* La pantalla del PIN se queda a la izquierda (v6.7) */
+.st-key-login_card [data-testid="stTextInput"] > label {{ justify-content:flex-start !important; text-align:left !important; }}
+.st-key-login_card [data-testid="stTextInput"] input {{ text-align:left !important; }}
 /* ---------- Contenedores ---------- */
 [class*="st-key-tbk_"] {{ gap:.75rem !important; flex-wrap:nowrap; align-items:stretch; }}
 [class*="st-key-tbk_"] > [data-testid="stElementContainer"] {{ flex:1 1 0; min-width:0; width:auto !important; }}

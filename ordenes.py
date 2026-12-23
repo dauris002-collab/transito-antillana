@@ -1418,35 +1418,30 @@ def _tramos(r) -> list:
     return [(False, r.Pasos, _etapa(r.Rango, "")), (True, saldo, "Backorder" if r.Estatus == "BACKORDER" else "Saldo pendiente")]
 
 
-def _mini_orden(lineas: pd.DataFrame) -> str:
-    """La ruta de una orden llega hasta su tramo más atrasado."""
-    tramos = [(pasos, etapa) for r in lineas.itertuples() for _, pasos, etapa in _tramos(r)]
-    if not tramos:
-        return fr.mini([(n, "", "no", "") for n in fr.NOMBRES])
-    return fr.mini(min(tramos, key=lambda x: sum(1 for p in x[0] if p[2] == "ok"))[0])
-
-
-def _ruta_orden(o, lineas: pd.DataFrame) -> str:
-    """Recorrido de la orden: cuántas líneas están en cada paso. Verde = todas lo pasaron."""
+def _pasos_orden(o, lineas: pd.DataFrame) -> list:
+    """Recorrido de la orden, igual en grande y en pequeño (v6.7). Verde lleno (ok): todas las líneas pasaron por
+    ahí. Aro verde (med): solo una parte. Ámbar: hay líneas en espera del proveedor o pagos incompletos."""
     tramos = [(pasos, 0 if saldo else r.Rango) for r in lineas.itertuples() for saldo, pasos, _ in _tramos(r)]
-    rangos = [r for _, r in tramos]
     cerradas = max(int(o.Lineas) - int(o.Abiertas), 0)
     espera = int((lineas["Estatus"] == "BACKORDER").sum()) if len(lineas) else 0
     pasos = []
     for i, nombre in enumerate(fr.NOMBRES):
-        aqui = sum(1 for r in rangos if r == i) if i not in (6, 7) else 0
-        if i in (6, 7):                                     # pagos: se cuenta lo que falta, no dónde está
+        todas = bool(tramos) and all(p[i][2] == "ok" for p, _ in tramos)
+        if i == 0:                                          # cuándo se colocó, no cuántas líneas trae
+            estado, texto = "ok" if tramos or cerradas else "no", _fd(o.Colocacion)
+        elif i in (6, 7):                                   # pagos: se cuenta lo que falta, no dónde está
             faltan = sum(1 for p, r in tramos if r >= fr.PUERTO and p[i][2] in ("falta", "amb"))
-            estado = "amb" if faltan else "ok" if tramos and all(p[i][2] == "ok" for p, _ in tramos) else "no"
+            estado = "amb" if faltan else "ok" if todas else "no"
             texto = f"{_lineas_txt(faltan)} por pagar" if faltan else ""
         else:
-            aqui += cerradas if nombre == "Almacén" else 0
-            texto = "" if not aqui else _lineas_txt(aqui)
-            estado = "pend" if aqui else "ok" if tramos and all(p[i][2] == "ok" for p, _ in tramos) else "no"
-            if i == 0 and espera and aqui:
-                estado, texto = "amb", f"{_lineas_txt(aqui)}, {espera} en backorder"
+            aqui = sum(1 for _, r in tramos if r == i) + (cerradas if nombre == "Almacén" else 0)
+            estado = "ok" if todas else "med" if aqui or any(p[i][2] == "ok" for p, _ in tramos) else "no"
+            fechas = {p[i][1] for p, _ in tramos}
+            texto = (fechas.pop() if len(fechas) == 1 else "") if todas and aqui in (0, len(tramos)) else _lineas_txt(aqui) if aqui else ""
+            if i == fr.FABRICA and espera:                  # lo que el proveedor debe todavía no salió de fábrica
+                estado, texto = "amb", (f"{_lineas_txt(aqui)}, " if aqui else "") + f"{espera} en backorder"
         pasos.append((nombre, texto, estado, fr.ICONOS_PASO[i]))
-    return tz.html_ruta_libre(pasos)
+    return pasos
 
 
 def _actualizado(dias, sin_sello: bool) -> str:
@@ -1522,17 +1517,17 @@ def _comentarios(o) -> str:
 
 
 def _detalle_orden(o, lineas: pd.DataFrame) -> str:
-    """La orden abierta: recorrido, sus líneas, quién y cuándo, y los comentarios."""
+    """La orden abierta: recorrido (con la fecha de colocación), sus líneas, quién, y los comentarios."""
     ped, desp = (float(lineas[c].fillna(0).sum()) if len(lineas) else 0.0 for c in ("Pedida", "Desp"))
     despachado = f"{_cant(desp)} de {_cant(ped)} ({min(100, round(100 * desp / ped))}%)" if ped else ""
     cerradas = int(o.Lineas) - int(o.Abiertas)
     datos = tb.datos_fila([
         ("Empresa", o.Empresa, True), ("Responsable", o.Responsable, True), ("Recepción", _fd(o.Recepcion)),
-        ("Colocación", _fd(o.Colocacion)), ("ETA", _texto_eta(lineas)), ("Unidades despachadas", despachado)], amplia=True)
+        ("ETA", _texto_eta(lineas)), ("Unidades despachadas", despachado)], amplia=True)
     nota = _comentarios(o)
     if cerradas > 0:
         nota += f'<div class="tb-nota">{_lineas_txt(cerradas)} {"completa o cancelada no se muestra" if cerradas == 1 else "completas o canceladas no se muestran"}.</div>'
-    return f'<div class="tb-det">{_ruta_orden(o, lineas)}{_lista_lineas(lineas)}{datos}{nota}</div>'
+    return f'<div class="tb-det">{tz.html_ruta_libre(_pasos_orden(o, lineas))}{_lista_lineas(lineas)}{datos}{nota}</div>'
 
 
 def _html_orden(o, lineas: pd.DataFrame, abierta: bool = False) -> str:
@@ -1542,7 +1537,7 @@ def _html_orden(o, lineas: pd.DataFrame, abierta: bool = False) -> str:
     return tb.html_fila(
         "tb-gO",
         [f'<b class="tb-n">{doc}</b><small>{_esc(o.Facturas)}</small>', f'<b>{prov}</b><small class="tb-cq">{emp}</small>',
-         (emp, "tb-dq"), _esc(o.Responsable), _mini_orden(lineas), estatus, (_fd(o.ETA), "tb-n")],
+         (emp, "tb-dq"), _esc(o.Responsable), fr.mini(_pasos_orden(o, lineas)), estatus, (_fd(o.ETA), "tb-n")],
         [(f'<b class="tb-n">{doc}</b>', estatus),
          (f"<b>{prov}</b>", f'<span class="tb-gris">ETA {_fd(o.ETA)}</span>' if _hay(o.ETA) else ""),
          (f'<span class="tb-gris">{_esc(o.Responsable)}</span>', "")],

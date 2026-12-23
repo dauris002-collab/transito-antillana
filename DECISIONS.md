@@ -579,3 +579,11 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **`verificar.sh`, paso 5:** falla `test_filtros_sin_cantidades_y_con_borde_solo_el_que_esta_puesto` de la base, que busca el rótulo «País» en Tránsito (ahora «País de origen»). Al entrar a `main` vuelve a verde.
 - **Al publicar:** Reboot en Community Cloud.
 - **Sin verificar:** Community Cloud y el Sheet real.
+
+77. **v6.7 (23 dic 2026): en Órdenes de compra cada avance se pone en verde, y «Colocada» dice su fecha.** Pedido de Dauris. Modifica #71/#72 en lo visual.
+- **Colores de la ruta de una orden:** verde lleno = todas las líneas pasaron por ese paso; aro verde = solo una parte; ámbar = líneas en backorder o pagos incompletos; gris = todavía no. Antes el paso donde estaban las líneas iba en azul, aunque ya se hubiera cumplido. La ruta pequeña de la tabla usa los mismos estados (`_pasos_orden`).
+- **«Colocada»** lleva la «Fecha documento» de la orden (la primera de sus líneas) en vez de la cantidad de líneas. El dato «Colocación» de abajo se quita: decía lo mismo.
+- **Backorder:** pasa de «Colocada» a «Salió de fábrica», que es lo que falta que haga el proveedor.
+- **Texto de los demás pasos:** cuántas líneas están ahí; si todas pasaron el mismo día, la fecha.
+- **PIN:** el rótulo y la casilla de la entrada vuelven a la izquierda. Única excepción a «todo título centrado» (#76).
+- **`verificar.sh`, paso 5:** fallan a propósito tres pruebas de `test_ordenes.py` de la base: `test_recorrido_de_la_orden_dice_cuantas_lineas_hay_en_cada_etapa`, `test_recorrido_avisa_el_backorder_y_el_eta_que_falta` y `test_recorrido_de_orden_sin_estatus_ni_fechas_no_revienta`. Al entrar a `main` vuelve a verde.

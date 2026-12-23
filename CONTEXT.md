@@ -7,7 +7,7 @@ Repo PÚBLICO: aquí no van credenciales, PINs, correos de cuentas de servicio n
 
 ## Qué es
 
-App Streamlit (v6.7 [L]) sobre un Google Sheet vía gspread. Secciones: Tránsito (clave interna "Dashboard"; rótulo desde v5.57), Analítica (solo lectura), Histórico, Estatus de Pago y, solo para admin, Agregar, Editar, Carga masiva y Herramientas.
+App Streamlit (v6.8 [L]) sobre un Google Sheet vía gspread. Secciones: Tránsito (clave interna "Dashboard"; rótulo desde v5.57), Analítica (solo lectura), Histórico, Estatus de Pago y, solo para admin, Agregar, Editar, Carga masiva y Herramientas.
 Despliegue: Streamlit Community Cloud, gratis, rama `main` [D]. No hay README.
 - OJO (17 nov 2026): al subir a `main`, Community Cloud recarga los módulos cambiados en caliente y puede quedarse con la versión VIEJA de `sheets_io.py` en memoria. Si un módulo nuevo importa nombres nuevos de `sheets_io`, la app cae con ImportError hasta reiniciarla: después de un push así, Reboot desde share.streamlit.io (pasó con la v5.15, ~4 min caída).
 
@@ -88,6 +88,7 @@ El código de la vista (`declaraciones.py` y la lectura en `sheets_io.py`) se bo
 - `¿Llegó?` vacío ≠ `NO`. Con `SI`, el ETA vale como fecha real de llegada.
 - Pagado = `Estado_Pago` dice "Pagado" O hay fecha en `Fecha_PagoRealizado` (`logica.py:719-720`).
 - KPIs y totales de Pagos usan solo expedientes con montos (`TieneMontos`); los demás no entran (desde la v5.45 ya no se muestra el aviso con cuántos son).
+- Aduanas / Adicionales (v6.8, DECISIONS #78): Aduanas = concepto `ADUANAS`; Adicionales = los otros 12, por moneda. Juntos dan «Total por pagar» y el total del plan.
 - `Prioridad` 1-4; vacío queda debajo de todos, no equivale a 4.
 - Trazabilidad (v5.45, DECISIONS #51): vista Puerto/Aeropuerto e Histórico → Liquidación. «Liquidado» es manual; no se deduce de pagos ni de almacén.
 - Fragmentos (v5.47, DECISIONS #53): las vistas con filtros de Pagos e Histórico recargan solo su parte. Una escritura nueva ahí debe terminar en `st.rerun()` (app completa), o las demás vistas quedan con datos viejos.

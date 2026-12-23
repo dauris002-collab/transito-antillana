@@ -587,3 +587,11 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **Texto de los demás pasos:** cuántas líneas están ahí; si todas pasaron el mismo día, la fecha.
 - **PIN:** el rótulo y la casilla de la entrada vuelven a la izquierda. Única excepción a «todo título centrado» (#76).
 - **`verificar.sh`, paso 5:** fallan a propósito tres pruebas de `test_ordenes.py` de la base: `test_recorrido_de_la_orden_dice_cuantas_lineas_hay_en_cada_etapa`, `test_recorrido_avisa_el_backorder_y_el_eta_que_falta` y `test_recorrido_de_orden_sin_estatus_ni_fechas_no_revienta`. Al entrar a `main` vuelve a verde.
+
+78. **v6.8 (23 dic 2026): cuánto es de Aduanas y cuánto de Adicionales, en Embarques y en el plan.** Pedido de Dauris; eligió la opción «arriba a la derecha» entre varias maquetas. Completa #21.
+- **Qué dice:** «Aduanas: RD$ …» y «Adicionales: RD$ … y US$ …», a la derecha del título de «Pendientes por antigüedad» y del plan para captura. En pantallas de 1200 px o menos, centrado debajo del título. Una moneda sin montos no se escribe.
+- **Qué suma:** Aduanas es el concepto `ADUANAS`; Adicionales, todos los demás, también GESTION ADUANAL (regla de #51). Solo lo pendiente: ni expedientes pagados ni conceptos cotejados. Aduanas + Adicionales da siempre «Total por pagar» (o el total del plan). En Embarques sigue los filtros y cuenta todas las filas, no solo las 20 dibujadas; con el Estatus en Pagado no sale.
+- **Entrega Provisional:** si un BL está ahí y además tiene ADUANAS pendiente en Pagos, ese monto SE SUMA, como ya pasaba en «Total por pagar». Dauris no ha decidido si debe excluirse.
+- **No cambia:** el Sheet, las escrituras, los permisos ni los totales que ya había.
+- **Al publicar:** no añade nombres nuevos de `sheets_io`; el Reboot no debería hacer falta.
+- **Sin verificar:** Community Cloud y el Sheet real.

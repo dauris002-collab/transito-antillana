@@ -1508,3 +1508,71 @@ def test_la_semana_tocada_tambien_filtra_los_contenedores_y_se_suelta_si_queda_v
     assert 0 < n < total and _filas_vistas(at) == n
     _elegir(at, "Empresa", "Tecnicaribe")                       # nada en esta semana
     assert _cuenta(at, "En tránsito") == _filas_vistas(at) > 0
+
+
+# ------------------------------------------------ v6.8: Aduanas y Adicionales (DECISIONS #78)
+def _desglose_en(html):
+    """{'Aduanas': [...], 'Adicionales': [...]} tal como se leen en pantalla."""
+    renglones = re.findall(r"<span>(Aduanas|Adicionales): (.*?)</span>", html)
+    return {nombre: re.findall(r"<b>(.*?)</b>", resto) for nombre, resto in renglones}
+
+
+def _html_con(at, texto):
+    return next(m.value for m in at.markdown if texto in m.value and "pago-desglose" in m.value)
+
+
+def test_pagos_dice_cuanto_es_de_aduanas_y_cuanto_de_adicionales(libros):
+    at = abrir_app("2222", "Estatus de Pago")
+    # Libro de prueba: ADUANAS 1,200,000.50 (la de 800,000 y la de 100 ya están cotejadas; «abc» no es un monto);
+    # adicionales RD$ 25,000 - 500 y US$ 350 + 2,100. HIS-1 y HIS-2 están pagados y no cuentan.
+    assert _desglose_en(_html_con(at, "Pendientes por antigüedad")) == {
+        "Aduanas": ["RD$ 1,200,000.50"], "Adicionales": ["RD$ 24,500.00", "US$ 2,450.00"]}
+    sin_errores(at)
+    at.session_state["pago_filtro_empresa"] = "Tecnicaribe"
+    at.run()   # sigue el filtro: ELE-1 tiene su única aduana cotejada
+    assert _desglose_en(_html_con(at, "Pendientes por antigüedad")) == {"Aduanas": ["RD$ 0.00"], "Adicionales": ["RD$ 0.00"]}
+
+
+def test_pagados_no_lleva_el_desglose_de_lo_pendiente(libros):
+    at = abrir_app("2222", "Estatus de Pago")
+    at.session_state["pago_filtro_estado"] = "cerrados"
+    at.run()
+    assert not any("Aduanas: " in m.value for m in at.markdown)
+    sin_errores(at)
+
+
+def test_plan_para_captura_suma_solo_los_expedientes_de_la_lista(libros):
+    at = abrir_app("1111", "Estatus de Pago")
+    at.session_state["plan_abierto"] = True
+    at.session_state["plan_captura"] = ["MON-PUERTO", "MON-DECL"]
+    at.run()
+    html = _html_con(at, "Plan de pagos")
+    assert _desglose_en(html) == {"Aduanas": ["RD$ 1,200,000.50"], "Adicionales": ["US$ 2,450.00"]}
+    at.session_state["plan_captura"] = ["MON-DECL"]
+    at.run()
+    assert _desglose_en(_html_con(at, "Plan de pagos")) == {"Aduanas": ["RD$ 0.00"], "Adicionales": ["US$ 2,100.00"]}
+    sin_errores(at)
+
+
+def test_aduanas_mas_adicionales_es_el_total_por_pagar():
+    """Con cualquier mezcla de conceptos, cotejos y pagados, el desglose cuadra con «Total por pagar»."""
+    import random
+    import pandas as pd
+    import logica
+    import pagos
+    rnd = random.Random(68)
+    for _ in range(60):
+        filas = []
+        for i in range(rnd.randint(1, 12)):
+            f = {c: "" for c in sio.COLUMNAS_PAGOS}
+            f["BL"] = f"X-{i}"
+            con = rnd.sample(sio.CONCEPTOS_PAGO, rnd.randint(1, 6))
+            f.update({c: f"{rnd.randint(1, 9_999_999) / 100:,.2f}" for c in con})
+            f["Conceptos_Pagados"] = ", ".join(rnd.sample(con, rnd.randint(0, len(con))))
+            f["Estado_Pago"] = rnd.choice(["", "Pendiente", "Pagado"])
+            filas.append(f)
+        vacio = pd.DataFrame(columns=["BL"])
+        enr = logica.enriquecer_pagos(pd.DataFrame(filas), vacio, vacio)
+        total = logica.resumen_pagos(enr)["total_por_pagar"]
+        aduanas, dop, usd = pagos._desglose_pendiente(enr.to_dict("records"))
+        assert aduanas + dop == pytest.approx(total["DOP"]) and usd == pytest.approx(total["USD"])

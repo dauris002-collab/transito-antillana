@@ -78,6 +78,26 @@ PLAN_CSS = """
 </style>
 """
 
+# Título centrado y, a su derecha, cuánto es de Aduanas y cuánto de Adicionales (v6.8). La columna del título
+# cede si el desglose necesita más sitio: un título largo se parte, nunca se monta sobre las cifras.
+DESGLOSE_CSS = """
+<style>
+.pago-cab { display:grid; grid-template-columns:1fr minmax(0,auto) 1fr; align-items:center; column-gap:1.25rem; }
+.pago-cab > :first-child { grid-column:2; }
+.pago-cab > .pago-desglose { margin-top:0; grid-column:3; justify-self:end; text-align:right; font-size:1.06rem; font-weight:600; line-height:1.5; color:#33445A; }
+.pago-desglose > span { display:block; white-space:nowrap; }
+.pago-desglose b { font-weight:700; color:#0C3F72; font-variant-numeric:tabular-nums; }
+.pago-cab.plan { margin:12px 0 14px; padding-right:12px; }
+.pago-cab.plan .pago-plan-titulo { margin:0; }
+@media (max-width:1200px) {
+  .pago-cab { display:block; }
+  .pago-cab > .pago-desglose { justify-self:stretch; text-align:center; margin-top:.35rem; }
+  .pago-cab.plan { padding-right:0; }
+}
+@media (max-width:400px) { .pago-cab > .pago-desglose { font-size:1rem; } }
+</style>
+"""
+
 
 def _fmt(monto, moneda: str) -> str:
     # $ normal a propósito: esto se usa solo dentro de las tarjetas HTML
@@ -85,6 +105,32 @@ def _fmt(monto, moneda: str) -> str:
     # problema de renderizarse como fórmula — eso solo pasa en st.button.
     simbolo = "US$" if moneda == "USD" else "RD$"
     return f"{simbolo} {monto:,.2f}"
+
+
+def _desglose_pendiente(filas: list) -> tuple:
+    """(aduanas RD$, adicionales RD$, adicionales US$) de lo que falta por pagar en esas filas. Adicionales son
+    todos los conceptos menos ADUANAS (misma regla de la trazabilidad, #51). Usa los mismos criterios que «Total
+    por pagar» (resumen_pagos): ni expedientes pagados ni conceptos cotejados; aduanas + adicionales = ese total."""
+    aduanas = dop = usd = 0.0
+    for r in filas:
+        if r.get("EstadoEfectivo") == ESTADO_PAGO_PAGADO:
+            continue
+        cotejados = set(r.get("ConceptosPagados") or [])
+        todo = totales_conceptos(r, excluir=cotejados) or {"DOP": 0.0, "USD": 0.0}
+        resto = totales_conceptos(r, excluir=cotejados | {tz.CONCEPTO_IMPUESTOS}) or {"DOP": 0.0, "USD": 0.0}
+        aduanas += todo["DOP"] - resto["DOP"]
+        dop += resto["DOP"]
+        usd += resto["USD"]
+    return aduanas, dop, usd
+
+
+def _cabeza_con_desglose(titulo_html: str, desglose: tuple, clase: str = "") -> str:
+    """El título y, a su derecha, «Aduanas» y «Adicionales». Una moneda sin montos no se escribe."""
+    aduanas, dop, usd = (round(v, 2) for v in desglose)
+    adicionales = [f"<b>{_fmt(v, m)}</b>" for v, m in ((dop, "DOP"), (usd, "USD")) if v] or [f"<b>{_fmt(0, 'DOP')}</b>"]
+    return (f'<div class="pago-cab{clase}">{titulo_html}<div class="pago-desglose">'
+            f'<span>Aduanas: <b>{_fmt(aduanas, "DOP")}</b></span>'
+            f'<span>Adicionales: {" y ".join(adicionales)}</span></div></div>')
 
 
 CATEGORIA_RECIBIDOS = "Recibidos (histórico)"
@@ -361,7 +407,11 @@ def _tabla_antiguedad_pendientes(con_montos: pd.DataFrame, enriquecido: pd.DataF
                 "Tardó" if filtro == "cerrados" else "Días sin pagar",
                 (f"US$ {pendiente}", "tb-d"), (f"RD$ {pendiente}", "tb-d")]
     with st.container(key="tbl_pagos", gap=None):
-        cabeza = tb.encabezado_tabla("tb-gG", columnas, tb.titulo(titulo))
+        # Con «Pagado» no sale: es lo que falta por pagar. Suma TODAS las filas del filtro, no solo las dibujadas.
+        arriba = tb.titulo(titulo)
+        if filas and filtro != "cerrados":
+            arriba = _cabeza_con_desglose(arriba, _desglose_pendiente(filas))
+        cabeza = tb.encabezado_tabla("tb-gG", columnas, arriba)
         if not filas:
             st.markdown(cabeza + '<div class="tb-vacio">Ningún expediente coincide con este filtro.</div>', unsafe_allow_html=True)
             return
@@ -491,8 +541,9 @@ def _html_plan(filas: list, titulo: str) -> str:
         for i, f in enumerate(filas, start=1)
     )
     return (
-        f'<div class="pago-plan-titulo">{esc(titulo)}</div>'
-        '<div class="pago-aging-wrap"><table class="pago-aging pago-plan">'
+        _cabeza_con_desglose(f'<div class="pago-plan-titulo">{esc(titulo)}</div>',
+                             tuple(sum(f["desglose"][i] for f in filas) for i in range(3)), " plan")
+        + '<div class="pago-aging-wrap"><table class="pago-aging pago-plan">'
         "<colgroup><col style=\"width:4%\"><col style=\"width:13%\"><col style=\"width:12%\"><col style=\"width:18%\">"
         "<col style=\"width:8%\"><col style=\"width:8%\"><col style=\"width:8%\"><col style=\"width:14%\"><col style=\"width:15%\"></colgroup>"
         "<thead><tr><th>#</th><th>BL</th><th>Empresa</th><th>Descripción</th><th>Llegada</th>"
@@ -540,7 +591,7 @@ def _plan_captura(enriquecido: pd.DataFrame):
             "desc": str(r.get(COL_DESC, "") or "").strip(),
             "llegada": _fecha_corta(llegada), "sin_mora": _fecha_corta(sin_mora),
             "dias": "—" if dias is None or pd.isna(dias) else str(int(dias)),
-            "llegada_d": llegada, "usd_n": usd, "dop_n": dop,
+            "llegada_d": llegada, "usd_n": usd, "dop_n": dop, "desglose": _desglose_pendiente([r]),
             "usd": f"{usd:,.2f}" if usd else "—", "dop": f"{dop:,.2f}" if dop else "—",
         }
 
@@ -1115,7 +1166,7 @@ def panel_pagos(datos: dict, es_admin: bool, taller_escribe=None):
     (datos en caché). taller_escribe: None = Taller no disponible; True/False = disponible, y si el
     rol puede escribir en él."""
     st.markdown(encabezado_html("Estatus de Pagos", "pagos", hoy_rd().year, ""), unsafe_allow_html=True)
-    st.markdown(tz.CSS, unsafe_allow_html=True)   # la ruta de conceptos de cada fila
+    st.markdown(tz.CSS + DESGLOSE_CSS, unsafe_allow_html=True)   # la ruta de conceptos de cada fila
     nombres = ["Embarques", _NOMBRE_EP] + ([NOMBRE_TALLER] if taller_escribe is not None else [])
     with st.container(key="tbtabs_pagos"):   # el CSS oculta ahí los logos y el título repetidos de cada pestaña
         pestanas = st.tabs(nombres)

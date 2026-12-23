@@ -24,6 +24,7 @@ MAX_PAGINAS = 60
 _PROVEEDORES = (
     ("internationaltruck", "International"), ("navistar", "International"), ("bomag", "Bomag"), ("hitachi", "Hitachi"),
     ("agco", "Agco"), ("valtra", "Agco"), ("agrator", "Agrator"), ("cummins", "Cummins"), ("yale", "Yale"),
+    ("cascade", "Cascade"),
 )
 
 # Fronteras de columna de la tabla de SAP, en puntos desde la izquierda.
@@ -54,15 +55,24 @@ def _parecido(a: str, b: str) -> float:
     return SequenceMatcher(None, a, b).ratio()
 
 
+def _con_apellido_de_mas(parte: str, nombre: str) -> bool:
+    """«Juan de Dios Apellido» es «Juan de Dios»: empieza con el nombre completo de la pestaña (dos palabras o más)."""
+    a, b = ([_plano(x) for x in t.split()] for t in (parte, nombre))
+    return len(b) >= 2 and a[:len(b)] == b
+
+
 def responsable_de(solicitante: str, nombres: list):
-    """Pestaña que corresponde a lo que dice «Solicitado por», o None. Tolera «Yokaira»/«Yokairis» y
-    «Tejada»/«Tejeda». Con varios nombres, Yokairis va primero (regla de Dauris); si no, el primero que coincida."""
+    """Pestaña que corresponde a lo que dice «Solicitado por», o None. Tolera «Yokaira»/«Yokairis»,
+    «Tejada»/«Tejeda» y un apellido de más. Con varios nombres, Yokairis va primero (regla de Dauris); si no, el
+    primero que coincida."""
     partes = [p.strip() for p in re.split(r"\s*(?:/|,|&|\bY\b)\s*", str(solicitante or ""), flags=re.I) if p.strip()]
     halladas = []
     for parte in partes:
         p = _plano(parte)
         mejor = max(nombres, key=lambda n: _parecido(p, _plano(n)), default=None)
-        if mejor is not None and _parecido(p, _plano(mejor)) >= 0.84:
+        if mejor is None or _parecido(p, _plano(mejor)) < 0.84:
+            mejor = max((n for n in nombres if _con_apellido_de_mas(parte, n)), key=len, default=None)
+        if mejor is not None:
             halladas.append(mejor)
     for n in halladas:
         if _plano(n).startswith("yokair"):
@@ -178,7 +188,7 @@ def datos_del_comentario(comentario: str) -> dict:
     fines = r"SOLICITADO PARA|PROVEEDOR\s*:|SUPLIDOR|V[IÍ]A\s*:|PEDIDO\s*:|ORDEN\w*\s*:|\bSOL\."
     solicitante = _entre(c, r"SOLICITADO\s+POR\s*:?\s*(?:SRA?\b\.?)?", fines)
     cliente = _entre(c, r"SOLICITADO\s+PARA\s*:?", fines).rstrip(",")
-    m = re.search(r"(?:PEDIDO|SOL\.)\s*:?\s*(10\d{6})\b", c, flags=re.I)
+    m = re.search(r"\b(?:PEDIDO|SOL\b)[^0-9A-Za-z]{0,6}(?:P\b[^0-9A-Za-z]{0,6})?(10\d{6})\b", c, flags=re.I)
     return {"solicitante": solicitante, "cliente": cliente, "nosol": m.group(1) if m else ""}
 
 

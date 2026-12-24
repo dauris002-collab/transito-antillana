@@ -236,13 +236,13 @@ def _aplicar_filtro_kpi(df: pd.DataFrame, filtro: str) -> pd.DataFrame:
 
 
 def _contenedores_pagos(resumen: dict, filtro_activo: str) -> None:
-    """Los cuatro contenedores. Pendientes y Pagados fijan el Estatus (el mismo dato que el selector);
-    tocar el que ya está activo vuelve al inicial."""
+    """Los cuatro contenedores. Pendientes y Pagados fijan el Estatus (el mismo dato que el selector); tocar el que
+    ya está activo vuelve al inicial. «Todos» solo se elige en el filtro Estatus."""
     # \\$: dentro de un botón, dos «$» en el mismo texto se dibujarían como fórmula.
     dinero = lambda m, moneda: _fmt(m, moneda).replace("$", "\\$")   # noqa: E731
     total, prom = resumen["total_por_pagar"], resumen["dias_pago_promedio"]
     uno = lambda n: "expediente" if n == 1 else "expedientes"   # noqa: E731
-    tocado = tb.contenedores("pagos", [
+    tb.contenedores("pagos", [
         dict(id="abiertos", titulo="Pendientes", valor=resumen["n_abiertos"], pie=uno(resumen["n_abiertos"]), color="azul",
              activo=filtro_activo == ESTADO_INICIAL, base=True),
         dict(id="promedio", titulo="Promedio de pago", valor=f"{prom:.0f}" if prom is not None else "—", pie="días",
@@ -251,11 +251,7 @@ def _contenedores_pagos(resumen: dict, filtro_activo: str) -> None:
              activo=filtro_activo == "cerrados"),
         dict(id="total", titulo="Total por pagar", valor=dinero(total.get("DOP", 0.0), "DOP"),
              pie=dinero(total.get("USD", 0.0), "USD"), color="marino", doble=True, fijo=True),
-    ])
-    if tocado in ("abiertos", "cerrados"):
-        # Tocar el activo vuelve a Pendientes; «Todos» solo se elige en el filtro Estatus.
-        st.session_state["pago_filtro_estado"] = ESTADO_INICIAL if tocado == filtro_activo else tocado
-        rerun_fragmento()
+    ], tb.alternar("pago_filtro_estado", ESTADO_INICIAL))
 
 
 # Ícono de cada concepto en la ruta de la fila abierta. Un concepto nuevo sale con el de documento.
@@ -737,7 +733,6 @@ def mostrar_dashboard_pagos(enriquecido: pd.DataFrame, es_admin: bool = False):
     _tabla_antiguedad_pendientes(con_montos, enriquecido, filtro, (empresa_sel, mes_sel, filtro), es_admin)
     if es_admin:
         _plan_captura(enriquecido)
-        tb.datos_por_revisar("pagos_datos", _por_revisar(enriquecido))
 
 
 def _por_revisar(enriquecido: pd.DataFrame) -> list:
@@ -1145,8 +1140,10 @@ def _panel_embarques(datos: dict, es_admin: bool):
                                "escribirla. 'Revisar': Tránsito no la conoce o el BL ya no está allí. "
                                "Corrígelo en el Sheet, en la columna Empresa.")
                     st.dataframe(sin_emp, hide_index=True, width="stretch")
-                    st.download_button("Descargar lista (CSV)", sin_emp.to_csv(index=False).encode("utf-8-sig"),
+                    st.download_button("Descargar CSV", lambda: sin_emp.to_csv(index=False).encode("utf-8-sig"), on_click="ignore",
                                        file_name="pagos_sin_empresa.csv", mime="text/csv", key="dl_pagos_sin_empresa")
+    if not enriquecido.empty:
+        tb.datos_por_revisar("pagos_datos", _por_revisar(enriquecido))
 
 
 @st.fragment

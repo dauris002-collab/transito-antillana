@@ -1561,16 +1561,14 @@ def _contenedores(prefijo: str, v: pd.DataFrame) -> pd.DataFrame:
     k = kpis(v)
     activo = st.session_state.get(f"{prefijo}_cont", "")
     pieza = lambda i, t, n, p, c: dict(id=i, titulo=t, valor=n, pie=p, color=c, activo=i == activo)   # noqa: E731
-    tocado = tb.contenedores(prefijo, [
+    tb.contenedores(prefijo, [
         dict(id="todas", titulo="Abiertas", valor=k["abiertas"], pie="orden" if k["abiertas"] == 1 else "órdenes", color="marino",
              activo=not activo, base=True),
         pieza("SinDespachar", "Sin despachar", k["sin_despachar"], "orden" if k["sin_despachar"] == 1 else "órdenes", "azul"),
         pieza("Backorder", "Backorder o parcial", k["backorder"], "con línea en espera", "ambar"),
         pieza("Camino", "En camino", k["camino"], "despachadas", "teal"),
-        pieza("viejas", "Sin actualizar", k["viejas"], f"más de {DIAS_SIN_ACTUALIZAR} días", "rojo")])
-    if tocado:
-        st.session_state[f"{prefijo}_cont"] = "" if tocado in ("todas", activo) else tocado
-        tb.recargar()
+        pieza("viejas", "Sin actualizar", k["viejas"], f"más de {DIAS_SIN_ACTUALIZAR} días", "rojo")],
+        lambda i: st.session_state.update({f"{prefijo}_cont": "" if i in ("todas", activo) else i}))
     if activo == "viejas":
         return v[[es_viejo(d) for d in v["Dias"]]]
     return v[v[activo].astype(bool)] if activo else v
@@ -1763,14 +1761,12 @@ def _vista_desglose(estado: dict, usuario: str, rol: str) -> None:
         v = v[d["texto_lineas"].loc[v.index].str.contains(_norm(q), regex=False)]
     pend, docs = v["Pend"].fillna(0), v["Doc"].nunique()
     solo_pend = st.session_state.get("oc_d_cont", "") == "pendientes"
-    tocado = tb.contenedores("oc_d", [
+    tb.contenedores("oc_d", [
         dict(id="lineas", titulo="Líneas", valor=len(v), pie=f"en {_ordenes_txt(docs)}", color="marino", fijo=True),
         dict(id="pedidas", titulo="Pedidas", valor=_cant(v["Pedida"].fillna(0).sum()), pie="unidades", color="azul", fijo=True),
         dict(id="despachadas", titulo="Despachadas", valor=_cant(v["Desp"].fillna(0).sum()), pie="unidades", color="teal", fijo=True),
-        dict(id="pendientes", titulo="Pendientes", valor=_cant(pend.sum()), pie="unidades", color="rojo", activo=solo_pend)])
-    if tocado == "pendientes":
-        st.session_state["oc_d_cont"] = "" if solo_pend else "pendientes"
-        tb.recargar()
+        dict(id="pendientes", titulo="Pendientes", valor=_cant(pend.sum()), pie="unidades", color="rojo", activo=solo_pend)],
+        tb.alternar("oc_d_cont", ""))
     if solo_pend:
         v = v[pend > 0]
     n = tb.filas_a_la_vista("oc_d", (q, r, dc, es, tr, solo_pend))

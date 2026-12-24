@@ -42,7 +42,7 @@ from logica import (
 # ---------------------------------------------------------------------------
 # CONFIGURACIÓN GENERAL
 # ---------------------------------------------------------------------------
-VERSION_APP = "6.9"
+VERSION_APP = "7.0"
 
 
 VISTA_EN_PROCESO_PUERTO = "Puerto/Aeropuerto · Estatus"
@@ -94,25 +94,6 @@ html { -webkit-text-size-adjust: 100%; }
     .block-container, [data-testid="stMainBlockContainer"] { max-width: 130rem !important; }
 }
 
-/* ---------- Encabezado ---------- */
-.ant-head { text-align:center; margin: 0 0 1.1rem 0; }
-.ant-eyebrow {
-    display:inline-flex; align-items:center; gap:6px;
-    background:#E6F1FB; color:var(--ant-azul);
-    font-size:0.74rem; font-weight:700; letter-spacing:0.08em; text-transform:uppercase;
-    padding:5px 16px; border-radius:999px;
-}
-.ant-title {
-    font-size:2.2rem; font-weight:800; margin:0.6rem 0 0.3rem 0; color:var(--ant-texto);
-    letter-spacing:-0.02em;
-}
-.ant-rule { width:52px; height:4px; background:#2E86DE; border-radius:2px; margin:0.2rem auto 0.6rem auto; }
-.ant-sub { font-size:0.95rem; color:var(--ant-suave); }
-.ant-stamp { display:inline-flex; align-items:center; gap:7px; font-size:0.76rem;
-             color:var(--ant-suave); margin-top:0.5rem; flex-wrap:wrap; justify-content:center; }
-.ant-dot { width:8px; height:8px; border-radius:50%; background:#22C55E; display:inline-block; }
-.ant-logo { max-height:58px; margin-bottom:0.5rem; }
-
 /* ---------- Diagrama de flujo (HTML puro, sin Plotly) ---------- */
 .flujo { display:flex; align-items:flex-start; margin:8px 0 4px 0; }
 .paso { flex:1 1 0; min-width:0; position:relative; display:flex; flex-direction:column;
@@ -150,21 +131,11 @@ div[data-testid="stButtonGroup"] button[data-testid="stBaseButton-segmented_cont
 div[data-testid="stButtonGroup"] button[kind="segmented_controlActive"],
 div[data-testid="stButtonGroup"] button[aria-selected="true"] {
     background:#DCEBFA !important; color:#0C447C !important;
-    border:1px solid #2E86DE !important; box-shadow:none !important;
+    border:1px solid #1C69BE !important; box-shadow:none !important;
 }
 div[data-testid="stButtonGroup"] button[aria-checked="true"] p,
 div[data-testid="stButtonGroup"] button[data-testid="stBaseButton-segmented_controlActive"] p,
 div[data-testid="stButtonGroup"] button[kind="segmented_controlActive"] p { color:#0C447C !important; }
-
-/* Botones primarios (Entrar, Guardar, Confirmar): azul del tablero */
-button[kind="primary"], button[data-testid="stBaseButton-primary"],
-button[data-testid="stBaseButton-primaryFormSubmit"] {
-    background:#2E86DE !important; border-color:#2E86DE !important; color:#ffffff !important;
-}
-button[kind="primary"]:hover, button[data-testid="stBaseButton-primary"]:hover,
-button[data-testid="stBaseButton-primaryFormSubmit"]:hover {
-    background:#256FB8 !important; border-color:#256FB8 !important; color:#fff !important;
-}
 
 /* Impresión: una hoja limpia para llevar a reunión. */
 @media print {
@@ -818,7 +789,7 @@ def _vista_puerto(df: pd.DataFrame, rol: str, datos: dict):
     sin_declarar = pd.Series([not _lleno(f) for f in vista["F_Declaracion"]], index=vista.index, dtype=bool)
     con_dias = dias[dias >= 0]
     filtro = st.session_state.get("filtro_puerto", "todos")
-    tocado = tb.contenedores("puerto", [
+    tb.contenedores("puerto", [
         dict(id="todos", titulo="En puerto", valor=len(vista), pie="embarque" if len(vista) == 1 else "embarques", color="teal",
              activo=filtro == "todos", base=True),
         dict(id="viejos", titulo=f"{DIAS_ROJO_PUERTO} días o más", valor=int((dias >= DIAS_ROJO_PUERTO).sum()), pie="en puerto",
@@ -827,10 +798,7 @@ def _vista_puerto(df: pd.DataFrame, rol: str, datos: dict):
              activo=filtro == "sin_declarar"),
         dict(id="promedio", titulo="Promedio", valor=f"{con_dias.mean():.0f}" if len(con_dias) else "—", pie="días en puerto",
              color="indigo", fijo=True),
-    ])
-    if tocado and tocado != "promedio":
-        st.session_state["filtro_puerto"] = "todos" if tocado == filtro else tocado
-        rerun_fragmento()
+    ], tb.alternar("filtro_puerto", "todos"))
     if filtro != "todos":
         vista = vista[dias >= DIAS_ROJO_PUERTO] if filtro == "viejos" else vista[sin_declarar]
     orden = vista.loc[dias.loc[vista.index].sort_values(ascending=False, kind="stable").index]
@@ -949,13 +917,10 @@ def _franja_llegadas(df: pd.DataFrame, tab_key: str):
         if len(cola) > 1:
             # Contenedor propio: si no caben en el renglón, las dos flechas bajan juntas.
             with st.container(key=f"tbpag_{_slug_css(tab_key)}", horizontal=True, vertical_alignment="center", width="content"):
-                if st.button("‹", key=f"franja_ant_{_slug_css(tab_key)}", help="Anterior", disabled=i == 0):
-                    st.session_state[clave_i] = i - 1
-                    rerun_fragmento()
+                pasar = lambda a: st.session_state.update({clave_i: a})   # noqa: E731
+                st.button("‹", key=f"franja_ant_{_slug_css(tab_key)}", help="Anterior", disabled=i == 0, on_click=pasar, args=(i - 1,))
                 st.markdown(f'<div class="tb-gris tb-n">{i + 1} de {len(cola)}</div>', unsafe_allow_html=True)
-                if st.button("›", key=f"franja_sig_{_slug_css(tab_key)}", help="Siguiente", disabled=i == len(cola) - 1):
-                    st.session_state[clave_i] = i + 1
-                    rerun_fragmento()
+                st.button("›", key=f"franja_sig_{_slug_css(tab_key)}", help="Siguiente", disabled=i == len(cola) - 1, on_click=pasar, args=(i + 1,))
     if not (si or no):
         return
     accion = confirmar_llegada if si else marcar_no_llego
@@ -1123,21 +1088,19 @@ def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas: pd.Da
     # -------------------- CONTENEDORES --------------------
     conteo_estado = df["EstadoTexto"].value_counts().to_dict()
     pieza = lambda i, t, v, p, c, **k: dict(id=i, titulo=t, valor=v, pie=p, color=c, activo=i == estado_sel, **k)   # noqa: E731
-    tocado = tb.contenedores(clave, [
+
+    def _tocar(elegido):
+        tb.alternar(f"estado_{tab_key}", "Todos")(elegido)
+        st.session_state[f"tbtoque_sem_{clave}"] = None
+
+    tb.contenedores(clave, [
         dict(id="Todos", titulo="En tránsito", valor=len(df), pie="embarque" if len(df) == 1 else "embarques", color="teal",
              activo=estado_sel == "Todos", base=True),
         pieza(EST_PUERTO, "Por confirmar", conteo_estado.get(EST_PUERTO, 0), "", "ambar"),
         pieza(EST_RETRASADO, "Retrasados", conteo_estado.get(EST_RETRASADO, 0), "", "rojo"),
         # El rol compras no ve el Histórico ni los pagos: para él sigue siendo solo un número.
         pieza(VER_RECIBIDAS, "Recibidas", len(recibidas), f"en {MESES_ES[hoy.month].lower()}", "verde", fijo=rol == "compras"),
-    ])
-    if tocado == VER_RECIBIDAS and rol == "compras":
-        tocado = None
-    if tocado:
-        # Pulsar otra vez el contenedor vigente quita el filtro.
-        st.session_state[f"estado_{tab_key}"] = "Todos" if tocado == estado_sel else tocado
-        st.session_state[f"tbtoque_sem_{clave}"] = None
-        rerun_fragmento()
+    ], _tocar)
 
     if estado_sel == VER_RECIBIDAS:
         _tabla_recibidas(recibidas, clave, datos)

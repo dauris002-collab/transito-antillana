@@ -521,7 +521,7 @@ def _contenedores(pagados: pd.DataFrame, pend: pd.DataFrame, estatus: str) -> No
     con_ambas = pagados[pagados["Dias"].notna()]
     uno = lambda n: "solicitud" if n == 1 else "solicitudes"   # noqa: E731
     # \\$: dentro de un botón, dos «$» en el mismo texto se dibujarían como fórmula.
-    tocado = tb.contenedores("taller", [
+    tb.contenedores("taller", [
         dict(id="Pendiente", titulo="Pendientes", valor=len(pend), pie=uno(len(pend)), color="azul",
              activo=estatus == _ESTATUS_INICIAL, base=True),
         dict(id="promedio", titulo="Promedio de pago", valor=f"{con_ambas['Dias'].mean():.0f}" if len(con_ambas) else "—",
@@ -529,11 +529,7 @@ def _contenedores(pagados: pd.DataFrame, pend: pd.DataFrame, estatus: str) -> No
         dict(id="Pagado", titulo="Pagados", valor=len(pagados), pie=uno(len(pagados)), color="verde", activo=estatus == "Pagado"),
         dict(id="total", titulo="Total por pagar", valor=f"RD\\$ {pend['RestanteDOP'].sum():,.2f}",
              pie=f"US\\$ {pend['RestanteUSD'].sum():,.2f}", color="marino", doble=True, fijo=True),
-    ])
-    if tocado in ("Pendiente", "Pagado"):
-        # el selector Estatus ya se dibujó en esta pasada: el cambio se aplica al empezar la siguiente
-        st.session_state["taller_ir"] = _ESTATUS_INICIAL if tocado == estatus else tocado
-        tb.recargar()
+    ], tb.alternar("taller_estatus", _ESTATUS_INICIAL))
 
 
 def _limpiar_filtros():
@@ -582,8 +578,6 @@ def panel_taller(puede_escribir: bool):
             _gestion(datos["df"], df)
         return
 
-    if st.session_state.get("taller_ir"):
-        st.session_state["taller_estatus"] = st.session_state.pop("taller_ir")
     restaurar_filtro("taller_empresa", ["Todas"] + EMPRESAS_PAGO, "Todas")
     empresa = st.session_state["taller_empresa"]      # manda sobre las opciones de Mes
     vista = df if empresa == "Todas" else df[df["Empresa"] == empresa]

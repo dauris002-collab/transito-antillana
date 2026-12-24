@@ -286,7 +286,7 @@ def _nodo(i: int, estado: str, nombre: str, valor: str = "", titulo: str = "", m
     return f'<div class="{clases}" {estilo}><div class="tz-nx">{cuerpo}</div></div>'
 
 
-def _paso_fecha(nombre: str, fecha, texto: str = "", titulo: str = "") -> tuple:
+def _paso_fecha(fecha, texto: str = "", titulo: str = "") -> tuple:
     """(estado, valor, título) de un hito con fecha: listo si la tiene; si no, gris y sin palabras."""
     if _hay(fecha):
         return "ok", f"{fecha.day:02d} {MESES[fecha.month - 1]}", f"{fecha:%d/%m/%Y}"
@@ -325,9 +325,9 @@ def pasos_ruta(llegada, declaracion, almacen, cargo, tipo_recepcion: str = "", f
         final = ("Liquidado", "ok", f"{fecha_liquidado:%d/%m/%Y}", "")
     else:
         final = ("Sin liquidar", "fin", "", "")
-    return [("Llegada", *_paso_fecha("Llegada", llegada)), ("Declaración", *_paso_fecha("Declaración", declaracion)),
+    return [("Llegada", *_paso_fecha(llegada)), ("Declaración", *_paso_fecha(declaracion)),
             impuestos, ("Adicionales", est_ad, val_ad, ""),
-            ("Almacén", *_paso_fecha("Almacén", almacen, tipo, "No entró a almacén propio")), final]
+            ("Almacén", *_paso_fecha(almacen, tipo, "No entró a almacén propio")), final]
 
 
 _COLOR_MINI = {"ok": ("#3E9A68", "#3E9A68"), "falta": ("#fff", "#C22A40"), "amb": ("#fff", "#D9A521")}

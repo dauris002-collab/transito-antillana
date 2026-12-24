@@ -1,6 +1,22 @@
 [theme]
 base = "light"
-primaryColor = "#2E86DE"
+primaryColor = "#1C69BE"
+# Avisos con los mismos colores de las tablas y los contenedores (ui_tablero.py).
+blueColor = "#1C69BE"
+blueBackgroundColor = "#EDF4FC"
+blueTextColor = "#0C3F72"
+greenColor = "#1F7A4D"
+greenBackgroundColor = "#E4F3EA"
+greenTextColor = "#1F7A4D"
+yellowColor = "#D9A521"
+yellowBackgroundColor = "#FDF3DC"
+yellowTextColor = "#7A4F00"
+orangeColor = "#C2560C"
+orangeBackgroundColor = "#FDF3DC"
+orangeTextColor = "#7A4F00"
+redColor = "#B4233A"
+redBackgroundColor = "#FBE4E7"
+redTextColor = "#B4233A"
 backgroundColor = "#FFFFFF"
 secondaryBackgroundColor = "#F5F7FA"
 textColor = "#111827"
@@ -10,6 +26,10 @@ textColor = "#111827"
 # la app ya convierte los fallos de Google Sheets en mensajes en español.
 showErrorDetails = "none"
 toolbarMode = "minimal"
+
+[browser]
+# Streamlit no manda estadísticas de uso a sus servidores en cada clic: menos trabajo y menos datos por corrida.
+gatherUsageStats = false
 
 [server]
 # El Sheet es la fuente de verdad; no hay archivos que subir salvo la carga masiva.

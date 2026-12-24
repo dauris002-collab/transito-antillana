@@ -978,3 +978,37 @@ def test_cada_avance_de_la_orden_se_pone_en_verde():
     assert todas[1][1] == "ok" and "nov" in todas[1][0], "todas salieron el mismo día: se dice la fecha"
     assert [e for _, e in estados({"salfab": f, "consol": c}, {"salfab": f})] == ["ok", "ok", "med", "no"]
     assert oc._pasos_orden(*_orden_de({}, Colocacion=None))[0][1:3] == ("", "ok"), "sin fecha no se inventa"
+
+
+def test_las_ordenes_se_arman_una_vez_por_lectura_y_no_en_cada_clic(libros, monkeypatch):
+    """v7.0: cada filtro o contenedor volvía a armar todas las órdenes y su HTML (~200 ms por clic)."""
+    veces, original = [], oc.construir
+    monkeypatch.setattr(oc, "construir", lambda *a, **k: (veces.append(1), original(*a, **k))[1])
+    at = _seccion()
+    primera = [m.value for m in at.markdown]
+    at.text_input(key="oc_g_q").set_value("4300000455").run()
+    at.text_input(key="oc_g_q").set_value("").run()
+    sin_errores(at)
+    assert len(veces) == 1 and [m.value for m in at.markdown] == primera
+    import sheets_io as sio
+    sio.invalidar_caches()                                     # guardar o ↻ Actualizar: lectura nueva
+    at.run()
+    assert len(veces) == 2
+
+
+def test_una_pestana_de_ordenes_usa_la_lectura_vigente(libros):
+    """Al filtrar corre solo la pestaña tocada: no debe quedarse con las órdenes de cuando se abrió la pantalla."""
+    import streamlit as st
+    viejo = oc._estado("g0")
+    assert viejo["d"]
+    recibido = []
+
+    def vista(estado, usuario, rol):
+        recibido.append(estado)
+    st.session_state["_oc_frescas"] = {"vista"}
+    oc._pestana.__wrapped__(vista, viejo, "admin")
+    assert recibido[-1] is viejo, "corrida completa: no se relee"
+    import sheets_io as sio
+    sio.invalidar_caches()
+    oc._pestana.__wrapped__(vista, viejo, "admin")
+    assert recibido[-1]["datos"]["hora"] >= viejo["datos"]["hora"] and recibido[-1]["d"] is not viejo["d"]

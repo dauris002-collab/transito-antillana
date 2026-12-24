@@ -72,6 +72,9 @@ CSS = f"""<style>
 @media (max-width:1999px) {{ .block-container:has(.st-key-barra_secciones) {{ padding-left:2rem; padding-right:2rem; max-width:1580px;
     margin-left:auto; margin-right:auto; }} }}
 @media (max-width:1240px) {{ .block-container:has(.st-key-barra_secciones) {{ padding-left:1.125rem; padding-right:1.125rem; }} }}
+/* Un solo azul en toda la app: el de los enlaces, el degradado de las tablas y el botón que guarda (v7.0) */
+button[kind="primary"], button[kind="primaryFormSubmit"] {{ background:{AZUL} !important; border-color:{AZUL} !important; color:#fff !important; }}
+button[kind="primary"]:hover, button[kind="primaryFormSubmit"]:hover {{ background:{MARINO} !important; border-color:{MARINO} !important; }}
 /* Lo que no se ve no ocupa renglón: bloques que solo traen CSS y controles de la otra medida de pantalla */
 [data-testid="stElementContainer"]:has([data-testid="stMarkdownContainer"] > style:first-child):has([data-testid="stMarkdownContainer"] > style:last-child) {{ display:none; }}
 .tb-sr {{ position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }}
@@ -168,7 +171,6 @@ CSS = f"""<style>
 [class*="st-key-tbflt_"] [data-testid="stButton"] button p, [class*="st-key-tblnk_"] button p {{ font-weight:600; font-size:1rem; white-space:nowrap; }}
 [class*="st-key-tbflt_"] [data-testid="stButton"] button:hover p, [class*="st-key-tblnk_"] button:hover p {{ text-decoration:underline;
     text-underline-offset:4px; }}
-[class*="st-key-tbflt_"] [class*="st-key-tbsolomovil"] {{ display:none; }}
 [class*="st-key-tbflt_"] [data-testid="stMarkdownContainer"] {{ margin:0 !important; }}
 .tb-mas summary {{ list-style:none; cursor:pointer; text-align:center; color:{AZUL}; font-weight:600; min-height:2.75rem; display:flex;
     align-items:center; justify-content:center; }}
@@ -191,16 +193,22 @@ CSS = f"""<style>
   [class*="st-key-tbflt_"] > [data-testid="stElementContainer"]:has([data-testid="stButton"]) {{ flex:1 1 100%; justify-content:center;
       border-top:1px solid #EEF2F6; border-left:0; }}
 }}
-[class*="st-key-tbsolomovil"], [class*="st-key-tbfijo_movil"] {{ display:none; }}
-@media (max-width:1240px) {{ [class*="st-key-tbsolomovil"], [class*="st-key-tbfijo_movil"] {{ display:block; }} }}
+[class*="st-key-tbfijo_movil"] {{ display:none; }}
+@media (max-width:1240px) {{ [class*="st-key-tbfijo_movil"] {{ display:block; }} }}
 /* Todo título va centrado, con su valor debajo (v6.6). El relleno de la izquierda iguala el ancho de la flecha. */
 [class*="st-key-tbflt_"] [data-testid="stWidgetLabel"] {{ width:100%; justify-content:center; text-align:center; }}
 [class*="st-key-tbflt_"] [data-testid="stWidgetLabel"] > span {{ width:100%; }}
 [class*="st-key-tbflt_"] input {{ text-align:center; text-overflow:ellipsis; }}
 [class*="st-key-tbflt_"] [data-testid="stSelectbox"] input {{ padding-left:1.35rem !important; }}
-[data-testid="stHeading"] :is(h1,h2,h3,h4) {{ text-align:center; }}
 [data-testid="stAlert"] [data-testid="stMarkdownContainer"] {{ text-align:center; width:100%; }}
-.st-key-tbadm [data-testid="stHeading"] h3 {{ font-size:2rem; font-weight:700; letter-spacing:-.02em; color:{TINTA}; }}
+/* Un formulario no se estira a todo el ancho: se lee mejor y es lo que ya hacen los de las filas (v7.0) */
+.st-key-tbadm {{ max-width:66rem; margin-left:auto; margin-right:auto; }}
+/* Streamlit trae el cargador de archivos en inglés */
+[data-testid="stFileUploaderDropzone"] {{ justify-content:center; align-items:center; }}
+[data-testid="stFileUploaderDropzoneInstructions"] {{ flex:0 0 auto !important; width:auto !important; margin:0 !important; }}
+[data-testid="stFileUploaderDropzone"] button p, [data-testid="stFileUploaderDropzoneInstructions"] span {{ font-size:0 !important; }}
+[data-testid="stFileUploaderDropzone"] button p::before {{ content:"Elegir archivo"; font-size:1rem; }}
+[data-testid="stFileUploaderDropzoneInstructions"] span::before {{ content:"o suéltalo aquí, hasta 10 MB"; font-size:.94rem; }}
 :is(.st-key-tbadm,.st-key-tbcargar) [data-testid="stCaptionContainer"] {{ text-align:center; max-width:60rem; margin-left:auto; margin-right:auto; }}
 :is(.st-key-tbadm,.st-key-tbcargar) [data-testid="stElementContainer"]:has(:is([data-testid="stButton"],[data-testid="stDownloadButton"],[data-testid="stFormSubmitButton"],[data-testid="stCheckbox"])) {{
     width:100% !important; display:flex; justify-content:center; }}
@@ -340,8 +348,6 @@ CSS = f"""<style>
 .tb-nota {{ text-align:center; color:{GRIS}; padding:.35rem 1rem .3rem; font-size:.94rem; }} .tb-nota b {{ color:{TINTA}; font-weight:600; }}
 .tb-av {{ display:inline-flex; width:2rem; height:2rem; border-radius:50%; align-items:center; justify-content:center; background:#E6F0FB;
     color:{AZUL_TEXTO}; font-weight:600; font-size:.8rem; margin-right:.6rem; }}
-@media (max-width:1240px) {{
-}}
 @media (max-width:780px) {{
   .tb-li .cab {{ display:none; }} .tb-li {{ margin-top:.8rem; }} .tb-so .tb-li {{ padding:0 .3rem; }}
   .tb-li.L > .r, .tb-li.R > .r, .tb-li.R > details > .r {{ grid-template-columns:minmax(0,1fr) auto; text-align:left; gap:.2rem .8rem; padding:.7rem .1rem; }}
@@ -362,7 +368,7 @@ CSS = f"""<style>
 [class*="st-key-tbl_"] > [data-testid="stElementContainer"]:last-child [data-testid="stMarkdownContainer"] > :last-child:is(.tb-f, .pago-tarjeta), [class*="st-key-tbl_"] > [data-testid="stElementContainer"]:last-child .pago-tarjeta:last-child .tb-f, [data-testid="stLayoutWrapper"]:last-child > [class*="st-key-tbf_"] .tb-f,
 [data-testid="stLayoutWrapper"]:last-child > [class*="st-key-tbf_"] [class*="st-key-tbd_"] {{ border-bottom:0; }}
 [class*="st-key-tbd_"] button[kind="primary"], [class*="st-key-tbd_"] button[kind="primaryFormSubmit"], [class*="st-key-tbconf_"] button[kind="primary"] {{
-    background:{AZUL} !important; border-color:{AZUL} !important; min-height:2.75rem; border-radius:8px; }}
+    min-height:2.75rem; border-radius:8px; }}
 [class*="st-key-tbd_"] button[kind="primary"] p, [class*="st-key-tbd_"] button[kind="primaryFormSubmit"] p {{ font-weight:600; white-space:nowrap; }}
 @media (max-width:1240px) {{
   .tb-g {{ gap:0 .5rem; padding:0 .75rem; }} .tb-enc {{ font-size:.88rem; }} .tb-f > summary {{ font-size:.94rem; }}
@@ -380,7 +386,7 @@ CSS = f"""<style>
 @media (min-width:1241px) {{ .tb-cq {{ display:none !important; }} }}
 @media (max-width:780px) {{
   .tb-f > summary > .tb-g, .tb-enc {{ display:none; }} .tb-m {{ display:block; }} .tb-f > summary {{ font-size:1rem; }}
-  .tb-det {{ padding:.35rem .875rem .3rem; }} .tb-dl .tb-solo-m {{ display:block; }} .tb-solo-pc {{ display:none !important; }}
+  .tb-det {{ padding:.35rem .875rem .3rem; }} .tb-dl .tb-solo-m {{ display:block; }}
   .tb-dl {{ display:grid; grid-template-columns:1fr 1fr; gap:.6rem 1rem; }} .tb-dl > span {{ text-align:left; overflow-wrap:anywhere; }}
   [class*="st-key-tbd_"] {{ padding:.35rem .875rem 1.1rem; }}
 }}
@@ -484,24 +490,31 @@ CSS = f"""<style>
 # ---------------------------------------------------------------------------
 # CONTENEDORES
 # ---------------------------------------------------------------------------
-def contenedores(clave: str, piezas: list):
+def contenedores(clave: str, piezas: list, al_tocar=None) -> None:
     """Fila de contenedores. piezas: [dict(id, titulo, valor, pie, color, activo=False, base=False, doble=False, fijo=False)].
-    Devuelve el `id` del que se acaba de tocar, o None. `fijo` = informativo: no se resalta al tocarlo. El `activo` lleva
+    `al_tocar(id)` se llama antes de volver a dibujar, así que un toque cuesta una sola pasada (v7.0; antes eran
+    dos). `fijo` = informativo: tocarlo no hace nada. El `activo` lleva
     el mismo borde suave que un filtro puesto; los demás se aclaran apenas, salvo que el activo sea `base` (la vista con
     la que abre la pantalla, que no está filtrando nada)."""
-    tocado, resalte = None, ""
+    resalte = ""
     with st.container(key=f"tbk_{clave}", horizontal=True):
         for p in piezas:
             llave = f"tbk{clave}_{p['color']}_{'doble_' if p.get('doble') else ''}{'fijo_' if p.get('fijo') else ''}{p['id']}"
             # sin pie queda un renglón en blanco: los números de la fila siguen a la misma altura
-            if st.button(f"{p['titulo']}\n\n{p['valor']}\n\n{p['pie'] or '&nbsp;'}", key=llave, width="stretch"):
-                tocado = p["id"]
+            st.button(f"{p['titulo']}\n\n{p['valor']}\n\n{p['pie'] or '&nbsp;'}", key=llave, width="stretch",
+                      on_click=None if p.get("fijo") else al_tocar, args=(p["id"],))
             if p.get("activo"):   # por CSS y no en la clave: si la clave cambiara, el botón perdería el foco del teclado
                 resalte = (("" if p.get("base") else f".st-key-tbk_{clave} button{{opacity:.8}} ")
                            + f".st-key-tbk_{clave} .st-key-{re.sub(r'[^a-zA-Z0-9_-]', '-', llave)} button{{opacity:1;"
                            f"box-shadow:0 0 0 2px #fff,0 0 0 4px {BORDE_PUESTO} !important}}")
         st.markdown(f"<style>{resalte}</style>", unsafe_allow_html=True)
-    return tocado
+
+
+def alternar(clave: str, inicial):
+    """`al_tocar` de siempre: tocar un contenedor lo pone en session_state[clave]; tocar el activo vuelve a `inicial`."""
+    def tocar(elegido):
+        st.session_state[clave] = inicial if st.session_state.get(clave, inicial) == elegido else elegido
+    return tocar
 
 
 # ---------------------------------------------------------------------------
@@ -558,14 +571,6 @@ def pie_filtros(neutros: dict) -> None:
     plegados = [k for k in puestos if not k.startswith(("tbfijo", "busca", "hist_busca", "oc_g_q", "oc_r_q", "oc_d_q"))]
     st.markdown(f'<details class="tb-mas{" puesto" if plegados else ""}"><summary>Filtros</summary></details>'
                 + (f"<style>{css}</style>" if css else ""), unsafe_allow_html=True)
-
-
-def recargar():
-    """Vuelve a dibujar solo la vista tocada si vive en un fragmento; si no, toda la página."""
-    try:
-        st.rerun(scope="fragment")
-    except Exception:  # noqa: BLE001 - fuera de un fragmento Streamlit no acepta ese alcance
-        st.rerun()
 
 
 FILAS_POR_PAGINA = 20

@@ -432,7 +432,15 @@ def _contenedores(pend: pd.DataFrame, pagados: pd.DataFrame, estatus: str, vence
     vencidas = int(sum(_vencida(d) for d in pend["Dias"]))
     promedio, _n = tiempo_promedio_pago(pagados)
     uno = lambda n: "entrega" if n == 1 else "entregas"   # noqa: E731
-    tocado = tb.contenedores("ep", [
+
+    def _tocar(elegido):
+        if elegido == "pagadas":
+            nuevo = (_ESTATUS_INICIAL if estatus == "Pagado" else "Pagado", "")
+        else:
+            nuevo = (_ESTATUS_INICIAL, "" if elegido == vence else elegido)
+        st.session_state["ep_estatus"], st.session_state["ep_vence"] = nuevo
+
+    tb.contenedores("ep", [
         dict(id="vencidas", titulo="Vencidas", valor=vencidas, pie=uno(vencidas), color="rojo", activo=vence == "vencidas"),
         dict(id="por_vencer", titulo="Por vencer", valor=len(pend) - vencidas, pie=uno(len(pend) - vencidas), color="azul",
              activo=vence == "por_vencer"),
@@ -441,12 +449,7 @@ def _contenedores(pend: pd.DataFrame, pagados: pd.DataFrame, estatus: str, vence
         dict(id="pagadas", titulo="Pagadas", valor=len(pagados), pie=uno(len(pagados)), color="verde", activo=estatus == "Pagado"),
         dict(id="total", titulo="Total por pagar", valor=_dop(total_por_pagar(pend)), pie=f"{len(pend)} {uno(len(pend))}", color="marino",
              doble=True, fijo=True),
-    ])
-    if tocado in ("vencidas", "por_vencer", "pagadas"):
-        # el selector Estatus ya se dibujó en esta pasada: el cambio se aplica al empezar la siguiente
-        st.session_state["ep_ir"] = ("Pendiente", "") if tocado in (vence, "pagadas" if estatus == "Pagado" else None) \
-            else ("Pagado", "") if tocado == "pagadas" else ("Pendiente", tocado)
-        tb.recargar()
+    ], _tocar)
 
 
 def _limpiar_filtros():
@@ -511,8 +514,6 @@ def panel_entrega_provisional(es_admin: bool, token: str = ""):
         if _hay(d):
             conteo[_clave_mes(d)] += 1
     opciones_mes = ["Todos"] + claves
-    if st.session_state.get("ep_ir"):
-        st.session_state["ep_estatus"], st.session_state["ep_vence"] = st.session_state.pop("ep_ir")
     restaurar_filtro("ep_estatus", list(_ESTATUS), _ESTATUS_INICIAL)
     with st.container(key="tbflt_ep", horizontal=True):
         estatus = st.selectbox("Estatus", _ESTATUS, key="ep_estatus")

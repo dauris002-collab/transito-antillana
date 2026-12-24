@@ -75,7 +75,6 @@ LOGIN_CSS = (
     ".lg-asoc { display:flex; align-items:center; justify-content:center; gap:12px 22px; flex-wrap:wrap; }"
     ".lg-vs { width:1px; height:28px; background:#D1D5DB; }"
     ".lg-alt { font-weight:700; color:#1F2430; }"
-    ".lg-linea { width:48px; height:3px; border-radius:2px; background:#D80C27; }"
     ".lg-hr { height:1px; background:#E3E6EB; margin:1.6rem 0 1.2rem 0; }"
     f".lg-acceso {{ display:flex; align-items:center; gap:8px; font-family:{_FUENTE};"
     " font-weight:600; font-size:1rem; letter-spacing:0.14em; text-transform:uppercase;"

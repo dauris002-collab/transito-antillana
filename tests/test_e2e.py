@@ -1773,3 +1773,58 @@ def test_filtrar_con_la_pantalla_abierta_usa_la_lectura_vigente(libros, vista):
     assert not at.exception, [e.value for e in at.exception]
     buscado = "Vietnam" if vista == "analitica" else "RECIEN"
     assert any(buscado in m.value for m in at.markdown), f"{vista}: sigue con la lectura vieja"
+
+
+def test_la_paginacion_es_la_misma_en_todas_las_tablas(libros, monkeypatch):
+    """Tránsito decía «Ver los N restantes», el Histórico «Mostrar más (N restantes)» y Pagos «Mostrar 20 más»."""
+    import ui_componentes as ui
+    monkeypatch.setattr(ui, "TOPE_LISTA", 3)
+    at = abrir_app("2222")
+    total = int(next(str(b.label).split("(")[1][:-1] for b in at.button if str(b.label).startswith("Mostrar todos (")))
+    assert total > 3 and any(f"Mostrando 3 de {total}" in c.value for c in at.caption)
+    boton(at, "Mostrar 3 más").click()
+    at.run()
+    assert any(f"Mostrando 6 de {total}" in c.value for c in at.caption)
+    boton(at, "Mostrar todos").click()
+    at.run()
+    assert not [c for c in at.caption if "Mostrando" in c.value]
+    boton(at, "Mostrar menos").click()
+    at.run()
+    assert any(f"Mostrando 3 de {total}" in c.value for c in at.caption)
+    boton(at, "Mostrar todos").click()
+    at.run()
+    at.text_input(key="busca_Todos").set_value("a").run()          # otro filtro: otra vez la primera página
+    assert not [b for b in at.button if b.label == "Mostrar menos"]
+    sin_errores(at)
+
+
+def test_tocar_un_contenedor_es_una_sola_pasada(libros, monkeypatch):
+    """Cada toque dibujaba la pantalla dos veces: una para enterarse y otra para aplicar el filtro."""
+    import pagos
+    at = abrir_app("2222", "Estatus de Pago")
+    veces, original = [], pagos.mostrar_dashboard_pagos
+    monkeypatch.setattr(pagos, "mostrar_dashboard_pagos", lambda *a, **k: (veces.append(1), original(*a, **k)))
+    next(b for b in at.button if str(b.key).startswith("tbkpagos_verde")).click()
+    at.run()
+    assert len(veces) == 1 and at.session_state["pago_filtro_estado"] == "cerrados"
+    next(b for b in at.button if str(b.key).startswith("tbkpagos_verde")).click()
+    at.run()
+    assert at.session_state["pago_filtro_estado"] == "abiertos", "tocar el activo lo quita"
+
+
+@pytest.mark.parametrize("libro,seccion,buscado", [("TALLER", "Repuesto y Taller", "Cummins Inc"),
+                                                   ("ORDENES", "Órdenes de compra", "4300000455")])
+def test_taller_y_ordenes_tambien_conservan_su_ultima_lectura(libros, libro, seccion, buscado):
+    import streamlit as st
+    from fake_gspread import api_error
+    at = abrir_app("1111", "Estatus de Pago" if libro == "TALLER" else seccion, ordenes=libro == "ORDENES")
+    assert any(buscado in m.value for m in at.markdown)
+
+    def caido(*a, **k):
+        raise api_error(503)
+    getattr(libros, libro).values_get = getattr(libros, libro).values_batch_get = caido
+    st.cache_data.clear()
+    at.run()
+    sin_errores(at)
+    assert any(buscado in m.value for m in at.markdown), "sigue viéndose lo último que se leyó"
+    assert any("Lo que ves es de las" in e.value for e in at.error)

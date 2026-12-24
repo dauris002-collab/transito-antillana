@@ -109,8 +109,6 @@ res["enriquecer_pagos"] = seguro(lambda: enr_p)
 res["resumen_pagos"] = seguro(logica.resumen_pagos, enr_p[enr_p["TieneMontos"]])
 res["llegadas_desfasadas"] = seguro(logica.llegadas_desfasadas, todo["pagos"], todo["activos"], todo["historico"])
 res["pagos_sin_empresa"] = seguro(logica.pagos_sin_empresa, todo["pagos"], todo["activos"], todo["historico"])
-res["resumen_atraso_puerto"] = seguro(lambda: logica.resumen_atraso_puerto(logica.enriquecer(todo["activos"])))
-res["contar_por_mes"] = seguro(logica.contar_activos_por_mes_eta, todo["activos"])
 
 # ---- 3. Escrituras: mismo guion, se compara cómo queda el Sheet --------------
 SELLO = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")

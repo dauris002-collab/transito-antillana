@@ -243,7 +243,6 @@ def test_pestanas_de_origen_en_orden_y_todas_se_dibujan_en_una_pasada(libros):
 
 
 def test_sin_taller_solo_dos_pestanas(libros, monkeypatch):
-    import sheets_io
     at = abrir_app("1111")
     at.secrets["TALLER_SHEET_ID"] = ""
     ir(at, "Estatus de Pago")
@@ -263,20 +262,6 @@ def test_fechas_en_cualquier_forma_se_leen_igual(libros):
     out, avisos = ep.enriquecer_ep(df, HOY())
     assert set(out["Limite"]) == {objetivo} and set(out["Llegada"]) == {objetivo}, out[["Limite", "Llegada"]]
     assert not [a for a in avisos if "no válida" in a], avisos
-
-
-def test_admin_quita_la_validacion_de_fechas_una_vez_y_el_viewer_no(libros):
-    _datos(libros)
-    peticiones = []
-    original = libros.LIBRO.batch_update
-    libros.LIBRO.batch_update = lambda body, *a, **k: (peticiones.append(body), original(body, *a, **k))[1]
-    _ir("1111")
-    quitadas = [r for b in peticiones for r in b.get("requests", []) if "setDataValidation" in r
-                and "rule" not in r["setDataValidation"]]
-    assert len(quitadas) == 3, quitadas
-    peticiones.clear()
-    _ir("2222")
-    assert not peticiones, "el viewer nunca escribe"
 
 
 def test_en_pantalla_dice_fecha_de_vencimiento_y_el_sheet_acepta_ese_encabezado(libros):

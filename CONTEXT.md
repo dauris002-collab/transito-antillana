@@ -7,7 +7,7 @@ Repo PÚBLICO: aquí no van credenciales, PINs, correos de cuentas de servicio n
 
 ## Qué es
 
-App Streamlit (v6.9 [L]) sobre un Google Sheet vía gspread. Secciones: Tránsito (clave interna "Dashboard"; rótulo desde v5.57), Analítica (solo lectura), Histórico, Estatus de Pago y, solo para admin, Agregar, Editar, Carga masiva y Herramientas.
+App Streamlit (v7.0 [L]) sobre un Google Sheet vía gspread. Secciones: Tránsito (clave interna "Dashboard"; rótulo desde v5.57), Analítica (solo lectura), Histórico, Estatus de Pago y, solo para admin, Agregar, Editar, Carga masiva y Herramientas.
 Despliegue: Streamlit Community Cloud, gratis, rama `main` [D]. No hay README.
 - OJO (17 nov 2026): al subir a `main`, Community Cloud recarga los módulos cambiados en caliente y puede quedarse con la versión VIEJA de `sheets_io.py` en memoria. Si un módulo nuevo importa nombres nuevos de `sheets_io`, la app cae con ImportError hasta reiniciarla: después de un push así, Reboot desde share.streamlit.io (pasó con la v5.15, ~4 min caída).
 
@@ -17,7 +17,7 @@ Despliegue: Streamlit Community Cloud, gratis, rama `main` [D]. No hay README.
 calentador.py    hilo que mantiene calientes las lecturas (v5.43); lo arranca app.py.
 sheets_io.py     constantes de columnas/pestañas, acceso a Sheets, caché, reintentos, bitácora. No importa módulos propios.
   ← logica.py        reglas de negocio puras, sin Streamlit.
-  ← ui_tablero.py    piezas visuales de todas las pantallas de consulta (v6.0 y v6.2, DECISIONS #70 y #72): contenedores, tabla con filas que se abren, curvas, barras. Solo HTML/CSS y widgets; no importa nada de la app.
+  ← ui_tablero.py    piezas visuales de todas las pantallas (v6.0, v6.2 y v7.0, DECISIONS #70, #72 y #80): contenedores, tabla con filas que se abren, pie de tabla (páginas y descarga), «Datos por revisar», curvas, barras. Solo HTML/CSS y widgets; no importa nada de la app.
   ← trazabilidad.py  ruta de pasos (Llegada → … → Liquidado) y liquidación manual (v5.45); lo usan ui_componentes, vistas_admin y pagos.
   ← ui_componentes.py  CSS global, Tránsito y Puerto/Aeropuerto.
   ← ui_historico.py   filas del Histórico y de su lista Liquidación, y el cotejo.
@@ -58,14 +58,15 @@ El código de la vista (`declaraciones.py` y la lectura en `sheets_io.py`) se bo
 - Carga desde el PDF de SAP (22 dic 2026, DECISIONS): `carga_pdf.py` + `ordenes.leer_pdfs`; requiere `pdfplumber`.
 - Flujo de repuesto (22 dic 2026, DECISIONS): `flujo_repuesto.py` arma los diez pasos; del BL en adelante lee Cargas (o la pestaña `Embarques` del Sheet de órdenes si el BL no está).
 - Sheet aparte, la cuenta de servicio como EDITOR. Pestañas: `Órdenes` (llave: Orden de Compras), una pestaña POR RESPONSABLE (llave: Orden de Compras + Posición; sus nombres salen de `Listas → RESPONSABLE`) y, si existe, el `Desglose` heredado; `Instrucciones` y `Listas` no se leen como líneas. Columnas y alias en `ordenes.COLUMNAS_O` / `COLUMNAS_D` (desde el 22 dic 2026 el Sheet real tiene un solo «ESTATUS» y no lleva FECHA DE SOLICITUD, Solicitante, No. Parte ni PUERTO; el código las tolera).
-- Módulo `ordenes.py` (lectura con caché 120 s y `token` = hora de la lectura principal; fallos aislados). Escritura con candado, relectura en vivo, RAW por posición de encabezado, bitácora en el `Log` principal. Nunca borra celdas.
+- Módulo `ordenes.py` (lectura con caché 120 s y el mismo `token` de Entrega Provisional; fallos aislados). Escritura con candado, relectura en vivo, RAW por posición de encabezado, bitácora en el `Log` principal. Nunca borra celdas.
 - Apps Script `apps_script/ordenes_onedit.gs` (activador instalable «Al editar»): sella FECHA ACTUALIZACIÓN y ACTUALIZADO POR de lo editado a mano en cualquier pestaña de responsable o en Órdenes. La zona horaria del Sheet debe ser Santo Domingo.
 - Alta: crear el Sheet desde `Seguimiento_Ordenes_Compra_v3.xlsx` (Archivo → Importar; el v2 con `Desglose` sigue leyéndose), compartirlo con la cuenta de servicio como Editor, agregar el secret `ORDENES_SHEET_ID`, agregar PINs con `rol = "compras"` y reiniciar la app.
 
 ## Lectura y escritura [L]
 
-- Lectura: UNA llamada `values_batch_get` trae todas las pestañas (`A1:AZ20000`), con caché de 45 s (`CACHE_TTL`). Un error de lectura no se cachea. Tope de 20.000 filas por pestaña, con aviso.
+- Lectura: UNA llamada `values_batch_get` trae todas las pestañas (`A1:AZ20000`), con caché de 45 s (`CACHE_TTL`). Un error de lectura no se cachea: se muestra la última lectura buena con su hora (`con_respaldo`, v7.0), también en Taller, Entrega Provisional y Órdenes. Sin ninguna lectura previa (`datos["vacia"]`) solo sale el error, nunca «no hay datos». Tope de 20.000 filas por pestaña, con aviso.
 - Lectura caliente (v5.43, DECISIONS #48): esa caché y las de Taller, Entrega Provisional y Órdenes usan `refresh_mode="background"` (vencida se entrega y se relee aparte; tras 2×ttl se espera). `calentador.py` las toca cada 20 s desde un hilo del servidor. Llave de Entrega Provisional y Órdenes: `datos["token"]`, que sube solo con `invalidar_caches`. Tras subir a `main`, Reboot (el hilo viejo se detiene solo, pero el OJO del 17 nov sigue valiendo).
+- Cálculos en memoria (v7.0, DECISIONS #80): se guardan por contenido y por día (`TTL_CALCULO`), no por 45 s. Las órdenes se arman una vez por lectura (`ordenes._armado`) y se comparten entre sesiones: nadie debe modificar lo que devuelve.
 - Reintentos ante 429/500/502/503: hasta 5 intentos con esperas de 2, 4, 8 y 16 s.
 - Escrituras (v5.63, DECISIONS #69): un borrado o un alta NO se repite a ciegas ante 500/502/503 o corte de red, porque Google puede haberlo aplicado; antes de repetir se mira la hoja (`_borrar_fila_bl`, `_agregar_filas`). Un candado por servidor (`_escritura`) evita que dos guardados se crucen y `_sin_repetir` ignora el doble clic. Tope de espera por llamada: `ESPERA_GOOGLE` (10 s para conectar, 30 s para responder).
 - Tras guardar solo se releen las pestañas escritas; el resto sale de la última lectura (hasta 90 s de edad). `↻ Actualizar` relee el libro entero. Taller, Entrega Provisional y Órdenes no se releen al guardar en el libro principal: se renuevan con el calentador o con `↻ Actualizar`.
@@ -91,7 +92,7 @@ El código de la vista (`declaraciones.py` y la lectura en `sheets_io.py`) se bo
 - Aduanas / Adicionales (v6.8, DECISIONS #78): Aduanas = concepto `ADUANAS`; Adicionales = los otros 12, por moneda. Juntos dan «Total por pagar» y el total del plan.
 - `Prioridad` 1-4; vacío queda debajo de todos, no equivale a 4.
 - Trazabilidad (v5.45, DECISIONS #51): vista Puerto/Aeropuerto e Histórico → Liquidación. «Liquidado» es manual; no se deduce de pagos ni de almacén.
-- Fragmentos (v5.47, DECISIONS #53): las vistas con filtros de Pagos e Histórico recargan solo su parte. Una escritura nueva ahí debe terminar en `st.rerun()` (app completa), o las demás vistas quedan con datos viejos.
+- Fragmentos (v5.47, DECISIONS #53 y #80): Tránsito, Puerto, Pagos, Histórico, Analítica y cada pestaña de Órdenes recargan solo su parte. Streamlit les repite los datos de cuando se abrió la pantalla: un fragmento nuevo debe empezar por `ui_componentes.lectura_vigente`. Una escritura nueva ahí debe terminar en `st.rerun()` (app completa), o las demás vistas quedan con datos viejos.
 
 ## Pruebas (v5.11–v5.12, nov 2026) — cómo correrlas: VERIFICAR.md
 
@@ -99,7 +100,7 @@ Todo corre sin red y sin credenciales, contra un Google Sheet falso en memoria (
 - `tests/test_e2e.py` — punta a punta: levanta la app completa (`app.py`) y recorre login por rol, cada sección, alta → llegada → declaración → almacén → reversa, correcciones, editar, eliminar, carga masiva, Pagos, Repuesto y Taller, fallos de Google (403/429/503) y 12 Sheets con datos sucios al azar.
 - `tests/test_propiedades.py` — propiedades con entradas generadas (Hypothesis): fechas, montos, estado, orden del flujo, pagos y escrituras (una acción solo toca su fila; reintentar no duplica).
 - `tests/test_diferencial.py` — las mismas entradas por la rama base y por la versión en trabajo; toda diferencia debe estar declarada en `CAMBIOS_ESPERADOS`.
-- `tests/test_trazabilidad.py` — tarjeta de trazabilidad, liquidación (marcar, quitar, archivar, revertir) y tiempo promedio de Entrega Provisional.
+- `tests/test_trazabilidad.py` — ruta de pasos, liquidación (marcar, quitar, archivar, revertir) y tiempo promedio de Entrega Provisional.
 - `tests/navegador.py` (opcional) — servidor Streamlit real + Chrome sin ventana, con capturas de escritorio y celular.
 - SIN pruebas, porque no se pueden hacer desde aquí: el Google Sheet real (permisos, cuotas, formatos y fórmulas reales), Apps Script, los secrets y el despliegue en Streamlit Cloud.
 
@@ -109,13 +110,6 @@ Verificado en la cuenta dueña del Sheet el 6 dic 2026 (solo lectura): «Mis act
 
 - `apps_script/respaldo.gs` (DECISIONS #49): copia diaria del Sheet a la carpeta «Respaldos Tránsito Antillana» de Drive, conserva 14, correo si falla. **INSTALADO el 6 dic 2026 (22:17 RD)** como archivo `respaldo.gs` del proyecto «Limpieza tránsito» y verificado: primera ejecución real OK (copia en la carpeta de Drive) y «Mis activadores» muestra 1 activador por tiempo para `resp_ahora`. Estar en el repo NO garantiza que siga corriendo: revisar con `resp_estado()` (último respaldo bueno, activador, copias). [?] Aún no se ha visto una corrida automática de madrugada ni el correo de fallo.
 - `apps_script/ordenes_onedit.gs`: CONTEXT dice que su activador «Al editar» está instalado, pero el 6 dic 2026 ese script no aparecía ni como proyecto ni como activador en la cuenta dueña. [?] Confirmar dónde está instalado, o si falta.
-
-## Comentarios del código que NO hay que creer (desactualizados) [L]
-
-- `sheets_io.py`, `COL_EMPRESA`: dice que la sincronización marca "Antillana Comercial". Falso: `sincronizar_pagos_con_transito` deja Empresa en blanco a propósito.
-- `sheets_io.py`, `COL_ESTADO_PAGO`: dice que Pagado no se deriva de la fecha de pago. Falso: ver la regla de arriba.
-- `_cargar_todo_remoto`: dice "5 pestañas de categoría"; son 9.
-- Docstring inicial de `sheets_io.py`: redacción confusa sobre quién importa a quién. La regla real es la del diagrama de capas.
 
 ## Riesgos conocidos (no son bugs) [D]
 

@@ -9,7 +9,6 @@ import streamlit as st
 import calentador
 import entrega_provisional
 import ordenes
-import pagos
 import sheets_io as sio
 from conftest import abrir_app, ir, sin_errores
 
@@ -88,11 +87,6 @@ def test_el_token_cambia_solo_al_guardar_o_actualizar(sheets_falsos):
     assert sio.cargar_todo()["token"] == t0
     sio.invalidar_caches()                              # lo que hacen guardar y ↻ Actualizar
     assert sio.cargar_todo()["token"] != t0
-
-
-def test_pagos_y_ordenes_usan_el_token_y_no_la_hora():
-    assert pagos._token_lectura({"token": "g3", "hora": "12:00"}) == "g3"
-    assert pagos._token_lectura({"hora": "12:00"}) == "12:00"    # sheets_io viejo en memoria tras un push
 
 
 def test_en_pruebas_no_arranca_ningun_hilo():

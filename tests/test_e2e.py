@@ -589,7 +589,7 @@ def test_quitar_abonos_editar_y_vaciar_respetan_el_abonado(libros):
     assert t.real(3, 14) == "" and t.real(3, 9) == 90000
 
     t.celdas[(3, 14)] = 10.0
-    sio.invalidar_taller()                       # editado fuera de la app: releer
+    sio.invalidar_caches()                       # editado fuera de la app: ↻ Actualizar
     at = _ir_taller("1111")
     v = _v(at)
     at.selectbox(key=f"taller_sel_{v}").set_value(3).run()
@@ -1731,9 +1731,7 @@ def test_filtrar_con_la_pantalla_abierta_usa_la_lectura_vigente(libros, vista):
     from streamlit.testing.v1 import AppTest
 
     def guion():
-        import sys
         import streamlit as st
-        import pandas as pd
         import estado_prueba
         import sheets_io as sio
         sio.get_spreadsheet = lambda: estado_prueba.LIBRO

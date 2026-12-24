@@ -599,3 +599,17 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 79. **v6.9 (23 dic 2026): Aduanas y Adicionales alineados y con más color (ajusta #78).** Pedido de Dauris sobre una captura.
 - Los dos rótulos empiezan en la misma vertical y los montos en otra; el bloque sigue arriba a la derecha (en 1200 px o menos, centrado como bloque debajo del título). Rótulos en negrita oscura y montos en azul más intenso. Solo CSS: no cambia el texto ni la suma.
 - Usa `subgrid`; un navegador que no lo tenga muestra los dos renglones alineados a la izquierda, sin la columna de montos.
+
+80. **v7.0 (23 dic 2026): revisión completa: estabilidad, rendimiento, limpieza y un solo diseño.** Pedido de Dauris («mejora el rendimiento, corrige bugs, borra el código muerto, que todo tenga la misma lógica en diseño»). Sin funciones nuevas ni cambios en el Sheet, los permisos o las reglas de negocio.
+- **Datos al día al filtrar (cierra el «costo aceptado» de #53):** Puerto, Pagos, Histórico, Liquidación y Analítica reusaban los datos de cuando se abrió la pantalla mientras solo se tocaran filtros. Ahora toman la lectura vigente (`lectura_vigente`), como ya hacía Tránsito.
+- **Google caído:** antes todas las secciones salían vacías y diciendo que no había datos. Ahora se ve la última lectura buena con el aviso y su hora. Con esa lectura vieja la app no escribe nada por su cuenta (sincronizar Pagos, igualar Llegada); lo que guarda una persona sigue comprobándose en vivo contra la fila.
+- **Pagos:** «Corregir» el extra o la fecha saludable parte de la fecha registrada, no de la de hoy (cambiar solo el extra le movía la fecha al pago). «Fecha saludable» se lee como las demás (26 dic 2026).
+- **BL:** alta, edición y carga masiva comparan sin distinguir mayúsculas ni espacios, igual que Pagos. «abc-1» y «ABC-1» ya no entran como dos embarques.
+- **País:** el Histórico y «Recibidas» lo escriben igual que Tránsito (USA = Estados Unidos). El Sheet no se toca.
+- **Excel de Tránsito:** trae la Empresa y ya no una columna interna (`MesETA`), que tampoco sale en la ficha.
+- **Herramientas** abre aunque no haya embarques activos. **Rol compras:** nunca ve Pagos, tampoco si falta `ORDENES_SHEET_ID`.
+- **Rendimiento:** cada pestaña de Órdenes es un fragmento y las órdenes se arman una vez por lectura; los cálculos derivados no se repiten cada 45 s si el Sheet no cambió; tocar un contenedor cuesta una pasada y no dos; los Excel, CSV y plantillas se arman al descargarlos; Streamlit no manda estadísticas de uso.
+- **Diseño, igual en todas las pantallas:** encabezado con los tres logos también en Agregar, Editar, Carga masiva y Herramientas, con el formulario centrado (66rem); un solo azul (`#1C69BE`) y los avisos con los colores de las tablas (`config.toml`); debajo de cada tabla `tb.pie_de_tabla` («Mostrar N más», «Mostrar todos (N)» o «Mostrar menos», y la descarga), que reemplaza a «Ver los N restantes» y a «Mostrar más (N restantes)»; el Histórico pasa de 25 a 20 filas por página; los avisos de datos de Pagos van al pie en «Datos por revisar en el Sheet (N)», solo para el administrador; cargador de archivos en español; sin emojis en botones.
+- **No se borró a propósito:** `plotly` en `requirements.txt` (#70) y `scripts/generar_historico_plataforma.py` (#40).
+- **Al publicar:** Reboot en Community Cloud (nombres nuevos en `sheets_io` y cambios en `config.toml`).
+- **Sin verificar:** Community Cloud y el Sheet real.

@@ -1,6 +1,6 @@
 """Órdenes de compra (piloto): reglas puras, lectura, carga masiva, edición y la sección completa."""
 import io
-from datetime import date, timedelta
+from datetime import date
 
 import pandas as pd
 import pytest
@@ -66,15 +66,15 @@ def test_normalizar_estatus():
     assert oc.normalizar_estatus_orden("zzz")[1] is False
 
 
-def test_estatus_derivado():
-    f = oc.estatus_derivado
-    assert f([], 0) == "Sin líneas" and f([], 3) == "Por cerrar"
-    assert f(["COLOCADA", "BACKORDER"], 2) == "Backorder"
-    assert f(["COLOCADA", "COLOCADA"], 2) == "Colocada"
-    assert f(["COLOCADA", "DESPACHADO"], 2) == "Despacho parcial"
-    assert f(["CONFIRMADA", "COLOCADA"], 2) == "En camino"
-    assert f(["DESPACHADO"], 1, parcial=True) == "Despachado parcial"
-    assert f(["SIN ESTATUS"], 1) == "Sin estatus"
+def test_estatus_de_la_orden_segun_sus_tramos():
+    f = oc.derivado_flujo                                # [(paso, estatus de la línea, es el saldo)]
+    assert f([(0, "COLOCADA", False), (0, "BACKORDER", False)]) == "Backorder"
+    assert f([(0, "COLOCADA", False), (0, "", False)]) == "Colocada"
+    assert f([(0, "CONFIRMADA", False), (0, "COLOCADA", False)]) == "Confirmada parcial"
+    assert f([(0, "CONFIRMADA", False)]) == "Confirmada"
+    assert f([(0, "COLOCADA", False), (1, "DESPACHADO", False)]) == "Despacho parcial"
+    assert f([(1, "DESPACHADO", False)]) == "Salió de fábrica"
+    assert f([(1, "DESPACHADO", False), (3, "EN TRÁNSITO", False)]) == "En camino"
 
 
 def test_fechas_ambiguas_como_texto_se_detectan_y_las_reales_no():
@@ -648,22 +648,10 @@ def test_no_parte_ni_solicitante_se_dibujan_pero_se_pueden_buscar(ses2):
     assert oc._norm("P-141132") in o.loc["4100003641", "Haystack"], "la búsqueda de la Vista general encuentra el No. Parte"
 
 
-def test_el_encabezado_ya_no_muestra_la_hora_de_lectura():
+def test_el_encabezado_ya_no_muestra_la_hora_de_lectura(libros):
     # v5.39: se quitó la línea «Sheet de órdenes … leído a las …» (pedido de Dauris).
-    import datetime as _dt
-    h = _dt.datetime(2026, 11, 25, 21, 40)
-    antes = oc._encabezado.__code__
-    out = []
-    import streamlit as st
-    orig = st.markdown
-    try:
-        st.markdown = lambda t, **k: out.append(t)
-        oc._encabezado(h, "Seguimiento_Ordenes_Compra_v3")
-        oc._encabezado(h)
-    finally:
-        st.markdown = orig
-    assert all("leído a las" not in t and "eh-sello" not in t for t in out)
-    assert oc.NOMBRE_SECCION in out[0]
+    md = _md(_seccion())
+    assert "leído a las" not in md and f'eh-titulo">{oc.NOMBRE_SECCION}' in md
 
 
 def _poner_coment(ses2, hoja, fila, texto):

@@ -1008,7 +1008,8 @@ def _recibidas_filtrables(historico: pd.DataFrame, hoy=None) -> pd.DataFrame:
         "Categoria_Origen": texto("Categoria_Origen"), COL_PAIS: texto(COL_PAIS), "F_Llegada": pd.Series(llegadas, index=df.index, dtype=object),
         "MesETA": [_clave_mes_eta(f) for f in llegadas],
         "EmpresaTransito": [empresa_de_embarque(c, f.get(COL_EMPRESA_EMBARQUE, "")) for c, f in zip(texto("Categoria_Origen"), registros)],
-        "Buscar": [_norm(" ".join(str(f.get(c, "") or "") for c in campos)) for f in registros],
+        # Con tipo: a principio de mes no hay nada recibido, y buscar sobre una columna vacía sin tipo da error.
+        "Buscar": pd.Series([_norm(" ".join(str(f.get(c, "") or "") for c in campos)) for f in registros], index=df.index, dtype=object),
     })
 
 

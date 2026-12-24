@@ -1,6 +1,6 @@
 """Órdenes de compra (piloto): reglas puras, lectura, carga masiva, edición y la sección completa."""
 import io
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
 import pytest
@@ -105,6 +105,11 @@ def _fila_orden(ses, doc):
     return oc._html_orden(d["ordenes"][d["ordenes"].Doc == doc].iloc[0], d["lineas"][d["lineas"].Doc == doc])
 
 
+def _fecha(dias: int) -> str:
+    """Como sale en pantalla el día de hoy + `dias`: el libro de prueba tiene fechas relativas a hoy."""
+    return sio.formato_eta(HOY() + timedelta(days=dias))
+
+
 def _etapas(h):
     """[(etapa, texto, estado)] del recorrido grande de una orden."""
     import re
@@ -114,7 +119,7 @@ def _etapas(h):
 
 def test_recorrido_de_la_orden_dice_cuantas_lineas_hay_en_cada_etapa(ses):
     h = _detalle(ses, "4300000448")   # 1 COLOCADA, 1 DESPACHADO con embarque (DHL), 1 COMPLETO cerrada
-    assert [e for e in _etapas(h) if e[1]] == [("Colocada", "25 nov 2026", "ok"), ("Embarcada", "1 línea", "med"),
+    assert [e for e in _etapas(h) if e[1]] == [("Colocada", _fecha(-28), "ok"), ("Embarcada", "1 línea", "med"),
                                               ("Almacén", "1 línea", "med")]
     assert _etapas(h)[1] == ("Salió de fábrica", "", "med"), "una ya salió y la otra no: verde a medias"
     assert "Colocación</small>" not in h, "la fecha ya está en la ruta"
@@ -126,7 +131,7 @@ def test_recorrido_de_la_orden_dice_cuantas_lineas_hay_en_cada_etapa(ses):
 def test_recorrido_avisa_el_backorder_y_el_eta_que_falta(ses):
     h = _detalle(ses, "4300000455")   # BACKORDER (2 de 5 enviadas) + DESPACHADO A INTRANS sin fechas
     e = _etapas(h)
-    assert e[0][1:] == ("05 dic 2026", "ok"), "colocada, con su fecha"
+    assert e[0][1:] == (_fecha(-18), "ok"), "colocada, con su fecha"
     assert e[1] == ("Salió de fábrica", "2 líneas, 1 en backorder", "amb"), "lo que el proveedor debe no ha salido"
     assert "ETA</small>sin fecha" in h, "algo ya despachado y sin ETA se dice"
 

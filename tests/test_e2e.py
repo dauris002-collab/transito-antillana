@@ -1843,3 +1843,13 @@ def test_con_google_caido_no_se_espera_en_cada_clic(libros):
     sio._cargar_todo_remoto()                  # lo que hace el calentador cuando Google vuelve
     at.run()
     assert not at.error, "al volver Google, el aviso se quita solo"
+
+
+def test_buscar_en_transito_sin_nada_recibido_este_mes(libros):
+    """Del día 1 de cada mes hasta la primera recepción, escribir en «Buscar» tumbaba la pantalla de Tránsito."""
+    r = libros.LIBRO.hoja("Recibido (Mes)")
+    r.celdas = {k: v for k, v in r.celdas.items() if k[0] == 1}
+    at = abrir_app("2222")
+    at.text_input(key="busca_Todos").set_value("yale").run()
+    sin_errores(at)
+    assert any("Yale" in m.value for m in at.markdown)

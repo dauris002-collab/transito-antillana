@@ -204,8 +204,8 @@ button[kind="primary"]:hover, button[kind="primaryFormSubmit"]:hover {{ backgrou
 /* Un formulario no se estira a todo el ancho: se lee mejor y es lo que ya hacen los de las filas (v7.0) */
 .st-key-tbadm {{ max-width:66rem; margin-left:auto; margin-right:auto; }}
 /* Streamlit trae el cargador de archivos en inglés */
-[data-testid="stFileUploaderDropzone"] {{ justify-content:center; align-items:center; }}
-[data-testid="stFileUploaderDropzoneInstructions"] {{ flex:0 0 auto !important; width:auto !important; margin:0 !important; }}
+[data-testid="stFileUploaderDropzone"] {{ justify-content:center !important; align-items:center !important; }}
+[data-testid="stFileUploaderDropzoneInstructions"] {{ flex:0 0 auto !important; width:auto !important; margin:0 !important; align-self:center !important; }}
 [data-testid="stFileUploaderDropzone"] button p, [data-testid="stFileUploaderDropzoneInstructions"] span {{ font-size:0 !important; }}
 [data-testid="stFileUploaderDropzone"] button p::before {{ content:"Elegir archivo"; font-size:1rem; }}
 [data-testid="stFileUploaderDropzoneInstructions"] span::before {{ content:"o suéltalo aquí, hasta 10 MB"; font-size:.94rem; }}

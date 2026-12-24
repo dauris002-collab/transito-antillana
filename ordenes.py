@@ -59,7 +59,7 @@ from sheets_io import (
     EMPRESA_ANTILLANA, EMPRESA_MOTOR_IBERICO, EMPRESA_TECNICARIBE, EPOCH_SHEETS, MESES_ES_CORTO, _codigo_api, _con_reintento,
     _norm, _norm_encabezado, a_numero, ahora_rd, hoy_rd, parsear_fecha,
 )
-from ui_encabezado import avisar_tras_recarga, encabezado_html, recordar_filtro, restaurar_filtro
+from ui_encabezado import avisar_lectura, avisar_tras_recarga, encabezado_html, recordar_filtro, restaurar_filtro
 import carga_pdf as cp
 import trazabilidad as tz
 import flujo_repuesto as fr
@@ -463,22 +463,27 @@ def _leer_remoto(token: str = "") -> dict:
     escritura o ↻ Actualizar; así esas acciones
     también recargan esta vista). No atrapa errores: un fallo no queda cacheado."""
     ss = get_spreadsheet_ordenes()
-    return {**_leer_valores(ss), "hora": ahora_rd(), "libro": str(getattr(ss, "title", "") or "")}
+    return sio.recordar_lectura("ordenes", {**_leer_valores(ss), "hora": ahora_rd()})
 
 
 def cargar(token: str = "") -> dict:
-    """Lectura cacheada. El fracaso nunca sube como excepción: vuelve en 'error'."""
-    try:
-        r = _leer_remoto(str(token or ""))
-    except Exception as e:  # noqa: BLE001 - la UI muestra el mensaje; nunca un traceback
-        return {"error": _mensaje_error(e), "hora": ahora_rd(), "faltan": [], "o": [], "d": {}, "resp": {},
+    """Lectura cacheada. El fracaso nunca sube como excepción: vuelve en 'error', con la última lectura buena si
+    la hubo ('vacia' = no la hay)."""
+    def _leer():
+        try:
+            return _leer_remoto(str(token or ""))
+        except Exception as e:  # noqa: BLE001 - la UI muestra el mensaje; nunca un traceback
+            raise RuntimeError(_mensaje_error(e)) from e
+    r, error = sio.con_respaldo("ordenes", _leer)
+    if r is None:
+        return {"error": error, "vacia": True, "hora": ahora_rd(), "faltan": [], "o": [], "d": {}, "resp": {},
                 "sin_hoja": []}
     faltan = []
     if r["t_o"] is None:
         faltan.append(PESTANA_ORDENES)
     if not r["d"]:
         faltan.append("una pestaña por responsable (sus nombres salen de Listas → RESPONSABLE)")
-    return {**r, "error": None, "faltan": faltan}
+    return {**r, "error": error, "vacia": False, "faltan": faltan}
 
 
 def invalidar():
@@ -1346,13 +1351,8 @@ def _lineas_txt(n: int) -> str:
     return f"{n} línea" if n == 1 else f"{n} líneas"
 
 
-def _encabezado(hora, libro: str = "") -> None:
-    """`libro` = nombre del Sheet que la app está leyendo: si lo que se escribe en el Sheet no aparece, lo primero es
-    comprobar que este nombre es el del Sheet en el que se trabaja (el secret ORDENES_SHEET_ID decide cuál)."""
-    sello = f"Sheet de órdenes «{libro}» leído a las " if libro else "Sheet de órdenes leído a las "
-    sello += f"{hora.strftime('%I:%M %p').lstrip('0').lower()} (hora RD)"
-    st.markdown(encabezado_html(NOMBRE_SECCION, "transito", hoy_rd().year, sello),
-                unsafe_allow_html=True)
+def _encabezado(*_) -> None:
+    st.markdown(encabezado_html(NOMBRE_SECCION, "transito", hoy_rd().year), unsafe_allow_html=True)
 
 
 def _csv(df: pd.DataFrame) -> bytes:
@@ -1544,6 +1544,13 @@ def _html_orden(o, lineas: pd.DataFrame, abierta: bool = False) -> str:
         _detalle_orden(o, lineas), abierta)
 
 
+def _guardado(d: dict, llave: tuple, hacer) -> str:
+    """El HTML de una orden, armado una vez por lectura del Sheet (ver _armado) y no en cada clic."""
+    if llave not in d["html"]:
+        d["html"][llave] = hacer()
+    return d["html"][llave]
+
+
 def _por_doc(lineas: pd.DataFrame) -> dict:
     return {doc: g for doc, g in lineas.groupby("Doc", sort=False)} if len(lineas) else {}
 
@@ -1569,7 +1576,8 @@ def _contenedores(prefijo: str, v: pd.DataFrame) -> pd.DataFrame:
     return v[v[activo].astype(bool)] if activo else v
 
 
-def _vista_general(d: dict, usuario: str, rol: str) -> None:
+def _vista_general(estado: dict, usuario: str, rol: str) -> None:
+    d = estado["d"]
     o, l = d["ordenes"], d["lineas"]
     if o.empty:
         st.info("No hay órdenes abiertas. Se cargan en el Sheet de órdenes o con la carga masiva.")
@@ -1591,22 +1599,23 @@ def _vista_general(d: dict, usuario: str, rol: str) -> None:
         v = v[v["Haystack"].str.contains(_norm(q), regex=False)]
     v = _contenedores("oc_g", v)
     n = tb.filas_a_la_vista("oc_g", (q, r, p, e, em, st.session_state.get("oc_g_cont", "")))
-    por_doc, vacia = _por_doc(l), l.iloc[0:0]
+    vacia = l.iloc[0:0]
+    html = lambda x: _guardado(d, ("orden", x.Doc), lambda: _html_orden(x, d["por_doc"].get(x.Doc, vacia)))   # noqa: E731
     puede = rol in ROLES_ESCRITURA
     with st.container(key="tbl_oc_g", gap=None):
         cabeza = tb.encabezado_tabla("tb-gO", ["Orden", "Proveedor", ("Empresa", "tb-dq"), "Responsable", "Ruta", "Estatus", "ETA"])
         if v.empty:
             st.markdown(cabeza + '<div class="tb-vacio">Ninguna orden coincide con este filtro.</div>', unsafe_allow_html=True)
         elif not puede:
-            st.markdown(cabeza + "".join(_html_orden(x, por_doc.get(x.Doc, vacia)) for x in v.head(n).itertuples()), unsafe_allow_html=True)
+            st.markdown(cabeza + "".join(html(x) for x in v.head(n).itertuples()), unsafe_allow_html=True)
         else:
             st.markdown(cabeza, unsafe_allow_html=True)
             for x in v.head(n).itertuples():
-                with tb.fila_con_acciones(f"oc_{_slug(x.Doc)}", _html_orden(x, por_doc.get(x.Doc, vacia)), horizontal=False):
+                with tb.fila_con_acciones(f"oc_{_slug(x.Doc)}", html(x), horizontal=False):
                     _acciones_orden(d, x.Doc)
-    with st.container(key="tblnk_oc_g", horizontal=True):
-        tb.ver_mas("oc_g", len(v), n)
-        st.download_button("Descargar CSV", _csv(v.drop(columns=["Haystack"])), "ordenes_de_compra.csv", "text/csv", key="oc_g_csv")
+    tb.pie_de_tabla("oc_g", len(v), n, descarga=dict(
+        label="Descargar CSV", data=lambda: _csv(v.drop(columns=["Haystack"])), file_name="ordenes_de_compra.csv",
+        mime="text/csv", key="oc_g_csv"))
     if d["cerradas"]:
         with st.container(key="tbpie_oc_g"):
             st.caption(f"{d['cerradas']} orden completa o cancelada no se muestra." if d["cerradas"] == 1
@@ -1632,20 +1641,21 @@ def _slug(t: str) -> str:
     return re.sub(r"\W+", "_", str(t))
 
 
-def _html_responsable(nombre: str, sub: pd.DataFrame, por_doc: dict, vacia: pd.DataFrame) -> str:
+def _html_orden_de_lista(x, lineas: pd.DataFrame) -> str:
+    return (f'<details class="tb-so"><summary class="r"><span><b class="tb-n">{_esc(x.Doc)}</b></span>'
+            f'<span class="der">{_esc(x.Proveedor or "sin proveedor")}</span>'
+            f'<span class="{_estatus_orden(x)}">{_esc(x.Derivado)}</span><span class="der">{_actualizado(x.Dias, x.SinSello)}</span>'
+            f'<span class="tb-ch"></span></summary>{_lista_lineas(lineas)}{_comentarios(x)}</details>')
+
+
+def _html_responsable(nombre: str, sub: pd.DataFrame, d: dict, vacia: pd.DataFrame) -> str:
     """Un responsable como fila. Al abrirla, sus órdenes; cada una se abre a su vez con sus líneas."""
     k = kpis(sub)
     num = lambda n, clase="": f'<b class="tb-n {clase if n else "tb-gris"}">{n}</b>'   # noqa: E731
     ini = "".join(p[0] for p in nombre.split()[:2]).upper() or "?"
     quien = f'<span class="tb-av">{_esc(ini)}</span><b>{_esc(nombre)}</b>'
-    filas = []
-    for x in sub.itertuples():
-        ls = por_doc.get(x.Doc, vacia)
-        filas.append(
-            f'<details class="tb-so"><summary class="r"><span><b class="tb-n">{_esc(x.Doc)}</b></span>'
-            f'<span class="der">{_esc(x.Proveedor or "sin proveedor")}</span>'
-            f'<span class="{_estatus_orden(x)}">{_esc(x.Derivado)}</span><span class="der">{_actualizado(x.Dias, x.SinSello)}</span>'
-            f'<span class="tb-ch"></span></summary>{_lista_lineas(ls)}{_comentarios(x)}</details>')
+    filas = [_guardado(d, ("lista", x.Doc), lambda x=x: _html_orden_de_lista(x, d["por_doc"].get(x.Doc, vacia)))
+             for x in sub.itertuples()]
     lista = '<div class="tb-nota">Sin órdenes abiertas.</div>' if not filas else ('<div class="tb-li R"><div class="r cab"><span>Orden</span><span>Proveedor</span><span>Estatus</span>'
              '<span>Actualizado</span><span></span></div>' + "".join(filas) + "</div>")
     abiertas = _ordenes_txt(k["abiertas"])
@@ -1656,9 +1666,10 @@ def _html_responsable(nombre: str, sub: pd.DataFrame, por_doc: dict, vacia: pd.D
         f'<div class="tb-det">{lista}</div>')
 
 
-def _vista_responsable(d: dict, usuario: str, rol: str) -> None:
+def _vista_responsable(estado: dict, usuario: str, rol: str) -> None:
+    d = estado["d"]
     o, l = d["ordenes"], d["lineas"]
-    equipo = d.get("equipo", [])
+    equipo = d["equipo"]
     if o.empty and not equipo:
         st.info("No hay órdenes abiertas.")
         return
@@ -1673,18 +1684,17 @@ def _vista_responsable(d: dict, usuario: str, rol: str) -> None:
     resps = sorted(set(v["Responsable"]) | (set() if filtrado else set(equipo)), key=lambda x: (x == SIN_ASIGNAR, x))
     if rol == "compras" and usuario in resps:
         resps = [usuario] + [x for x in resps if x != usuario]
-    por_doc, vacia = _por_doc(l), l.iloc[0:0]
+    vacia = l.iloc[0:0]
     with st.container(key="tbl_oc_r", gap=None):
         st.markdown(tb.encabezado_tabla("tb-gA", ["Responsable", "Órdenes abiertas", "Sin despachar", "Backorder o parcial", "Sin actualizar"])
                     + ("" if resps else '<div class="tb-vacio">Ninguna orden coincide con este filtro.</div>'), unsafe_allow_html=True)
         for nombre in resps:
             sub = v[v["Responsable"] == nombre]
-            with tb.fila_con_acciones(f"ocr_{_slug(nombre)}", _html_responsable(nombre, sub, por_doc, vacia)):
+            with tb.fila_con_acciones(f"ocr_{_slug(nombre)}", _html_responsable(nombre, sub, d, vacia)):
                 if sub.empty:
                     continue
-                suyas = l[l["Doc"].isin(sub["Doc"])]
-                st.download_button("Descargar sus líneas", _csv(suyas.drop(columns=["Responsable", "Pasos", "Rango", "ETASheet"])), f"pendientes_{_slug(nombre)}.csv",
-                                   "text/csv", key=f"oc_r_csv_{_slug(nombre)}", type="tertiary")
+                st.download_button("Descargar sus líneas", lambda sub=sub: _csv(l[l["Doc"].isin(sub["Doc"])].drop(columns=["Responsable", "Pasos", "Rango", "ETASheet"])),
+                                   f"pendientes_{_slug(nombre)}.csv", "text/csv", key=f"oc_r_csv_{_slug(nombre)}", type="tertiary", on_click="ignore")
 
 
 def _columnas_desglose(v: pd.DataFrame, una_orden: bool) -> list:
@@ -1726,7 +1736,8 @@ def _html_linea(r, una_orden: bool = False, columnas: tuple = ("Despachada", "Pe
         f'<div class="tb-det">{tz.html_ruta_libre(r.Pasos)}{datos}{nota}<div style="height:.8rem"></div></div>')
 
 
-def _vista_desglose(d: dict, usuario: str, rol: str) -> None:
+def _vista_desglose(estado: dict, usuario: str, rol: str) -> None:
+    d = estado["d"]
     l = d["lineas"]
     if l.empty:
         st.info("No hay líneas abiertas en la pestaña Desglose.")
@@ -1749,9 +1760,7 @@ def _vista_desglose(d: dict, usuario: str, rol: str) -> None:
     if tr != "Todos":
         v = v[v["Transp"] == tr]
     if q.strip():
-        n = _norm(q)
-        v = v[v.apply(lambda x: n in _norm(" ".join(str(x[c]) for c in
-                                                    ("Doc", "Material", "MatAnt", "NParte", "Texto", "Cliente", "Solicitante", "Factura", "BL"))), axis=1)]
+        v = v[d["texto_lineas"].loc[v.index].str.contains(_norm(q), regex=False)]
     pend, docs = v["Pend"].fillna(0), v["Doc"].nunique()
     solo_pend = st.session_state.get("oc_d_cont", "") == "pendientes"
     tocado = tb.contenedores("oc_d", [
@@ -1773,9 +1782,9 @@ def _vista_desglose(d: dict, usuario: str, rol: str) -> None:
         st.markdown(tb.encabezado_tabla("tb-gD", [(c, "tb-dq") if c == "Material" else c for c in nombres])
                     + ("".join(_html_linea(x, una, nombres) for x in v.head(n).itertuples()) if len(v)
                        else '<div class="tb-vacio">Ninguna línea coincide con este filtro.</div>'), unsafe_allow_html=True)
-    with st.container(key="tblnk_oc_d", horizontal=True):
-        tb.ver_mas("oc_d", len(v), n)
-        st.download_button("Descargar CSV", _csv(v.drop(columns=["Responsable", "Proveedor", "Pasos", "Rango", "ETASheet"])), "desglose_ordenes.csv", "text/csv", key="oc_d_csv")
+    tb.pie_de_tabla("oc_d", len(v), n, descarga=dict(
+        label="Descargar CSV", data=lambda: _csv(v.drop(columns=["Responsable", "Proveedor", "Pasos", "Rango", "ETASheet"])),
+        file_name="desglose_ordenes.csv", mime="text/csv", key="oc_d_csv"))
 
 
 # ------------------------------- carga y edición ------------------------------
@@ -1797,16 +1806,15 @@ def _resumen_pdfs(lineas: list, nuevas: list) -> pd.DataFrame:
     return pd.DataFrame(list(filas.values()))
 
 
-def _ui_carga_masiva(d: dict, t: dict, usuario: str, rol: str) -> None:
+def _ui_carga_masiva(t: dict, usuario: str, rol: str) -> None:
     st.markdown(tb.titulo("Cargar órdenes de compra"), unsafe_allow_html=True)
     st.caption("Sube el PDF de la orden (uno o varios): la app llena el Sheet y la orden queda en la pestaña de quien "
                "la solicitó. Si solo agrega datos, se guarda al subirlo; si cambiaría algo ya escrito, primero te lo "
                "muestra. También acepta Excel o CSV.")
     archivos = st.file_uploader("Archivos", type=["pdf", "xlsx", "csv"], accept_multiple_files=True, key="oc_archivo",
                                 label_visibility="collapsed")
-    st.download_button("⬇ Plantilla de Excel", plantilla_excel(), "plantilla_ordenes_compra.xlsx",
-                       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="oc_plantilla",
-                       type="tertiary")
+    st.download_button("Descargar plantilla", plantilla_excel, "plantilla_ordenes_compra.xlsx",
+                       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="oc_plantilla", on_click="ignore")
     if not archivos:
         return
     pdfs = [a for a in archivos if a.name.lower().endswith(".pdf")]
@@ -1881,7 +1889,7 @@ def _ui_carga_masiva(d: dict, t: dict, usuario: str, rol: str) -> None:
             st.error(msg)
 
 
-def _ui_editar(d: dict, usuario: str) -> None:
+def _ui_editar(d: dict) -> None:
     st.markdown(tb.titulo("Actualizar una orden"), unsafe_allow_html=True)
     o = d["ordenes"]
     if o.empty:
@@ -1909,7 +1917,7 @@ def _form_editar(d: dict, doc: str, pre: str = "") -> None:
                              help="Lo define la pestaña donde están las líneas. Para cambiarlo, mueve las filas de la "
                                   "orden a la pestaña de la otra persona en el Sheet." if con_pestana else None)
         emp = c3.selectbox("Empresa", [""] + EMPRESAS, index=([""] + EMPRESAS).index(ord_.Empresa)
-                           if ord_.Empresa in EMPRESAS else 0)
+                           if ord_.Empresa in EMPRESAS else 0, format_func=lambda e: e or "— Sin asignar —")
         est = c4.selectbox("Estatus de la orden", ESTATUS_ORDEN, index=ESTATUS_ORDEN.index(ord_.EstatusOrden)
                            if ord_.EstatusOrden in ESTATUS_ORDEN else 0,
                            help="COMPLETA o CANCELADA: la orden y sus líneas dejan de verse en la plataforma.")
@@ -1988,21 +1996,20 @@ def _form_editar(d: dict, doc: str, pre: str = "") -> None:
         st.error(msg)
 
 
-def _vista_cargar(d: dict, t: dict, usuario: str, rol: str) -> None:
+def _vista_cargar(estado: dict, usuario: str, rol: str) -> None:
     with st.container(key="tbcargar"):   # títulos, textos y botones centrados (v6.6)
-        _ui_carga_masiva(d, t, usuario, rol)
+        _ui_carga_masiva(estado["t"], usuario, rol)
         st.divider()
-        _ui_editar(d, usuario)
+        _ui_editar(estado["d"])
 
 
-def _cargas(t: dict) -> tuple:
+def _cargas(t: dict, principal: dict) -> tuple:
     """({clave_bl: info} de la plataforma de Cargas, aviso). Solo se cruza si alguna línea trae BL."""
     bls = [b for ln in t["lineas"] if ln.get("bl") for b in [ln["bl"], *fr.partir_bl(ln["bl"])]]
     if not bls:
         return {}, ""
     try:
-        principal = sio.cargar_todo()
-        if principal.get("error"):
+        if principal["vacia"]:
             return {}, "No se pudo leer el flujo de Cargas: puerto, declaración y pagos pueden verse incompletos."
         cargos, aviso = tz.leer_cargos(principal, bls)
         return fr.indice_cargas(principal, cargos), aviso
@@ -2010,49 +2017,78 @@ def _cargas(t: dict) -> tuple:
         return {}, "No se pudo leer el flujo de Cargas: puerto, declaración y pagos pueden verse incompletos."
 
 
-def _aislar(fn, *a) -> None:
+@st.cache_resource(max_entries=3, show_spinner=False)
+def _armado(llave: str, _datos: dict, _principal: dict, hoy) -> dict:
+    """Tablas y vistas de una lectura (`llave` la identifica), hechas una vez y compartidas por todas las sesiones
+    (v7.0): antes se rehacían en cada clic. Nadie las modifica después; "html" guarda cada orden ya dibujada."""
+    t = tablas(_datos["o"], _datos["d"], _datos["resp"], _datos.get("e"))
+    if t["faltan_duro"]:
+        return {"t": t, "d": None, "aviso": ""}
+    cargas, aviso = _cargas(t, _principal)
+    d = construir(t, hoy, cargas)
+    l = d["lineas"]
+    campos = ("Doc", "Material", "MatAnt", "NParte", "Texto", "Cliente", "Solicitante", "Factura", "BL")
+    d |= {"html": {}, "por_doc": _por_doc(l),
+          "equipo": [n for n in _datos["resp"].values() if n],   # todos los de Listas con pestaña, tengan o no órdenes
+          "texto_lineas": pd.Series([_norm(" ".join(str(x) for x in f)) for f in zip(*(l[c] for c in campos))],
+                                    index=l.index, dtype=object)}
+    return {"t": t, "d": d, "aviso": aviso}
+
+
+def _estado(token: str) -> dict:
+    """La lectura vigente y, si se puede trabajar con ella, todo lo que dibujan las pestañas ("d", "t" y "aviso")."""
+    datos = cargar(token)
+    if datos["vacia"] or datos["faltan"]:
+        return {"datos": datos, "t": None, "d": None, "aviso": ""}
+    principal = sio.cargar_todo()
+    return {"datos": datos, **_armado(f"{datos['hora']}|{tz.huella_cargos(principal)}", datos, principal, hoy_rd())}
+
+
+@st.fragment
+def _pestana(vista, estado: dict, rol: str) -> None:
+    """Una pestaña. Como fragmento, filtrar o abrir algo en ella no recalcula las otras tres (v7.0). Un fallo se
+    muestra dentro y no tumba las demás."""
     try:
-        fn(*a)
-    except Exception as e:  # noqa: BLE001 - un fallo de una pestaña no tumba las demás
+        frescas = st.session_state.setdefault("_oc_frescas", set())
+        if vista.__name__ in frescas:
+            frescas.discard(vista.__name__)      # corrida completa: `estado` es de ahora mismo
+        else:
+            nuevo = _estado(sio.token_lectura())
+            estado = nuevo if nuevo["d"] else estado
+        vista(estado, sio.usuario_actual(), rol)
+    except Exception as e:  # noqa: BLE001
         st.error(f"Error en esta vista de órdenes de compra: {e}")
 
 
 def panel_ordenes(rol: str, token: str = "") -> None:
-    """Contenido de la sección «Órdenes de compra». `token` = hora de la última lectura del Sheet principal."""
+    """Contenido de la sección «Órdenes de compra». `token`: ver _leer_remoto."""
     st.markdown(tz.CSS, unsafe_allow_html=True)   # la ruta de etapas
-    datos = cargar(token)
-    _encabezado(datos["hora"], datos.get("libro", ""))
+    _encabezado()
+    estado = _estado(token)
+    datos, t, d = estado["datos"], estado["t"], estado["d"]
     if datos["error"]:
-        st.error(datos["error"])
+        avisar_lectura(datos["error"], None if datos["vacia"] else datos["hora"])
+    if datos["vacia"]:
         return
     if datos["faltan"]:
         st.warning("Al Sheet de órdenes le falta: " + ", ".join(datos["faltan"])
                    + f". La pestaña de órdenes debe llamarse «{PESTANA_ORDENES}»; cada responsable de la columna "
                      f"RESPONSABLE de «{PESTANA_LISTAS}» debe tener una pestaña con su nombre.")
         return
-    t = tablas(datos["o"], datos["d"], datos["resp"], datos.get("e"))
     if t["faltan_duro"]:
         st.error("Faltan columnas en el Sheet de órdenes: " + ", ".join(t["faltan_duro"]))
         return
-    usuario = sio.usuario_actual()
-    puede = rol in ROLES_ESCRITURA
-    cargas, aviso_cargas = _cargas(t)
-    if aviso_cargas:
-        st.warning(aviso_cargas)
-    d = construir(t, hoy_rd(), cargas)
-    d["equipo"] = [n for n in datos["resp"].values() if n]   # todos los de Listas con pestaña, tengan o no órdenes
-    nombres = ["Vista general", "Por responsable", "Desglose"] + (["Cargar y actualizar"] if puede else [])
+    if estado["aviso"]:
+        st.warning(estado["aviso"])
+    vistas = {"Vista general": _vista_general, "Por responsable": _vista_responsable, "Desglose": _vista_desglose}
+    if rol in ROLES_ESCRITURA:
+        vistas["Cargar y actualizar"] = _vista_cargar
+    st.session_state["_oc_frescas"] = {v.__name__ for v in vistas.values()}
     with st.container(key="tbtabs_ordenes"):
-        tabs = st.tabs(nombres)
-    with tabs[0]:
-        _aislar(_vista_general, d, usuario, rol)
-    with tabs[1]:
-        _aislar(_vista_responsable, d, usuario, rol)
-    with tabs[2]:
-        _aislar(_vista_desglose, d, usuario, rol)
-    if puede:
-        with tabs[3]:
-            _aislar(_vista_cargar, d, t, usuario, rol)
+        tabs = st.tabs(list(vistas))
+    for tab, vista in zip(tabs, vistas.values()):
+        with tab:
+            _pestana(vista, estado, rol)
     if rol == "admin":
         avisos = list(d["avisos"])
         if datos.get("sin_hoja"):
@@ -2061,10 +2097,4 @@ def panel_ordenes(rol: str, token: str = "") -> None:
         if d["completas_abiertas"]:
             avisos.append("Órdenes con TODAS sus líneas completas que siguen ABIERTA (ciérralas con COMPLETA): "
                           + ", ".join(d["completas_abiertas"][:15]))
-        if avisos:
-            with st.container(key="tbmas_oc"):
-                with st.expander(f"Datos por revisar en el Sheet ({len(avisos)})"):
-                    for a in avisos[:60]:
-                        st.write(a)
-                    if len(avisos) > 60:
-                        st.write(f"… y {len(avisos) - 60} más.")
+        tb.datos_por_revisar("oc", avisos, 60)

@@ -628,9 +628,6 @@ def _tabla_detalle(df: pd.DataFrame) -> pd.DataFrame:
     return salida.reset_index(drop=True)
 
 
-HISTORICO_POR_PAGINA = 25
-
-
 def _fechas_paso(fila: dict) -> tuple:
     """(llegada, declaración, almacén) de un recibido, para la ruta de pasos."""
     return (parsear_fecha(fila.get(COL_FECHA_LLEGADA_PUERTO, "")) or parsear_fecha(fila.get(COL_ETA, "")),
@@ -662,15 +659,11 @@ def _acciones_recibido(fila: dict, clave: str, sfx: str, llave: str, liquidado: 
 
 
 def _tabla_recibidos(vista: pd.DataFrame, rol: str, sfx: str, encabezado: str, html_de, liquidaciones: pd.Series,
-                     datos: dict, vacio: str):
+                     datos: dict, vacio: str, descarga: dict | None = None):
     """La tabla del Histórico, por páginas. `html_de(idx, fila, abierta)` arma cada fila. Las acciones van
     dentro de la fila y solo las ve el administrador."""
-    llave, llave_n = f"hist_accion{sfx}", f"hist_n{sfx}"
-    firma = tuple(vista.index)
-    if st.session_state.get(f"hist_firma{sfx}") != firma:   # cambió un filtro: primera página
-        st.session_state[f"hist_firma{sfx}"] = firma
-        st.session_state[llave_n] = HISTORICO_POR_PAGINA
-    n = st.session_state.get(llave_n, HISTORICO_POR_PAGINA)
+    llave = f"hist_accion{sfx}"
+    n = tb.filas_a_la_vista(f"hist{sfx}", tuple(vista.index))
     visibles = vista.head(n)
     accion, claves = st.session_state.get(llave), set()
     with st.container(key=f"tbl_hist{sfx}", gap=None):
@@ -692,10 +685,7 @@ def _tabla_recibidos(vista: pd.DataFrame, rol: str, sfx: str, encabezado: str, h
                         st.caption("Sin BL: no se puede gestionar desde aquí.")
             if accion and accion[1] not in claves:   # la fila ya no está a la vista: se olvida la acción
                 st.session_state[llave] = None
-    if len(vista) > n:
-        with st.container(key=f"tblnk_hist{sfx}", horizontal=True):
-            st.button(f"Mostrar más ({len(vista) - n} restantes)", key=f"hist_mas{sfx}",
-                      on_click=lambda: st.session_state.update({llave_n: n + HISTORICO_POR_PAGINA}))
+    tb.pie_de_tabla(f"hist{sfx}", len(vista), n, descarga=descarga)
 
 
 @st.fragment
@@ -929,13 +919,10 @@ def _historico_vista(df: pd.DataFrame, rol: str, sfx: str, arch: str, datos: dic
     _tabla_recibidos(vista, rol, sfx, tb.encabezado_tabla(
         "tb-gH", ["Empresa", "BL", "Descripción", "Origen", "Recibido",
                   "Puerto a almacén" if es_almacen else "Llegada a declaración", "Estado"]), html_de, liquidaciones, datos,
-        "Ningún embarque coincide con lo que buscas." if buscado or pais != "Todos" else "No hay embarques con esta selección.")
-    with st.container(key=f"tblnk_pie{sfx}", horizontal=True):
-        st.download_button(
-            "Descargar Excel", data=lambda: _df_a_excel(_tabla_detalle(vista.iloc[::-1]), etiqueta[:31]), on_click="ignore",
-            file_name=f"recibidos{arch}_{periodo[1]}{f'_{periodo[2]:02d}' if periodo[0] == 'mes' else ''}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"dl_mes{sfx}",
-        )
+        "Ningún embarque coincide con lo que buscas." if buscado or pais != "Todos" else "No hay embarques con esta selección.",
+        dict(label="Descargar Excel", data=lambda: _df_a_excel(_tabla_detalle(vista.iloc[::-1]), etiqueta),
+             file_name=f"recibidos{arch}_{periodo[1]}{f'_{periodo[2]:02d}' if periodo[0] == 'mes' else ''}.xlsx",
+             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"dl_mes{sfx}"))
     _resumen_anual(df, sfx, arch)
 
 
@@ -1361,7 +1348,7 @@ def _herramienta_respaldo():
             st.session_state["respaldo_filas"] = filas
     if st.session_state.get("respaldo_bytes"):
         st.download_button(
-            f"⬇ Descargar {st.session_state['respaldo_nombre']} "
+            f"Descargar {st.session_state['respaldo_nombre']} "
             f"({st.session_state.get('respaldo_filas', 0)} filas)",
             data=st.session_state["respaldo_bytes"],
             file_name=st.session_state["respaldo_nombre"],

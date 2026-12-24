@@ -28,7 +28,7 @@ import sheets_io as sio
 from sheets_io import (
     COL_ACTUALIZACION, COL_ACTUALIZADO_POR, COL_BL, COL_ESTADO_PAGO, COL_ETA, COL_FECHA_LLEGADA_PUERTO,
     COL_FECHA_PAGO_REAL, COL_LLEGO, CONCEPTOS_PAGO, ESTADO_PAGO_PAGADO, RECIBIDO_SHEET,
-    a_numero, es_llego_si, hoy_rd, invalidar_caches, parsear_fecha, registrar_log,
+    a_numero, ahora_rd, es_llego_si, hoy_rd, invalidar_caches, parsear_fecha, registrar_log,
 )
 from logica import clave_bl, conceptos_cotejados
 from ui_encabezado import avisar_tras_recarga
@@ -124,6 +124,17 @@ def _entregas_de(llave: str, _df, hoy) -> list:
     return [(r.BL, bool(r.Pagado), r.Limite) for r in df.itertuples()]
 
 
+def huella_cargos(datos: dict) -> str:
+    """Identifica las lecturas de las que sale `leer_cargos`: mientras no cambie, el resultado sería el mismo."""
+    token = str(datos.get("token") or datos.get("hora") or "")
+    try:
+        from entrega_provisional import cargar_ep
+        ep = cargar_ep(token)
+        return f"{datos.get('hora')}|{token}|{datos.get('error')}|{ep['hora']}|{ep['error']}"
+    except Exception:  # noqa: BLE001 - sin huella no hay caché, y leer_cargos avisa del fallo
+        return f"{datos.get('hora')}|{token}|{datos.get('error')}|{ahora_rd()}"
+
+
 def leer_cargos(datos: dict, bls=None) -> tuple:
     """(cargos, aviso). Un fallo de Entrega Provisional no tumba la vista: se avisa que
     Impuestos puede estar incompleto."""
@@ -134,7 +145,7 @@ def leer_cargos(datos: dict, bls=None) -> tuple:
         lectura = cargar_ep(token)
         if lectura["error"]:
             aviso = "No se pudo leer Entrega Provisional: el estado de Impuestos puede estar incompleto."
-        elif lectura["existe"]:
+        if lectura["existe"] and len(lectura["df"]):
             entregas = _entregas_de(f"{token}|{lectura['hora'].isoformat()}", lectura["df"], hoy_rd())
     except Exception:  # noqa: BLE001
         aviso = "No se pudo leer Entrega Provisional: el estado de Impuestos puede estar incompleto."
@@ -462,7 +473,7 @@ def control_liquidacion(fila, clave: str, hoja: str, categoria: str, cargo) -> N
                             else f"BL {bl}: quedó sin liquidar.")
         st.rerun()
 
-    with st.expander("Quitar liquidado" if fecha else "✅ Marcar como liquidado"):
+    with st.expander("Quitar liquidado" if fecha else "Marcar como liquidado"):
         if fecha:
             st.caption(f"Liquidado el {fecha:%d/%m/%Y}. Quítalo solo si se marcó por error.")
             if st.button("Quitar liquidado", key=f"liq_quitar_{clave}"):

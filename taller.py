@@ -38,11 +38,11 @@ from sheets_io import (
     COL_T_CLIENTE, COL_T_CORTE, COL_T_DOP, COL_T_EMPRESA, COL_T_PRIORIDAD,
     COL_T_PROVEEDOR, COL_T_SOLICITUD, COL_T_USD, EMPRESA_ANTILLANA,
     EMPRESA_MOTOR_IBERICO, EMPRESA_TECNICARIBE, EMPRESAS_PAGO, MESES_ES_CORTO,
-    ORDEN_SIN_PRIORIDAD, PRIORIDAD_MAX, color_prioridad, es_prioridad_valida, _norm_encabezado, a_numero, ahora_rd, cargar_taller, hoy_rd, parsear_fecha,
+    ORDEN_SIN_PRIORIDAD, PRIORIDAD_MAX, color_prioridad, es_prioridad_valida, _norm_encabezado, a_numero, cargar_taller, hoy_rd, parsear_fecha,
     snapshot_taller, taller_agregar, taller_editar, taller_limpiar, taller_marcar_pago,
 )
 from html import escape as _esc
-from ui_encabezado import recordar_filtro, restaurar_filtro
+from ui_encabezado import avisar_lectura, avisar_tras_recarga, recordar_filtro, restaurar_filtro
 import trazabilidad as tz
 import ui_tablero as tb
 
@@ -226,7 +226,7 @@ def _campos(prefijo: str, ini: dict) -> dict:
     emp = ini.get("Empresa")
     c1, c2 = st.columns(2)
     empresa = c1.selectbox("Empresa", EMPRESAS_PAGO, key=f"{prefijo}_emp",
-                           index=EMPRESAS_PAGO.index(emp) if emp in EMPRESAS_PAGO else None)
+                           index=EMPRESAS_PAGO.index(emp) if emp in EMPRESAS_PAGO else None, placeholder="Elige una")
     proveedor = c2.text_input("Proveedor", value=ini.get("Proveedor", ""), key=f"{prefijo}_prov", max_chars=120)
     c3, c4 = st.columns(2)
     p = ini.get("Prioridad")
@@ -382,7 +382,7 @@ def _resultado(ok: bool, msg: str):
         st.session_state.pop("taller_snap_abono", None)
         st.session_state.pop("taller_snap_fila", None)
         st.session_state.pop("taller_accion", None)
-        st.session_state["taller_msg"] = msg
+        avisar_tras_recarga(msg)
         st.rerun()
     else:
         st.error(_sin_formula(msg))
@@ -570,11 +570,10 @@ def panel_taller(puede_escribir: bool):
     with st.spinner("Leyendo Repuesto y Taller…"):
         datos = cargar_taller()
     if datos["error"]:
-        st.error(datos["error"])
+        avisar_lectura(datos["error"], None if datos["vacia"] else datos["hora"])
+    if datos["vacia"]:
         return
-    df, avisos = _enriquecer_leido((datos["hora"] or ahora_rd()).isoformat(), datos["df"], hoy_rd())
-    if st.session_state.get("taller_msg"):
-        st.success(_sin_formula(st.session_state.pop("taller_msg")))
+    df, avisos = _enriquecer_leido(datos["hora"].isoformat(), datos["df"], hoy_rd())
     if datos["aviso"]:
         st.warning(datos["aviso"])
     if df.empty:
@@ -628,19 +627,11 @@ def panel_taller(puede_escribir: bool):
             for r in mostrar.head(n).itertuples():
                 with tb.fila_con_acciones(f"taller_{r.Fila}", _html_renglon(r, estatus, con_abonos), horizontal=False):
                     _acciones(datos["df"], df, r, con_abonos)
-    if len(mostrar) > n:
-        with st.container(key="tblnk_taller", horizontal=True):
-            tb.ver_mas("taller", len(mostrar), n)
-
-    with st.container(key="tbmas_taller"):
-        if puede_escribir:
-            with st.expander("Agregar y corregir solicitudes"):
-                _gestion(datos["df"], df)
-        if avisos:
-            with st.expander(f"Datos por revisar en el Sheet ({len(avisos)})"):
-                for a in avisos[:50]:
-                    st.write(a)
-                if len(avisos) > 50:
-                    st.write(f"… y {len(avisos) - 50} más.")
-        if puede_escribir:
+    tb.pie_de_tabla("taller", len(mostrar), n)
+    if puede_escribir:
+        with st.container(key="tbmas_taller"), st.expander("Agregar y corregir solicitudes"):
+            _gestion(datos["df"], df)
+    tb.datos_por_revisar("taller_datos", avisos)
+    if puede_escribir:
+        with st.container(key="tbmas_taller_lectura"):
             _diagnostico(datos["df"])

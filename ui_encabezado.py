@@ -25,6 +25,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+from datetime import datetime
 from html import escape
 from pathlib import Path
 
@@ -199,6 +200,17 @@ def limpiar_filtro(clave: str) -> None:
     if clave_widget:
         st.session_state.pop(clave_widget, None)
     st.session_state.pop(clave + "_ult", None)
+
+
+def avisar_lectura(error: str, hora=None) -> None:
+    """Google no respondió. `hora`: la de la última lectura buena, que es la que se está viendo; None si no hay."""
+    error = error.replace("$", "\\$")
+    if hora is None:
+        st.error(f"{error} Pulsa ↻ Actualizar en unos segundos.")
+        return
+    dia = "" if hora.date() == datetime.now(hora.tzinfo).date() else f" del {hora:%d/%m/%Y}"
+    st.error(f"{error} Lo que ves es de las {hora.strftime('%I:%M %p').lstrip('0').lower()}{dia}; "
+             "la app lo vuelve a intentar sola.")
 
 
 def avisar_tras_recarga(texto: str, tipo: str = "ok") -> None:

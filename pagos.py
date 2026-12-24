@@ -49,7 +49,6 @@ import ui_tablero as tb
 
 
 DIAS_ROJO_PAGOS = 15   # pendiente con 15 días o más sin pagar: el número sale en rojo (v5.6)
-TARJETAS_POR_PAGINA = 20   # expedientes que se dibujan de una vez (v5.42)
 
 
 @st.cache_data(ttl=TTL_CALCULO, max_entries=4, show_spinner=False)
@@ -400,10 +399,7 @@ def _tabla_antiguedad_pendientes(con_montos: pd.DataFrame, enriquecido: pd.DataF
     Paginada (v5.42): Pagos no se vacía nunca (~40 expedientes al mes) y dibujar todo en cada clic era lo que
     más pesaba de la sección, sobre todo en el celular. Cambiar un filtro vuelve a la primera página."""
     filas = _orden_expedientes(_aplicar_filtro_kpi(con_montos, filtro).to_dict("records"))
-    if st.session_state.get("pago_tarjetas_firma") != firma:
-        st.session_state["pago_tarjetas_firma"] = firma
-        st.session_state["pago_tarjetas_n"] = TARJETAS_POR_PAGINA
-    n = max(TARJETAS_POR_PAGINA, int(st.session_state.get("pago_tarjetas_n", TARJETAS_POR_PAGINA)))
+    n = tb.filas_a_la_vista("pagos", firma)
 
     titulo = {"abiertos": "Pendientes por antigüedad", "cerrados": "Pagados", "todos": "Todos los expedientes"}[filtro]
     pendiente = "pagado" if filtro == "cerrados" else "pendiente" if filtro == "abiertos" else ""
@@ -432,17 +428,7 @@ def _tabla_antiguedad_pendientes(con_montos: pd.DataFrame, enriquecido: pd.DataF
                     else:
                         st.caption("Sin BL: no se puede gestionar desde aquí.")
 
-    if len(filas) > n:
-        resto = len(filas) - n
-        with st.container(key="tblnk_pagos", horizontal=True):
-            if st.button(f"Mostrar {min(TARJETAS_POR_PAGINA, resto)} más", key="pago_tarjetas_mas"):
-                st.session_state["pago_tarjetas_n"] = n + TARJETAS_POR_PAGINA
-                rerun_fragmento()
-            if st.button(f"Mostrar todos ({len(filas)})", key="pago_tarjetas_todos"):
-                st.session_state["pago_tarjetas_n"] = len(filas)
-                rerun_fragmento()
-        with st.container(key="tbpie_pagos"):
-            st.caption(f"Mostrando {n} de {len(filas)} expedientes.")
+    tb.pie_de_tabla("pagos", len(filas), n)
 
 
 def _acciones_expediente(enriquecido: pd.DataFrame, bl: str, clave: str):
@@ -743,26 +729,6 @@ def mostrar_dashboard_pagos(enriquecido: pd.DataFrame, es_admin: bool = False):
         st.info("No hay expedientes de Pagos para esta selección.")
         return
 
-    # Avisos del cotejo por concepto (v5.4), solo para el administrador: son de
-    # mantenimiento del Sheet y el viewer no puede actuar sobre ellos.
-    if es_admin and "TodoCotejado" in vista.columns:
-        cerrables = vista[vista["TodoCotejado"].astype(bool) & (vista["EstadoEfectivo"] != ESTADO_PAGO_PAGADO)]
-        if not cerrables.empty:
-            st.info(f"{len(cerrables)} expediente(s) con todos sus conceptos cotejados pero sin fecha de pago: "
-                    "siguen Pendientes y ya no suman al total. Pon su Fecha_PagoRealizado para cerrarlos.")
-        no_conc = [(str(bl).strip(), t) for bl, ts in zip(vista[COL_BL], vista["ConceptosNoReconocidos"])
-                   for t in (ts or [])]
-        if no_conc:
-            ejemplos = " · ".join(f"{bl}: {t}" for bl, t in no_conc[:5])
-            st.warning(f"{len(no_conc)} nombre(s) en Conceptos_Pagados no se reconocen y se siguen contando "
-                       f"como pendientes — revisa la ortografía. {ejemplos}")
-
-    no_reconocidas = int((~enriquecido["EmpresaEfectiva"].isin(EMPRESAS_PAGO)).sum()) \
-        if not enriquecido.empty else 0
-    if no_reconocidas:
-        st.warning(f"{no_reconocidas} expediente(s) con Empresa no reconocida — "
-                   "solo visibles en 'Todas'.")
-
     _contenedores_pagos(resumen, filtro)
     if con_montos.empty:
         st.info(f"Hay {len(vista)} expediente(s) en esta selección, pero ninguno tiene montos "
@@ -771,6 +737,23 @@ def mostrar_dashboard_pagos(enriquecido: pd.DataFrame, es_admin: bool = False):
     _tabla_antiguedad_pendientes(con_montos, enriquecido, filtro, (empresa_sel, mes_sel, filtro), es_admin)
     if es_admin:
         _plan_captura(enriquecido)
+        tb.datos_por_revisar("pagos_datos", _por_revisar(enriquecido))
+
+
+def _por_revisar(enriquecido: pd.DataFrame) -> list:
+    """Lo que hay que corregir en la pestaña Pagos. Solo para el administrador: el viewer no puede actuar sobre ello."""
+    avisos = []
+    cerrables = enriquecido[enriquecido["TodoCotejado"].astype(bool) & (enriquecido["EstadoEfectivo"] != ESTADO_PAGO_PAGADO)]
+    for bl in cerrables[COL_BL]:
+        avisos.append(f"{bl}: todos sus conceptos están cotejados pero no tiene fecha de pago. Sigue Pendiente y ya no "
+                      "suma al total; pon su Fecha_PagoRealizado para cerrarlo.")
+    for bl, nombres in zip(enriquecido[COL_BL], enriquecido["ConceptosNoReconocidos"]):
+        avisos += [f"{bl}: «{t}» en Conceptos_Pagados no se reconoce y se sigue contando como pendiente; revisa la "
+                   "ortografía." for t in (nombres or [])]
+    for bl, empresa in zip(enriquecido[COL_BL], enriquecido["EmpresaEfectiva"]):
+        if empresa not in EMPRESAS_PAGO:
+            avisos.append(f"{bl}: la empresa «{empresa}» no se reconoce; solo se ve con «Todas».")
+    return avisos
 
 
 # ---------------------------------------------------------------------------
@@ -817,8 +800,7 @@ def form_registrar_conceptos(enriquecido: pd.DataFrame, activos: pd.DataFrame, h
         tiene_match_transito = clave_bl(bl) in ({clave_bl(b) for b in activos[COL_BL]}
                                                 | {clave_bl(b) for b in historico[COL_BL]})
         llegada_mostrada = fila_existente.get("LlegadaEfectiva")
-        etiqueta_llegada = f"📅 Llegada: {formato_eta(llegada_mostrada) if llegada_mostrada else '—'}"
-        with st.expander(f"{etiqueta_llegada} · corregir"):
+        with st.expander(f"Llegada: {formato_eta(llegada_mostrada) if llegada_mostrada else '—'} · corregir"):
             if tiene_match_transito:
                 st.caption("Este BL tiene un embarque coincidente en tránsito: la fecha se toma en "
                           "vivo de ahí. Corregirla aquí no tiene efecto — corrige el ETA o la "

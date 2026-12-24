@@ -47,7 +47,7 @@ VERSION_APP = "6.9"
 
 VISTA_EN_PROCESO_PUERTO = "Puerto/Aeropuerto · Estatus"
 DIAS_ROJO_PUERTO = 15   # 15 días o más en puerto/aeropuerto salen en rojo (v5.7)
-TOPE_PROCESO = 10       # filas de Puerto a la vista antes de «Ver los N restantes»
+TOPE_PROCESO = 10       # filas de Puerto por página
 
 
 CUSTOM_CSS = """
@@ -311,7 +311,7 @@ def html_flujo(fechas: dict, etapa_actual: str, es_aerea: bool = False) -> str:
 # ---------------------------------------------------------------------------
 # TABLA DE TRÁNSITO
 # ---------------------------------------------------------------------------
-TOPE_LISTA = 10             # filas a la vista antes de «Ver los N restantes»
+TOPE_LISTA = 10             # filas por página
 SEMANAS_POR_LLEGAR = 10     # ancho de la gráfica «Por llegar»
 
 # Estado en pantalla: (texto, clase de color de ui_tablero)
@@ -326,12 +326,6 @@ def _dato(fila, columna: str) -> str:
     """Texto de una celda, o "" si no trae nada ("nan" aparece al juntar categorías sin esa columna)."""
     valor = str(fila.get(columna, "") or "").strip()
     return "" if valor.upper() in ("N/A", "NA", "NAN", "NONE", "-", "—") else valor
-
-
-def _rotulo_ver(total: int, tope: int, abierto: bool) -> str:
-    if abierto:
-        return f"Ver solo los primeros {tope}"
-    return "Ver el restante" if total - tope == 1 else f"Ver los {total - tope} restantes"
 
 
 def _plazo(fila) -> tuple:
@@ -433,8 +427,8 @@ def _html_fila_transito(fila, extras: list, abierta: bool = False) -> str:
 COLUMNAS_TRANSITO = ["Empresa", "BL", "Descripción", ("Modelo", "tb-dq"), "Cantidad", "País", "ETA", "Estado"]
 
 
-def _tabla_transito(df: pd.DataFrame, tab_key: str, es_admin: bool):
-    """La tabla de embarques. El administrador tiene además Editar y Eliminar dentro de cada fila abierta."""
+def _tabla_transito(df: pd.DataFrame, tab_key: str, es_admin: bool, n: int):
+    """La tabla de embarques, `n` a la vista. El administrador tiene además Editar y Eliminar dentro de cada fila abierta."""
     clave = _slug_css(tab_key)
     with st.container(key=f"tbl_{clave}", gap=None):
         encabezado_html_ = tb.encabezado_tabla("tb-gT", COLUMNAS_TRANSITO)
@@ -442,8 +436,7 @@ def _tabla_transito(df: pd.DataFrame, tab_key: str, es_admin: bool):
             st.markdown(encabezado_html_ + '<div class="tb-vacio">No hay embarques que coincidan con el filtro.</div>',
                         unsafe_allow_html=True)
             return
-        ver_todos = st.session_state.get(f"ver_lista_{tab_key}", False)
-        visibles = df if ver_todos else df.head(TOPE_LISTA)
+        visibles = df.head(n)
         extras = columnas_extra(df)
         if not es_admin:
             st.markdown(encabezado_html_ + "".join(_html_fila_transito(r, extras) for _, r in visibles.iterrows()),
@@ -664,7 +657,7 @@ def _panel_correccion(fila, clave: str, bl: str, categoria: str, declarado: bool
         else:
             st.error(mensaje)
 
-    with st.expander("✏️ Corregir fechas"):
+    with st.expander("Corregir fechas"):
         que = st.radio("¿Qué quieres corregir?", list(opciones), index=None,
                        format_func=opciones.get, key=f"corr_que_{clave}")
         if que == "llegada":
@@ -849,8 +842,8 @@ def _vista_puerto(df: pd.DataFrame, rol: str, datos: dict):
             st.caption(aviso_cargos)
 
     # -------------------- TABLA --------------------
-    ver_todos = st.session_state.get("ver_todos_puerto", False)
-    visibles = orden if ver_todos else orden.head(TOPE_PROCESO)
+    n = tb.filas_a_la_vista("puerto", (emp_sel, cat_sel, filtro), TOPE_PROCESO)
+    visibles = orden.head(n)
     with st.container(key="tbl_puerto", gap=None):
         cabeza = tb.encabezado_tabla("tb-gP", ["BL y empresa", "Descripción y cliente", "Categoría", "En puerto",
                                                "Ruta" if con_pagos else "Declaración", "Qué falta"])
@@ -869,11 +862,7 @@ def _vista_puerto(df: pd.DataFrame, rol: str, datos: dict):
                         _acciones_puerto(r, clave, bl, r["Categoria"], cargo)
                     else:
                         st.caption("Sin BL: no se puede gestionar desde aquí.")
-    if len(orden) > TOPE_PROCESO:
-        with st.container(key="tblnk_puerto", horizontal=True):
-            if st.button(_rotulo_ver(len(orden), TOPE_PROCESO, ver_todos), key="btn_ver_todos_puerto"):
-                st.session_state["ver_todos_puerto"] = not ver_todos
-                rerun_fragmento()
+    tb.pie_de_tabla("puerto", len(orden), n, TOPE_PROCESO)
 
 
 def tabla_exportable(df: pd.DataFrame) -> pd.DataFrame:
@@ -1179,22 +1168,12 @@ def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas: pd.Da
             _grafica_semanas(por_llegar, f"sem_{clave}", semana, filtrado)
 
     # -------------------- TABLA --------------------
-    _tabla_transito(filtrado, tab_key, es_admin)
-
-    with st.container(key=f"tblnk_pie_{clave}", horizontal=True):
-        if len(filtrado) > TOPE_LISTA:
-            abierto = st.session_state.get(f"ver_lista_{tab_key}", False)
-            if st.button(_rotulo_ver(len(filtrado), TOPE_LISTA, abierto), key=f"btn_ver_lista_{tab_key}"):
-                st.session_state[f"ver_lista_{tab_key}"] = not abierto
-                rerun_fragmento()
-        st.download_button(
-            "Descargar esta vista",
-            data=lambda: _df_a_excel(tabla_exportable(filtrado), f"{tab_key}"[:28] or "Vista"),
-            on_click="ignore",
-            file_name=f"embarques_{_slug_css(tab_key)}_{hoy.isoformat()}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            key=f"dl_vista_{tab_key}",
-        )
+    n = tb.filas_a_la_vista(clave, (*vigente.values(), buscado, estado_sel, semana), TOPE_LISTA)
+    _tabla_transito(filtrado, tab_key, es_admin, n)
+    tb.pie_de_tabla(clave, len(filtrado), n, TOPE_LISTA, descarga=dict(
+        label="Descargar Excel", data=lambda: _df_a_excel(tabla_exportable(filtrado), tab_key),
+        file_name=f"embarques_{clave}_{hoy.isoformat()}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"dl_vista_{tab_key}"))
 
     # -------------------- ACCIONES DE ADMIN --------------------
     if es_admin:

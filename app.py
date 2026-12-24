@@ -20,7 +20,7 @@ import streamlit as st
 import sheets_io as _sio
 from sheets_io import cargar_todo, invalidar_caches, registrar_log, taller_configurado
 from ui_componentes import CUSTOM_CSS, VERSION_APP, mostrar_dashboard, selector_horizontal
-from ui_encabezado import mostrar_avisos_pendientes
+from ui_encabezado import avisar_lectura, mostrar_avisos_pendientes
 from ui_login import LOGIN_CSS, html_portada, html_tarjeta
 from vistas_admin import (
     form_alta_manual, form_carga_masiva, form_editar, herramientas, mostrar_historico,
@@ -319,7 +319,9 @@ def main():
     if es_admin:
         _avisar_bitacora(aviso_bitacora)
     if datos["error"]:
-        _avisar_lectura(datos, es_admin)
+        # El detalle técnico, solo al administrador.
+        avisar_lectura(datos["error"] if es_admin else "No se pudieron leer los datos más recientes.",
+                       None if datos["vacia"] else datos["hora"])
 
     # Al cambiar de sección, la pantalla anterior desaparece de una vez en vez de
     # quedarse atenuada y mezclarse con la nueva mientras carga. Streamlit conserva
@@ -359,16 +361,6 @@ def _avisar_bitacora(hueco) -> None:
         hueco.warning("La bitácora no se está guardando. Detalle en Herramientas → Bitácora.")
     else:
         hueco.empty()
-
-
-def _avisar_lectura(datos: dict, es_admin: bool) -> None:
-    """Google falló: qué pasó (el detalle técnico, solo al administrador) y de qué hora es lo que se ve."""
-    aviso = datos["error"] if es_admin else "No se pudieron leer los datos más recientes."
-    if datos["vacia"]:
-        st.error(f"{aviso} Pulsa ↻ Actualizar en unos segundos.")
-    else:
-        hora = datos["hora"].strftime("%I:%M %p").lstrip("0").lower()
-        st.error(f"{aviso} Lo que ves es de las {hora}; la app lo vuelve a intentar sola.")
 
 
 # Con Google caído y sin ninguna lectura previa, estas secciones no tienen nada que mostrar. Las demás leen

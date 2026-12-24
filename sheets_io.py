@@ -10,6 +10,7 @@ no importa ninguno al cargarse.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import re
 import threading
@@ -813,24 +814,9 @@ def _columna_indice(headers: list, nombre: str):
 
 def marca_ahora() -> str:
     """Sello que se estampa en Fecha_Actualizacion cada vez que alguien carga o
-    modifica información. Lleva hora, no solo fecha, porque es lo que el tablero
-    muestra como 'información actualizada'."""
+    modifica información. Lleva hora, no solo fecha: también es el sello con el que
+    una escritura detecta que otra persona cambió la fila."""
     return ahora_rd().strftime("%Y-%m-%d %H:%M:%S")
-
-
-def parsear_marca(valor):
-    """Lee un sello de Fecha_Actualizacion como datetime. Acepta los registros
-    viejos que solo tienen fecha (se asumen a medianoche)."""
-    texto = "" if valor is None else str(valor).strip()
-    if not texto:
-        return None
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
-        try:
-            return datetime.strptime(texto, fmt)
-        except ValueError:
-            continue
-    f = parsear_fecha(texto)
-    return datetime(f.year, f.month, f.day) if f else None
 
 
 def _fila_desde_dict(headers: list, datos: dict) -> list:
@@ -1279,6 +1265,18 @@ def _leer_pestanas(ss, titulos: list) -> list:
     return [c["hojas"][t][1] if t in c["hojas"] else [] for t in titulos]
 
 
+@st.cache_resource
+def _ultima_buena() -> dict:
+    """{fuente: última lectura que salió bien}, compartida por el servidor (ver con_respaldo)."""
+    return {}
+
+
+def recordar_lectura(fuente: str, lectura: dict) -> dict:
+    """Lo llama cada lectura de Google al terminar bien, también las del calentador."""
+    _ultima_buena()[fuente] = lectura
+    return lectura
+
+
 # refresh_mode="background" (v5.43): pasado CACHE_TTL se entrega la copia vencida al instante y se relee en
 # segundo plano; solo después de 2×CACHE_TTL sin releer alguien espera a Google. calentador.py la mantiene
 # siempre dentro de esa ventana, así que entrar tras un rato sin uso ya no espera la lectura completa.
@@ -1374,34 +1372,8 @@ def _cargar_todo_remoto() -> dict:
     if not pagos.empty:
         pagos = pagos[pagos[COL_BL].astype(str).str.strip() != ""].reset_index(drop=True)
 
-    # "Última carga" = la marca más reciente escrita por alguien al agregar,
-    # editar, cargar en masa o archivar. Es distinto de "última lectura".
-    sellos = []  # por cuadro: [(marca_parseada, autor)]; se parsea una sola vez
-    for cuadro in (activos, historico):
-        if cuadro.empty or COL_ACTUALIZACION not in cuadro.columns:
-            sellos.append([])
-            continue
-        columna_autor = COL_ACTUALIZADO_POR if COL_ACTUALIZADO_POR in cuadro.columns else None
-        if columna_autor is None and "Registrado_Por" in cuadro.columns:
-            columna_autor = "Registrado_Por"
-        autores = cuadro[columna_autor] if columna_autor else [""] * len(cuadro)
-        sellos.append(list(zip((parsear_marca(v) for v in cuadro[COL_ACTUALIZACION]), autores)))
-    marcas = [m for par in sellos for m, _ in par if m]
-    ultima_carga = max(marcas) if marcas else None
-
-    ultima_persona = ""
-    if ultima_carga is not None:
-        for par in sellos:
-            for marca, autor in par:
-                if marca == ultima_carga and str(autor).strip():
-                    ultima_persona = str(autor).strip()
-                    break
-            if ultima_persona:
-                break
-
-    return {"activos": activos, "historico": historico, "pagos": pagos, "hora": ahora_rd(),
-            "ultima_carga": ultima_carga, "ultima_persona": ultima_persona,
-            "avisos": avisos, "error": None}
+    return recordar_lectura("principal", {
+        "activos": activos, "historico": historico, "pagos": pagos, "hora": ahora_rd(), "avisos": avisos})
 
 
 def _tablero_vacio() -> dict:
@@ -1412,26 +1384,18 @@ def _tablero_vacio() -> dict:
         "activos": pd.DataFrame(columns=ALL_COLUMNS + ["Categoria", "FilaSheet"]),
         "historico": pd.DataFrame(columns=COLUMNAS_RECIBIDO),
         "pagos": pd.DataFrame(columns=COLUMNAS_PAGOS + ["FilaSheet"]),
-        "hora": ahora_rd(), "ultima_carga": None, "ultima_persona": "", "avisos": [], "error": None,
+        "hora": ahora_rd(), "avisos": [],
     }
 
 
-@st.cache_resource
-def _ultima_buena() -> dict:
-    """{fuente: última lectura que salió bien}, compartida por el servidor (ver con_respaldo)."""
-    return {}
-
-
 def con_respaldo(fuente: str, leer):
-    """(lectura, error). Si Google falla, la última lectura buena de esa `fuente` con el error al lado; None si
-    todavía no hubo ninguna (v7.0). Antes, un fallo de Google dejaba la pantalla vacía, como si no hubiera
-    datos. Escribir sobre una lectura vieja sigue siendo seguro: toda escritura vuelve a leer su fila en vivo."""
+    """(lectura, error). Si Google falla, una copia de la última lectura buena de esa `fuente` con el error al
+    lado; None si todavía no hubo ninguna (v7.0). Antes, un fallo de Google dejaba la pantalla vacía, como si no
+    hubiera datos. Escribir viendo una lectura vieja sigue siendo seguro: toda escritura relee su fila en vivo."""
     try:
-        lectura = leer()
+        return leer(), None
     except Exception as e:  # noqa: BLE001 - la UI muestra este mensaje; nunca un traceback
-        return _ultima_buena().get(fuente), str(e) or type(e).__name__
-    _ultima_buena()[fuente] = lectura
-    return lectura, None
+        return copy.deepcopy(_ultima_buena().get(fuente)), str(e) or type(e).__name__
 
 
 def cargar_todo() -> dict:
@@ -1626,7 +1590,7 @@ def _cargar_taller_remoto() -> dict:
     abonos = [c for c in COLUMNAS_TALLER_ABONO if valores and _columna_indice(valores[0], c)]
     df = _df_desde_valores(valores, COLUMNAS_TALLER + abonos)
     df["FilaSheet"] = range(2, len(df) + 2)   # fila real = índice + 2 (encabezado + base 1)
-    return {"df": df, "hora": ahora_rd()}
+    return recordar_lectura("taller", {"df": df, "hora": ahora_rd()})
 
 
 def cargar_taller() -> dict:

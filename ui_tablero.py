@@ -571,22 +571,47 @@ def recargar():
 FILAS_POR_PAGINA = 20
 
 
-def filas_a_la_vista(clave: str, firma) -> int:
+def filas_a_la_vista(clave: str, firma, por_pagina: int = FILAS_POR_PAGINA) -> int:
     """Cuántas filas dibujar. Cambiar un filtro (`firma`) vuelve a la primera página."""
     if st.session_state.get(f"tbn_{clave}_firma") != firma:
         st.session_state[f"tbn_{clave}_firma"] = firma
-        st.session_state[f"tbn_{clave}"] = FILAS_POR_PAGINA
-    return max(FILAS_POR_PAGINA, int(st.session_state.get(f"tbn_{clave}", FILAS_POR_PAGINA)))
+        st.session_state[f"tbn_{clave}"] = por_pagina
+    return max(por_pagina, int(st.session_state.get(f"tbn_{clave}", por_pagina)))
 
 
-def ver_mas(clave: str, total: int, n: int):
-    """Botones «Mostrar N más» y «Mostrar todos», dentro del contenedor que abra quien llama."""
-    if total <= n:
+def _fijar_filas(clave: str, n: int):
+    st.session_state[f"tbn_{clave}"] = n
+
+
+def pie_de_tabla(clave: str, total: int, n: int, por_pagina: int = FILAS_POR_PAGINA, descarga: dict | None = None):
+    """Lo que va debajo de toda tabla (v7.0, igual en todas las pantallas): «Mostrar N más», «Mostrar todos (N)» o
+    «Mostrar menos», y la descarga. `descarga`: argumentos del botón, con `data` como función para que el archivo
+    se arme al pulsarlo y no en cada clic de la pantalla."""
+    if total <= por_pagina and not descarga:
         return
-    for rotulo, nuevo in ((f"Mostrar {min(FILAS_POR_PAGINA, total - n)} más", n + FILAS_POR_PAGINA), (f"Mostrar todos ({total})", total)):
-        if st.button(rotulo, key=f"tbn_{clave}_{'todos' if nuevo == total and 'todos' in rotulo else 'mas'}"):
-            st.session_state[f"tbn_{clave}"] = nuevo
-            recargar()
+    with st.container(key=f"tblnk_{clave}", horizontal=True):
+        if total > n:
+            st.button(f"Mostrar {min(por_pagina, total - n)} más", key=f"tbn_{clave}_mas",
+                      on_click=_fijar_filas, args=(clave, n + por_pagina))
+            st.button(f"Mostrar todos ({total})", key=f"tbn_{clave}_todos", on_click=_fijar_filas, args=(clave, total))
+        elif total > por_pagina:
+            st.button("Mostrar menos", key=f"tbn_{clave}_menos", on_click=_fijar_filas, args=(clave, por_pagina))
+        if descarga:
+            st.download_button(on_click="ignore", **descarga)
+    if total > n:
+        with st.container(key=f"tbpie_{clave}"):
+            st.caption(f"Mostrando {n} de {total}.")
+
+
+def datos_por_revisar(clave: str, avisos: list, tope: int = 50):
+    """Lo que el administrador debe corregir en el Sheet, siempre igual: cerrado al pie de su pantalla."""
+    if not avisos:
+        return
+    with st.container(key=f"tbmas_{clave}"), st.expander(f"Datos por revisar en el Sheet ({len(avisos)})"):
+        for a in avisos[:tope]:
+            st.write(a.replace("$", "\\$"))
+        if len(avisos) > tope:
+            st.write(f"… y {len(avisos) - tope} más.")
 
 
 # ---------------------------------------------------------------------------

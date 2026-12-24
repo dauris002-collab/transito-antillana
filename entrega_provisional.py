@@ -45,7 +45,7 @@ from sheets_io import (
     EMPRESA_ANTILLANA, MESES_ES_CORTO, _codigo_api, _con_reintento, _df_desde_valores, _norm_encabezado,
     a_numero, ahora_rd, hoy_rd, parsear_fecha,
 )
-from ui_encabezado import limpiar_filtro, recordar_filtro, restaurar_filtro, selectbox_sincronizado, valor_previo
+from ui_encabezado import avisar_lectura, limpiar_filtro, recordar_filtro, restaurar_filtro, selectbox_sincronizado, valor_previo
 import trazabilidad as tz
 import ui_tablero as tb
 
@@ -131,21 +131,20 @@ def _cargar_ep_remoto(token: str = "") -> dict:
         valores = [_canonizar_encabezados(valores[0])] + valores[1:]
     df = _df_desde_valores(valores, COLUMNAS_EP)
     df["FilaSheet"] = range(2, len(df) + 2)   # fila real = índice + 2 (encabezado + base 1)
-    return {"existe": True, "df": df, "hora": ahora_rd()}
+    return sio.recordar_lectura("entrega_provisional", {"existe": True, "df": df, "hora": ahora_rd()})
 
 
 def cargar_ep(token: str = "") -> dict:
-    """Lectura cacheada. El FRACASO nunca sube como excepción: vuelve en 'error' para que
-    solo esta vista lo muestre."""
-    try:
-        r = _cargar_ep_remoto(str(token or ""))
-    except Exception as e:  # noqa: BLE001 - la UI muestra el mensaje; nunca un traceback
-        return {"existe": True, "df": _vacio(), "hora": ahora_rd(), "aviso": "", "error": str(e)}
+    """Lectura cacheada. El FRACASO nunca sube como excepción: vuelve en 'error', con la última lectura
+    buena si la hubo ('vacia' = no la hay), para que solo esta vista lo muestre."""
+    r, error = sio.con_respaldo("entrega_provisional", lambda: _cargar_ep_remoto(str(token or "")))
+    if r is None:
+        return {"existe": True, "df": _vacio(), "hora": ahora_rd(), "aviso": "", "error": error, "vacia": True}
     aviso = ""
     if len(r["df"]) + 1 >= MAX_FILAS_EP:
         aviso = (f"La pestaña '{NOMBRE_EP}' llegó al tope de {MAX_FILAS_EP:,} filas que la app lee. "
                  "Puede haber renglones más abajo que no se muestran.")
-    return {**r, "aviso": aviso, "error": None}
+    return {**r, "aviso": aviso, "error": error, "vacia": False}
 
 
 def invalidar_ep():
@@ -468,11 +467,11 @@ def _etiqueta_mes(clave: str, conteo) -> str:
 
 
 def panel_entrega_provisional(es_admin: bool, token: str = ""):
-    """Contenido de la pestaña «Entrega Provisional» de Estatus de Pagos. `token`: hora de la
-    última lectura del Sheet principal (ver _cargar_ep_remoto)."""
+    """Contenido de la pestaña «Entrega Provisional» de Estatus de Pagos. `token`: ver _cargar_ep_remoto."""
     datos = cargar_ep(token)
     if datos["error"]:
-        st.error(datos["error"])
+        avisar_lectura(datos["error"], None if datos["vacia"] else datos["hora"])
+    if datos["vacia"]:
         return
     if not datos["existe"]:
         # Solo admin, y una vez por sesión: si falla no se entra en bucle de reintentos.
@@ -545,14 +544,6 @@ def panel_entrega_provisional(es_admin: bool, token: str = ""):
                                                ({"Pendiente": "RD$ pendiente", "Pagado": "RD$ pagado", "Todos": "RD$"}[estatus], "tb-d")], tb.titulo(titulo))
         st.markdown(cabeza + ("".join(_html_entrega(r) for r in mostrar.head(n).itertuples()) if len(mostrar)
                               else '<div class="tb-vacio">Ninguna entrega coincide con este filtro.</div>'), unsafe_allow_html=True)
-    if len(mostrar) > n:
-        with st.container(key="tblnk_ep", horizontal=True):
-            tb.ver_mas("ep", len(mostrar), n)
-
-    if es_admin and avisos:
-        with st.container(key="tbmas_ep"):
-            with st.expander(f"Datos por revisar en el Sheet ({len(avisos)})"):
-                for a in avisos[:50]:
-                    st.write(a)
-                if len(avisos) > 50:
-                    st.write(f"… y {len(avisos) - 50} más.")
+    tb.pie_de_tabla("ep", len(mostrar), n)
+    if es_admin:
+        tb.datos_por_revisar("ep", avisos)

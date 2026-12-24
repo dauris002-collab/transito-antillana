@@ -1265,16 +1265,27 @@ def _leer_pestanas(ss, titulos: list) -> list:
     return [c["hojas"][t][1] if t in c["hojas"] else [] for t in titulos]
 
 
+PAUSA_TRAS_FALLO = 180      # s sin volver a hacer esperar a nadie por una fuente que está fallando
+
+
 @st.cache_resource
-def _ultima_buena() -> dict:
-    """{fuente: última lectura que salió bien}, compartida por el servidor (ver con_respaldo)."""
+def _lecturas() -> dict:
+    """{fuente: {"buena": última lectura que salió bien, "hora": cuándo, "fallo": (cuándo, mensaje) o None}},
+    compartido por el servidor (ver con_respaldo)."""
     return {}
 
 
 def recordar_lectura(fuente: str, lectura: dict) -> dict:
     """Lo llama cada lectura de Google al terminar bien, también las del calentador."""
-    _ultima_buena()[fuente] = lectura
+    _lecturas()[fuente] = {"buena": lectura, "hora": time.time(), "fallo": None}
     return lectura
+
+
+def anotar_fallo(fuente: str, mensaje: str, vigencia: float = 0) -> None:
+    """`vigencia`: segundos en que la última lectura buena todavía cuenta como al día (no hay nada que avisar)."""
+    previa = _lecturas().get(fuente)
+    if previa and time.time() - previa["hora"] >= vigencia:
+        previa["fallo"] = (time.time(), mensaje)
 
 
 # refresh_mode="background" (v5.43): pasado CACHE_TTL se entrega la copia vencida al instante y se relee en
@@ -1391,11 +1402,18 @@ def _tablero_vacio() -> dict:
 def con_respaldo(fuente: str, leer):
     """(lectura, error). Si Google falla, una copia de la última lectura buena de esa `fuente` con el error al
     lado; None si todavía no hubo ninguna (v7.0). Antes, un fallo de Google dejaba la pantalla vacía, como si no
-    hubiera datos. Escribir viendo una lectura vieja sigue siendo seguro: toda escritura relee su fila en vivo."""
+    hubiera datos, y cada clic esperaba los reintentos (~30 s). Ahora, mientras siga fallando, solo espera el
+    primero: el calentador reintenta por detrás y ↻ Actualizar fuerza otro intento. Escribir viendo una lectura
+    vieja sigue siendo seguro: toda escritura relee su fila en vivo."""
+    previa = _lecturas().get(fuente)
+    if previa and previa["fallo"] and time.time() - previa["fallo"][0] < PAUSA_TRAS_FALLO:
+        return copy.deepcopy(previa["buena"]), previa["fallo"][1]
     try:
         return leer(), None
     except Exception as e:  # noqa: BLE001 - la UI muestra este mensaje; nunca un traceback
-        return copy.deepcopy(_ultima_buena().get(fuente)), str(e) or type(e).__name__
+        mensaje = str(e) or type(e).__name__
+        anotar_fallo(fuente, mensaje)
+        return copy.deepcopy(previa["buena"]) if previa else None, mensaje
 
 
 def cargar_todo() -> dict:
@@ -1424,6 +1442,8 @@ def invalidar_caches():
     """Que la próxima lectura vaya a Google. Justo después de guardar (_escritura) basta con las pestañas
     escritas y no hace falta releer Taller, Entrega Provisional ni Órdenes, que no cambiaron. Llamada sin
     haber guardado (↻ Actualizar) relee todo."""
+    for lectura in list(_lecturas().values()):
+        lectura["fallo"] = None          # se vuelve a intentar ahora mismo
     if getattr(_hilo, "guardo", False):
         _hilo.guardo = False
         _cargar_todo_remoto.clear()

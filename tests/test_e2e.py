@@ -1815,3 +1815,31 @@ def test_taller_y_ordenes_tambien_conservan_su_ultima_lectura(libros, libro, sec
     sin_errores(at)
     assert any(buscado in m.value for m in at.markdown), "sigue viéndose lo último que se leyó"
     assert any("Lo que ves es de las" in e.value for e in at.error)
+
+
+def test_con_google_caido_no_se_espera_en_cada_clic(libros):
+    """Cada clic volvía a hacer los cinco intentos (~30 s de espera). Solo espera el primero; ↻ Actualizar reintenta."""
+    import streamlit as st
+    at = abrir_app("2222", "Histórico")
+    intentos, original = [], libros.LIBRO.values_batch_get
+    fallar = __import__("fake_gspread").api_error(503)
+
+    def caido(*a, **k):
+        intentos.append(1)
+        raise fallar
+    libros.LIBRO.values_batch_get = caido
+    st.cache_data.clear()
+    at.run()
+    n = len(intentos)
+    assert n and any("Lo que ves es de las" in e.value for e in at.error)
+    for seccion in ("Dashboard", "Estatus de Pago", "Histórico"):
+        ir(at, seccion)
+        assert any("Lo que ves es de las" in e.value for e in at.error)
+    assert len(intentos) == n, "los clics siguientes no vuelven a esperar a Google"
+    at.button(key="refrescar_top").click()
+    at.run()
+    assert len(intentos) > n, "↻ Actualizar sí lo vuelve a intentar"
+    libros.LIBRO.values_batch_get = original
+    sio._cargar_todo_remoto()                  # lo que hace el calentador cuando Google vuelve
+    at.run()
+    assert not at.error, "al volver Google, el aviso se quita solo"

@@ -118,3 +118,22 @@ def test_la_app_entra_igual_con_el_calentador(libros):
     for s in ("Dashboard", "Estatus de Pago", "Órdenes de compra"):
         ir(at, s)
         sin_errores(at)
+
+
+def test_un_fallo_de_fondo_se_avisa_solo_cuando_la_lectura_ya_vencio(sheets_falsos, monkeypatch):
+    calentador.ciclo()
+
+    def falla():
+        raise RuntimeError("Google Sheets no respondió")
+    real = sio._cargar_todo_remoto
+    monkeypatch.setattr(sio, "_cargar_todo_remoto", falla)
+    calentador.ciclo()
+    assert sio._lecturas()["principal"]["fallo"] is None, "la última lectura es de hace un momento: nada que avisar"
+    sio._lecturas()["principal"]["hora"] -= 200
+    calentador.ciclo()
+    datos = sio.cargar_todo()
+    assert "no respondió" in datos["error"] and not datos["activos"].empty and not datos["vacia"]
+    monkeypatch.setattr(sio, "_cargar_todo_remoto", real)
+    real.clear()
+    calentador.ciclo()
+    assert sio.cargar_todo()["error"] is None

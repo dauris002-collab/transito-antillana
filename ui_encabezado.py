@@ -204,7 +204,7 @@ def limpiar_filtro(clave: str) -> None:
 
 def avisar_lectura(error: str, hora=None) -> None:
     """Google no respondió. `hora`: la de la última lectura buena, que es la que se está viendo; None si no hay."""
-    error = error.replace("$", "\\$")
+    error = error.replace("$", "\\$").rstrip(". ") + "."
     if hora is None:
         st.error(f"{error} Pulsa ↻ Actualizar en unos segundos.")
         return

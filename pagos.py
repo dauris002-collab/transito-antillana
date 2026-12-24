@@ -26,12 +26,12 @@ import pandas as pd
 import streamlit as st
 
 from sheets_io import (
-    CACHE_TTL, CATEGORIAS, COL_ACTUALIZACION, COL_BL, COL_CANT,
+    CATEGORIAS, COL_ACTUALIZACION, COL_BL, COL_CANT,
     COL_DESC, COL_EMPRESA, COL_ESTADO_PAGO, COL_ETA, COL_FECHA_LLEGADA_PUERTO,
     COL_FECHA_PAGO_REAL, COL_FECHA_SIN_MORA, COL_PAGO_LLEGADA, COL_PAGOREAL_DOP,
     COL_PAGOREAL_USD, CONCEPTOS_PAGO, EMPRESA_ANTILLANA, EMPRESAS_PAGO,
     ESTADO_PAGO_PAGADO, ESTADO_PAGO_PENDIENTE, MESES_ES_CORTO, MONEDA_CONCEPTO,
-    NOMBRE_TALLER, ORDEN_SIN_PRIORIDAD, PRIORIDAD_MAX,
+    NOMBRE_TALLER, ORDEN_SIN_PRIORIDAD, PRIORIDAD_MAX, TTL_CALCULO,
     color_prioridad,
     _norm, a_numero, fecha_llegada_fila, fijar_prioridad_pago,
     formato_eta,
@@ -41,7 +41,7 @@ from sheets_io import (
 )
 from logica import (clave_bl, clave_fila, enriquecer_pagos, esc, llegadas_desfasadas,
                     pagos_sin_empresa, resumen_pagos, texto_dias, totales_conceptos)
-from ui_componentes import rerun_fragmento
+from ui_componentes import lectura_vigente, rerun_fragmento
 from ui_encabezado import (avisar_tras_recarga, encabezado_html, recordar_filtro, restaurar_filtro,
                            selectbox_sincronizado)
 import trazabilidad as tz
@@ -52,13 +52,11 @@ DIAS_ROJO_PAGOS = 15   # pendiente con 15 días o más sin pagar: el número sal
 TARJETAS_POR_PAGINA = 20   # expedientes que se dibujan de una vez (v5.42)
 
 
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+@st.cache_data(ttl=TTL_CALCULO, max_entries=4, show_spinner=False)
 def _enriquecer_pagos_cacheado(df_pagos: pd.DataFrame, activos: pd.DataFrame,
-                               historico: pd.DataFrame) -> pd.DataFrame:
-    """Envoltura cacheada de enriquecer_pagos() (logica.py se queda sin
-    Streamlit, tal como está diseñado). Misma ventana de 45s que cargar_todo():
-    con varios viewers mirando Pagos a la vez, comparten este cálculo en vez de
-    que cada sesión lo repita. No cambia qué se calcula, solo cuándo."""
+                               historico: pd.DataFrame, hoy=None) -> pd.DataFrame:
+    """enriquecer_pagos() una sola vez por contenido y por día, compartido entre todas las sesiones (logica.py
+    no usa Streamlit a propósito). `hoy` solo entra en la llave."""
     return enriquecer_pagos(df_pagos, activos, historico)
 
 
@@ -340,7 +338,7 @@ def _html_expediente(r: dict, filtro: str) -> str:
                + tb.datos_fila([
                    ("Empresa", empresa, True), ("Cantidad", cant),
                    ("Conceptos pagados", f"{n_cotejados} de {n_conceptos}"),
-                   ("Fecha saludable", texto(COL_FECHA_SIN_MORA) or "sin fijar"),
+                   ("Fecha saludable", formato_eta(texto(COL_FECHA_SIN_MORA)) if texto(COL_FECHA_SIN_MORA) else "sin fijar"),
                    ("Pagado el", pagado_el if pagado and filtro != "cerrados" else ""),
                    ("Prioridad", int(prio) if prioridad and pagado else ""),
                ], amplia=True) + (f'<div class="tb-aviso">{esc(diferencia)}</div>' if diferencia else "") + "</div>")
@@ -932,15 +930,16 @@ def form_sin_mora(enriquecido: pd.DataFrame, bl_fila: str = None):
     ya_registrado = str(fila.get(COL_FECHA_SIN_MORA, "")).strip()
     corregir = False
     if ya_registrado:
-        st.info(f"Ya registrado: {ya_registrado}.")
+        st.info(f"Ya registrado: {formato_eta(ya_registrado)}.")
         corregir = st.checkbox("Corregir fecha", key=f"corregir_sin_mora_{bl}{en_fila}")
         if not corregir:
             return
 
-    # Clave por expediente: con una clave fija, la fecha elegida para un BL seguía
-    # puesta al pasar al siguiente.
-    fecha = st.date_input("Fecha límite saludable de pago", value=hoy_rd(), format="DD/MM/YYYY",
-                          key=f"fecha_sin_mora_{bl}{en_fila}")
+    # Clave por expediente y por lo que hoy dice el Sheet: con una clave fija, la fecha
+    # elegida para un BL seguía puesta al pasar al siguiente. Al corregir se parte de la registrada.
+    fecha = st.date_input("Fecha límite saludable de pago", value=parsear_fecha(ya_registrado) or hoy_rd(),
+                          format="DD/MM/YYYY",
+                          key=f"fecha_sin_mora_{bl}{'__' + _firma(ya_registrado) if ya_registrado else ''}{en_fila}")
 
     if st.button("Confirmar", type="primary", key=f"btn_sin_mora{en_fila}"):
         ok, mensaje = registrar_sin_mora(bl, fecha, sobrescribir=corregir)
@@ -977,7 +976,7 @@ def form_pago_realizado(enriquecido: pd.DataFrame, bl_fila: str = None):
     ya_registrado = str(fila.get(COL_FECHA_PAGO_REAL, "")).strip()
     corregir = False
     if ya_registrado:
-        st.info(f"Ya registrado: {ya_registrado}.")
+        st.info(f"Ya registrado: {formato_eta(ya_registrado)}.")
         corregir = st.checkbox("Corregir fecha y/o extra", key=f"corregir_pago_real_{bl}{en_fila}")
         if not corregir:
             return
@@ -988,7 +987,8 @@ def form_pago_realizado(enriquecido: pd.DataFrame, bl_fila: str = None):
     # fecha y el extra tecleados para un BL seguían puestos al elegir el siguiente,
     # y un «Confirmar» le grababa a ese otro expediente un sobrecosto que no era suyo.
     sufijo = f"{bl}__{_firma(ya_registrado, extra_previo_usd, extra_previo_dop)}{en_fila}"
-    fecha = st.date_input("Fecha en que se pagó", value=hoy_rd(), format="DD/MM/YYYY",
+    # Al corregir se parte de la fecha registrada: con la de hoy, cambiar solo el extra le movía la fecha al pago.
+    fecha = st.date_input("Fecha en que se pagó", value=parsear_fecha(ya_registrado) or hoy_rd(), format="DD/MM/YYYY",
                           key=f"fecha_pago_real_{sufijo}")
     c1, c2 = st.columns(2)
     # Un extra negativo ('pagado de menos') solo se escribe a mano en el Sheet. Si ya
@@ -1083,6 +1083,9 @@ def form_prioridad_pago(enriquecido: pd.DataFrame, bl_fila: str = None):
 @st.fragment   # v5.47: filtrar aquí no recalcula las otras pestañas
 def _panel_embarques(datos: dict, es_admin: bool):
     """Pestaña «Embarques» de Estatus de Pagos (la vista de siempre)."""
+    datos = lectura_vigente(datos)
+    if datos.get("vacia"):   # Google no respondió y no hay lectura anterior: el aviso ya está arriba
+        return
     activos = datos.get("activos", pd.DataFrame())
     historico = datos.get("historico", pd.DataFrame())
     df_pagos = datos.get("pagos", pd.DataFrame())
@@ -1096,7 +1099,8 @@ def _panel_embarques(datos: dict, es_admin: bool):
     # antes de REINTENTO_SYNC_SEG. Sin él, si la escritura fallaba (cuota de Google)
     # o la lectura siguiente no reflejaba las filas nuevas, CADA corrida volvía a
     # escribir y a recargar: la página quedaba dando vueltas y gastando cuota.
-    faltan = _bls_sin_sincronizar(activos, historico, df_pagos) if es_admin else ()
+    escribe = es_admin and not datos.get("error")   # con una lectura vieja no se escribe nada por cuenta propia
+    faltan = _bls_sin_sincronizar(activos, historico, df_pagos) if escribe else ()
     if faltan:
         previo = st.session_state.get("pagos_sync_intento")
         reciente = bool(previo) and previo[0] == faltan and (time.time() - previo[1]) < REINTENTO_SYNC_SEG
@@ -1117,7 +1121,7 @@ def _panel_embarques(datos: dict, es_admin: bool):
     # admin, solo si la comparación en memoria encuentra diferencias). Cada
     # conjunto de diferencias se intenta UNA vez por sesión: si la lectura
     # posterior no las refleja (formato de celda raro), no entra en bucle.
-    if es_admin:
+    if escribe:
         cambios = llegadas_desfasadas(df_pagos, activos, historico)
         firma = tuple(sorted((bl, f.isoformat()) for bl, f in cambios))
         if cambios and st.session_state.get("pagos_llegada_intentada") != firma:
@@ -1129,7 +1133,7 @@ def _panel_embarques(datos: dict, es_admin: bool):
             else:
                 st.warning(f"No se pudo igualar la Llegada de Pagos con Tránsito: {mensaje}")
 
-    enriquecido = _enriquecer_pagos_cacheado(df_pagos, activos, historico)
+    enriquecido = _enriquecer_pagos_cacheado(df_pagos, activos, historico, hoy_rd())
 
     mostrar_dashboard_pagos(enriquecido, es_admin)
 
@@ -1171,7 +1175,7 @@ def panel_pagos(datos: dict, es_admin: bool, taller_escribe=None):
     vieja quedaba atenuada ~0.5-1 s). Costo: las tres vistas se calculan en cada interacción
     (datos en caché). taller_escribe: None = Taller no disponible; True/False = disponible, y si el
     rol puede escribir en él."""
-    st.markdown(encabezado_html("Estatus de Pagos", "pagos", hoy_rd().year, ""), unsafe_allow_html=True)
+    st.markdown(encabezado_html("Estatus de Pagos", "pagos", hoy_rd().year), unsafe_allow_html=True)
     st.markdown(tz.CSS + DESGLOSE_CSS, unsafe_allow_html=True)   # la ruta de conceptos de cada fila
     nombres = ["Embarques", _NOMBRE_EP] + ([NOMBRE_TALLER] if taller_escribe is not None else [])
     with st.container(key="tbtabs_pagos"):   # el CSS oculta ahí los logos y el título repetidos de cada pestaña

@@ -20,15 +20,15 @@ import ui_historico as uh
 import ui_tablero as tb
 
 from sheets_io import (
-    CACHE_TTL, CATEGORIAS, COL_ACTUALIZACION, COL_ACTUALIZADO_POR, COL_BL, COL_CANT, cargar_todo,
+    CATEGORIAS, COL_ACTUALIZACION, COL_ACTUALIZADO_POR, COL_BL, COL_CANT, cargar_todo,
     COL_CLIENTE_STOCK, COL_DESC, COL_EE, COL_ETA, COL_LLEGO, COL_MODELO,
     COL_EMPRESA_EMBARQUE, COL_FECHA_ALMACEN, COL_FECHA_DECLARACION, COL_FECHA_LLEGADA_PUERTO,
     COL_OC, COL_PAIS, COL_VIA, ETAPAS_PUERTO, INDICE_ETAPA, MESES_ES,
-    MESES_ES_CORTO, VIA_MARITIMA, EMPRESAS_PAGO,
+    MESES_ES_CORTO, NO_ESPECIFICADO, TTL_CALCULO, VIA_MARITIMA, EMPRESAS_PAGO,
     _norm, _slug_css, avanzar_estado_puerto, columnas_extra, confirmar_llegada,
     eliminar_embarque, es_llego_si, es_numero, fijar_fecha_declaracion, formato_dinero,
     formato_eta, hoy_rd, invalidar_caches, marcar_como_recibido, marcar_no_llego,
-    registrar_log, actualizar_embarque, parsear_fecha,
+    registrar_log, actualizar_embarque, parsear_fecha, unificar_paises,
 )
 from logica import (
     CATEGORIAS_CON_OC_EE, EMPRESA_SIN_ASIGNAR, EST_PROXIMO,
@@ -244,33 +244,27 @@ def rerun_fragmento():
 # ---------------------------------------------------------------------------
 # COMPONENTES DE UI
 # ---------------------------------------------------------------------------
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
-def _enriquecer_cacheado(df: pd.DataFrame) -> pd.DataFrame:
-    """Envoltura cacheada de enriquecer() (logica.py es sin Streamlit a propósito,
-    así que el cacheo vive aquí, no ahí). Misma ventana de 45s que ya tolera
-    cargar_todo(): con varios viewers mirando el mismo tablero a la vez, solo
-    la primera sesión calcula esto — las demás reciben el mismo resultado ya
-    calculado en vez de repetirlo cada una por su cuenta.
-
-    enriquecer() usa la fecha de HOY para calcular días transcurridos, así que
-    cachearlo introduce hasta 45s de margen en esos contadores — la misma
-    tolerancia que ya existe en el resto del tablero, no una nueva. No cambia
-    QUÉ se calcula, solo evita recalcularlo de más."""
+@st.cache_data(ttl=TTL_CALCULO, max_entries=4, show_spinner=False)
+def _enriquecer_cacheado(df: pd.DataFrame, hoy=None) -> pd.DataFrame:
+    """enriquecer() una sola vez por contenido y por día, compartido entre todas las sesiones (logica.py no usa
+    Streamlit a propósito). `hoy` solo entra en la llave: los contadores de días cambian a medianoche."""
     return enriquecer(df)
 
 
-def encabezado(datos: dict):
-    anio = hoy_rd().year
-    ultima = datos.get("ultima_carga")
-    persona = str(datos.get("ultima_persona", "") or "").strip()
-    if ultima:
-        sello = (f"Información actualizada: {ultima.day:02d} {MESES_ES_CORTO[ultima.month]} "
-                 f"{ultima.year}, {ultima.strftime('%I:%M %p').lstrip('0').lower()} (hora RD)")
-        if persona:
-            sello += f" · por {persona}"
-    else:
-        sello = "Sin registro de la última carga de información"
-    st.markdown(encabezado_html("Estatus de Cargas", "transito", anio, sello), unsafe_allow_html=True)
+def lectura_vigente(datos: dict) -> dict:
+    """Los datos que debe usar un fragmento (v7.0). Al filtrar, Streamlit repite solo el fragmento y le vuelve a
+    dar los `datos` de cuando se abrió la pantalla: quien la dejaba abierta horas y solo filtraba seguía viendo
+    los de esa hora. Aquí se toma la lectura vigente, que ya está en caché (el calentador la mantiene al día).
+    En la corrida completa app.main acaba de leerlos y no se repite."""
+    if st.session_state.pop("_recien_leido", False):
+        return datos
+    nuevos = cargar_todo()
+    return datos if nuevos["error"] else nuevos
+
+
+def paises_legibles(serie: pd.Series) -> pd.Series:
+    """El país escrito igual que en Tránsito («USA» y «Estados Unidos» son el mismo); vacío si no hay dato."""
+    return unificar_paises(serie).replace(NO_ESPECIFICADO, "")
 
 
 def _rotulo_paso(indice: int, es_aerea: bool = False) -> str:
@@ -572,7 +566,7 @@ def selector_horizontal(label: str, opciones: list, key: str, default=None, form
     return elegido or (default or opciones[0])
 
 
-def _archivar(fila, clave: str, df=None):
+def _archivar(fila):
     """Indicación en «Acciones sobre un embarque» de dónde se pasa a almacén.
 
     Antes aquí había un botón «Marcar como recibido» con su propio formulario.
@@ -787,11 +781,18 @@ def _acciones_puerto(fila, clave: str, bl: str, categoria: str, cargo):
             tz.control_liquidacion(fila, clave, categoria, categoria, cargo)
 
 
+def _al_dia(df: pd.DataFrame, datos: dict, preparar) -> tuple:
+    """(df, datos) vigentes de un fragmento que recibe su tabla ya preparada."""
+    nuevos = lectura_vigente(datos)
+    return (df, datos) if nuevos is datos else (preparar(nuevos), nuevos)
+
+
 @st.fragment
 def _vista_puerto(df: pd.DataFrame, rol: str, datos: dict):
     """Lo que ya llegó y sigue en puerto o aeropuerto. Empresa manda y Categoría la sigue: las opciones de
     Categoría salen de la Empresa elegida (así nunca ofrece una vacía) y, si la elegida ya no existe en
     ella, vuelve a «Todas». Empresa siempre cuenta el total, para que elegir una categoría no parezca un error."""
+    df, datos = _al_dia(df, datos, lambda d: _en_proceso(_enriquecer_cacheado(d["activos"], hoy_rd())))
     es_admin = rol == "admin"
     con_pagos = rol != "compras"   # ese rol no ve Estatus de Pago: conserva el diagrama de siempre
     if con_pagos:
@@ -875,13 +876,13 @@ def _vista_puerto(df: pd.DataFrame, rol: str, datos: dict):
                 rerun_fragmento()
 
 
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
 def tabla_exportable(df: pd.DataFrame) -> pd.DataFrame:
     """La vista tal como se está viendo, lista para Excel: sin columnas internas,
     con el estado ya redactado, las fechas legibles y los contadores del flujo."""
     if df.empty:
         return pd.DataFrame(columns=[COL_BL, "Descripción", "Estado"])
     salida = pd.DataFrame({
+        "Empresa": df["EmpresaTransito"],
         "BL": df[COL_BL],
         "OC": df[COL_OC] if COL_OC in df.columns else "",
         "EE": df[COL_EE] if COL_EE in df.columns else "",
@@ -916,11 +917,8 @@ def tabla_exportable(df: pd.DataFrame) -> pd.DataFrame:
     return salida.reset_index(drop=True)
 
 
-@st.cache_data(show_spinner=False, ttl=600)
 def _df_a_excel(df: pd.DataFrame, hoja: str) -> bytes:
-    """Cacheado a propósito: st.download_button exige los bytes por adelantado,
-    así que sin caché se reconstruía el Excel completo en CADA rerun de la
-    pantalla (cada tecla del buscador, cada clic de filtro)."""
+    """El Excel se arma al pulsar el botón (`data=lambda: …`), no en cada corrida de la pantalla."""
     buffer = io.BytesIO()
     nombre = "".join(c for c in hoja if c.isalnum() or c == " ")[:28] or "Datos"
     # Una cadena que empieza por =, +, - o @ la interpreta Excel como fórmula al
@@ -1042,10 +1040,12 @@ def _limpiar_transito(tab_key: str):
 VER_RECIBIDAS = "Recibidas"   # contenedor de Tránsito que muestra lo archivado este mes, sin salir de la pantalla
 
 
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
-def _recibidas_filtrables(historico: pd.DataFrame) -> pd.DataFrame:
+@st.cache_data(ttl=TTL_CALCULO, max_entries=4, show_spinner=False)
+def _recibidas_filtrables(historico: pd.DataFrame, hoy=None) -> pd.DataFrame:
     """Lo recibido en el mes en curso con las mismas columnas de filtro que lo que está en tránsito."""
     df = recibidas_del_mes(historico)
+    if COL_PAIS in df.columns:
+        df = df.assign(**{COL_PAIS: paises_legibles(df[COL_PAIS])})
     registros = df.to_dict("records")
     llegadas = [parsear_fecha(f.get(COL_FECHA_LLEGADA_PUERTO, "")) or parsear_fecha(f.get(COL_ETA, "")) for f in registros]
     campos = (COL_BL, COL_DESC, COL_MODELO, COL_PAIS, COL_OC, COL_EE, COL_CLIENTE_STOCK)
@@ -1226,7 +1226,7 @@ def _panel_acciones(df: pd.DataFrame, tab_key: str):
     if fila["EstadoTexto"] in (EST_PUERTO, EST_RETRASADO):
         texto = "'Sí, llegó al aeropuerto'" if es_aereo(fila.get(COL_VIA, "")) else "'Sí, llegó a puerto'"
         st.caption(f"Llegada sin confirmar todavía — usa {texto} en «¿Ya llegó?», arriba.")
-    _archivar(fila, clave, df=df)
+    _archivar(fila)
     c2, c3 = st.columns(2)
     if c2.button("Editar", key=f"edit_{clave}", width="stretch"):
         st.session_state["editar_bl"] = bl
@@ -1248,15 +1248,11 @@ def _ver_transito_o_puerto():
 
 
 def mostrar_dashboard(datos: dict):
-    encabezado(datos)
+    st.markdown(encabezado_html("Estatus de Cargas", "transito", hoy_rd().year), unsafe_allow_html=True)
 
     # Los avisos técnicos son instrucciones de trabajo: solo los ve quien puede
     # ejecutarlas. Al espectador no le sirven y le restan confianza en el dato.
-    es_admin = st.session_state.get("rol") == "admin"
-    if datos["error"]:
-        st.error(datos["error"] if es_admin
-                 else "No se pudieron leer todos los datos en este momento. Intenta recargar en unos segundos.")
-    if es_admin:
+    if st.session_state.get("rol") == "admin":
         for aviso in datos.get("avisos", []):
             st.warning(aviso)
 
@@ -1265,7 +1261,6 @@ def mostrar_dashboard(datos: dict):
         st.info("Todavía no hay embarques cargados.")
         return
 
-    st.session_state["_transito_recien_leido"] = True
     _vista_transito(datos)
 
 
@@ -1273,13 +1268,10 @@ def mostrar_dashboard(datos: dict):
 def _vista_transito(datos: dict):
     """Barra de categorías y vista elegida en un solo fragmento (v6.6): al filtrar cambian también las cantidades de
     la barra, y tocar un filtro o una categoría no recalcula el resto de la página."""
-    if not st.session_state.pop("_transito_recien_leido", False):
-        # Corrió solo el fragmento: `datos` es de la última corrida completa. Se toma la lectura vigente (en caché).
-        nuevos = cargar_todo()
-        if not nuevos["error"] and not nuevos["activos"].empty:
-            datos = nuevos
-    df_todo = _enriquecer_cacheado(datos["activos"])
-    recibidas = _recibidas_filtrables(datos["historico"])
+    nuevos = lectura_vigente(datos)
+    datos = datos if nuevos["activos"].empty else nuevos
+    df_todo = _enriquecer_cacheado(datos["activos"], hoy_rd())
+    recibidas = _recibidas_filtrables(datos["historico"], hoy_rd())
     rol = st.session_state.get("rol", "viewer")
 
     # Tránsito = salió y NO tiene confirmada su llegada a puerto/aeropuerto. En
@@ -1343,6 +1335,7 @@ def _vista_transito(datos: dict):
 
     with cuerpo:
         if seleccion == VISTA_EN_PROCESO_PUERTO:
+            st.session_state["_recien_leido"] = True   # recibe lo que se acaba de leer
             _vista_puerto(en_proceso_df, rol, datos)
             return
         sub = df_transito if seleccion == "Todos" else df_transito[df_transito["Categoria"] == seleccion]

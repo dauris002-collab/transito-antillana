@@ -135,10 +135,9 @@ def _ruta_pagos() -> str:
             f'{_nodo(_MONEDA, c, "Pagado")}{_L}{_punto(_AZUL_MOTOR_IBERICO)}</div>')
 
 
-def encabezado_html(titulo: str, ruta: str, anio: int, sello: str, subtitulo_extra: str = "") -> str:
-    """ruta: 'transito', 'pagos' o 'taller' (sin ruta). `sello` ya no se muestra (v5.39, pedido de
-    Dauris); el parámetro se conserva para no tocar a los cinco que llaman a esta función."""
-    bloque_ruta = "" if ruta == "taller" else (_ruta_pagos() if ruta == "pagos" else _ruta_transito())
+def encabezado_html(titulo: str, ruta: str, anio: int, sello: str = "", subtitulo_extra: str = "") -> str:
+    """ruta: 'transito' o 'pagos'. `sello` ya no se muestra (v5.39, pedido de Dauris)."""
+    bloque_ruta = _ruta_pagos() if ruta == "pagos" else _ruta_transito()
     return (f'{_CSS}<div class="eh">{_marca()}{bloque_ruta}'
             f'<div class="eh-titulo">{escape(titulo)}</div>'
             f'<div class="eh-sub">Logística e Importaciones {anio}{escape(subtitulo_extra)}</div></div>')

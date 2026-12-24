@@ -27,13 +27,13 @@ import pandas as pd
 import streamlit as st
 
 from sheets_io import (
-    CACHE_TTL, COL_BL, COL_DESC, COL_ETA, COL_FECHA_ALMACEN, COL_FECHA_DECLARACION,
+    COL_BL, COL_DESC, COL_ETA, COL_FECHA_ALMACEN, COL_FECHA_DECLARACION,
     COL_FECHA_LLEGADA_PUERTO, COL_FECHA_SALIDA, COL_PAIS, COL_VIA,
-    COL_LLEGO, MESES_ES, MESES_ES_CORTO, NO_ESPECIFICADO, VIA_AEREA, VIA_MARITIMA,
+    COL_LLEGO, MESES_ES, MESES_ES_CORTO, NO_ESPECIFICADO, TTL_CALCULO, VIA_AEREA, VIA_MARITIMA,
     es_llego_si, hoy_rd, parsear_fecha, unificar_paises,
 )
 from logica import ETAPAS_PUERTO, es_aereo
-from ui_componentes import _enriquecer_cacheado, selector_horizontal
+from ui_componentes import _enriquecer_cacheado, lectura_vigente, selector_horizontal
 from ui_encabezado import encabezado_html
 import ui_tablero as tb
 
@@ -55,7 +55,7 @@ def _mes_de(valor) -> date | None:
 # ---------------------------------------------------------------------------
 # DATOS BASE
 # ---------------------------------------------------------------------------
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+@st.cache_data(ttl=TTL_CALCULO, max_entries=4, show_spinner=False)
 def _universo(activos: pd.DataFrame, historico: pd.DataFrame) -> pd.DataFrame:
     """Activos + histórico combinados (BL, Categoria, Pais, Descripcion, Anio)
     para responder 'qué se importa' incluyendo tanto lo ya recibido como lo
@@ -68,21 +68,23 @@ def _universo(activos: pd.DataFrame, historico: pd.DataFrame) -> pd.DataFrame:
         piezas.append(pd.DataFrame({
             "BL": activos[COL_BL], "Categoria": activos.get("Categoria", ""),
             "Pais": activos[COL_PAIS], "Descripcion": activos[COL_DESC],
-            "Anio": [(f.year if f else None) for f in (parsear_fecha(v) for v in activos[COL_ETA])],
+            "Anio": pd.Series([(f.year if f else None) for f in (parsear_fecha(v) for v in activos[COL_ETA])],
+                              index=activos.index, dtype=float),
         }))
     if historico is not None and not historico.empty:
         fechas_ref = historico["Fecha_Recibido"] if "Fecha_Recibido" in historico.columns else [""] * len(historico)
         piezas.append(pd.DataFrame({
             "BL": historico[COL_BL], "Categoria": historico.get("Categoria_Origen", ""),
             "Pais": unificar_paises(historico[COL_PAIS]), "Descripcion": historico[COL_DESC],
-            "Anio": [(f.year if f else None) for f in (parsear_fecha(v) for v in fechas_ref)],
+            "Anio": pd.Series([(f.year if f else None) for f in (parsear_fecha(v) for v in fechas_ref)],
+                              index=historico.index, dtype=float),
         }))
     if not piezas:
         return pd.DataFrame(columns=columnas)
     return pd.concat(piezas, ignore_index=True)[columnas]
 
 
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+@st.cache_data(ttl=TTL_CALCULO, max_entries=4, show_spinner=False)
 def _ciclo_historico(historico: pd.DataFrame) -> pd.DataFrame:
     """Un renglón por embarque cerrado con las etapas del ciclo:
       dias_transito: Fecha_Salida -> Fecha_Llegada_Puerto (opcional: falta en
@@ -183,7 +185,7 @@ def _conteo_por(universo: pd.DataFrame, columna: str) -> pd.Series:
     return universo[columna].replace("", NO_ESPECIFICADO).value_counts()
 
 
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+@st.cache_data(ttl=TTL_CALCULO, max_entries=4, show_spinner=False)
 def _mensual_historico(historico: pd.DataFrame) -> pd.DataFrame:
     columnas = ["Mes", "Anio", "Categoria", "Pais"]
     if historico is None or historico.empty or "Fecha_Recibido" not in historico.columns:
@@ -203,8 +205,8 @@ LLEGADA_CONFIRMADA = "Confirmada"
 LLEGADA_PROGRAMADA = "Por llegar"
 
 
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
-def _llegadas_mensuales(activos: pd.DataFrame, historico: pd.DataFrame) -> pd.DataFrame:
+@st.cache_data(ttl=TTL_CALCULO, max_entries=4, show_spinner=False)
+def _llegadas_mensuales(activos: pd.DataFrame, historico: pd.DataFrame, hoy=None) -> pd.DataFrame:
     """Un renglón por embarque con el MES en que llegó (o llegará) a puerto/aeropuerto.
     Es la base del comportamiento de las importaciones: cuánto entra cada mes.
 
@@ -215,7 +217,7 @@ def _llegadas_mensuales(activos: pd.DataFrame, historico: pd.DataFrame) -> pd.Da
     - Activos sin confirmar: «Por llegar», en el mes del ETA. Si el ETA ya pasó sin
       confirmación, se cuenta en el mes en curso: sigue esperándose ahora, no en un
       mes que ya cerró.
-    Sin fecha legible, el embarque no entra (no se inventa un mes)."""
+    Sin fecha legible, el embarque no entra (no se inventa un mes). `hoy` solo entra en la llave de la caché."""
     columnas = ["Mes", "Anio", "Estado", "Via", "Categoria", "Pais"]
     mes_actual = date(hoy_rd().year, hoy_rd().month, 1)
     filas = []
@@ -540,14 +542,15 @@ def _fijar_desde_barra(clave_filtro: str, clave_barra: str):
 @st.fragment
 def panel_analitica(datos: dict):
     hoy = hoy_rd()
-    st.markdown(encabezado_html("Analítica de Importaciones", "transito", hoy.year, ""), unsafe_allow_html=True)
+    st.markdown(encabezado_html("Analítica de Importaciones", "transito", hoy.year), unsafe_allow_html=True)
 
+    datos = lectura_vigente(datos)
     activos_crudo, historico = datos.get("activos"), datos.get("historico")
-    activos = _enriquecer_cacheado(activos_crudo)
+    activos = _enriquecer_cacheado(activos_crudo, hoy)
     universo = _universo(activos_crudo, historico)
     dias_df = _ciclo_historico(historico)
     mensual = _mensual_historico(historico)
-    llegadas = _llegadas_mensuales(activos_crudo, historico)
+    llegadas = _llegadas_mensuales(activos_crudo, historico, hoy)
 
     if universo.empty and (historico is None or historico.empty):
         st.info("Todavía no hay suficientes embarques (activos o recibidos) para armar analítica.")

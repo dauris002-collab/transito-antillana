@@ -4,8 +4,8 @@ sheets_io.py — Capa de acceso a Google Sheets para Antillana Comercial.
 Conexión, lectura, escritura, caché de datos, reintentos ante errores de la
 API, bitácora y accesores de configuración (Secrets). Sin lógica de negocio:
 solo constantes de columnas/pestañas y las funciones que hablan directamente
-con el Google Sheet. No debe ser importado por logica.py, ui_componentes.py,
-vistas_admin.py ni causar dependencias circulares.
+con el Google Sheet. Es la capa de abajo: los demás módulos la importan y ella
+no importa ninguno al cargarse.
 """
 
 from __future__ import annotations
@@ -182,7 +182,7 @@ COLUMNAS_INTERNAS = {
     "ValorNum", "Buscar", "EtapaActual", "EtapaIdx", "Alerta", "AlertaDias",
     "DiasTransito", "DiasEnPuerto", "DiasEnEtapa",
     "F_Salida", "F_Puerto", "F_Declaracion",
-    "BLRepetido", "FlujoRaro", "EmpresaTransito",
+    "BLRepetido", "FlujoRaro", "EmpresaTransito", "MesETA",
     COL_DIAS_PUERTO,
 }
 
@@ -272,9 +272,9 @@ MONEDA_CONCEPTO = {
 }
 
 
-# Pendiente/Pagado: campo MANUAL que marca Logística a criterio propio. No se
-# deriva de si hay fecha de Pago Realizado, porque son preguntas distintas
-# ("¿ya se pagó?" no siempre coincide con "¿ya quedó todo conciliado?").
+# Pendiente/Pagado: campo MANUAL de Logística. No es la única fuente: el expediente
+# está pagado si esta celda dice "Pagado" O si hay fecha en Fecha_PagoRealizado
+# (ver EstadoEfectivo en logica.enriquecer_pagos).
 COL_ESTADO_PAGO = "Estado_Pago"
 
 
@@ -393,6 +393,7 @@ COLUMNAS_PAGOS = [
 
 
 CACHE_TTL = 45              # segundos de caché de lectura
+TTL_CALCULO = 3600          # cálculos en memoria: su llave son los propios datos y el día, así que no envejecen
 
 
 REINTENTOS_API = 5
@@ -1283,7 +1284,7 @@ def _leer_pestanas(ss, titulos: list) -> list:
 # siempre dentro de esa ventana, así que entrar tras un rato sin uso ya no espera la lectura completa.
 @st.cache_data(ttl=CACHE_TTL, show_spinner=False, refresh_mode="background")
 def _cargar_todo_remoto() -> dict:
-    """UNA sola llamada a la API trae las 9 pestañas de categoría, el histórico y Pagos (o solo las
+    """UNA sola llamada a la API trae las pestañas de categoría, el histórico y Pagos (o solo las
     que se acaban de escribir: ver _leer_pestanas).
 
     A propósito NO atrapa errores de lectura: st.cache_data solo guarda retornos
@@ -1415,21 +1416,30 @@ def _tablero_vacio() -> dict:
     }
 
 
-def cargar_todo() -> dict:
-    """Lectura cacheada del libro completo, con un matiz: el FRACASO no se cachea.
+@st.cache_resource
+def _ultima_buena() -> dict:
+    """{fuente: última lectura que salió bien}, compartida por el servidor (ver con_respaldo)."""
+    return {}
 
-    Antes el return con error quedaba guardado por el @st.cache_data(ttl=45) y
-    durante hasta 45 segundos TODOS los reruns (tocar un filtro, cambiar de
-    sección, darle a actualizar) recibían el tablero vacío aunque Google ya
-    respondiera bien — de ahí el 'tengo que refrescar o cambiar el filtro varias
-    veces hasta que muestre todo'. Ahora el error se muestra una sola vez y el
-    siguiente rerun reintenta contra Google al instante.
-    """
-    _hilo.guardo = _hilo.repetida = False     # empieza una corrida: no arrastra nada de la anterior
+
+def con_respaldo(fuente: str, leer):
+    """(lectura, error). Si Google falla, la última lectura buena de esa `fuente` con el error al lado; None si
+    todavía no hubo ninguna (v7.0). Antes, un fallo de Google dejaba la pantalla vacía, como si no hubiera
+    datos. Escribir sobre una lectura vieja sigue siendo seguro: toda escritura vuelve a leer su fila en vivo."""
     try:
-        return {**_cargar_todo_remoto(), "token": token_lectura()}
+        lectura = leer()
     except Exception as e:  # noqa: BLE001 - la UI muestra este mensaje; nunca un traceback
-        return {**_tablero_vacio(), "error": str(e), "token": token_lectura()}
+        return _ultima_buena().get(fuente), str(e) or type(e).__name__
+    _ultima_buena()[fuente] = lectura
+    return lectura, None
+
+
+def cargar_todo() -> dict:
+    """Lectura cacheada del libro completo. El FRACASO no se cachea: la siguiente corrida vuelve a pedirle a
+    Google. Mientras tanto se entrega la última lectura buena; "vacia" dice que no hay ninguna."""
+    _hilo.guardo = _hilo.repetida = False     # empieza una corrida: no arrastra nada de la anterior
+    lectura, error = con_respaldo("principal", _cargar_todo_remoto)
+    return {**(lectura or _tablero_vacio()), "error": error, "vacia": lectura is None, "token": token_lectura()}
 
 
 @st.cache_resource
@@ -1620,18 +1630,17 @@ def _cargar_taller_remoto() -> dict:
 
 
 def cargar_taller() -> dict:
-    """Lectura cacheada del Sheet de Repuesto y Taller. El FRACASO no se cachea y nunca sube
-    como excepción: vuelve en "error" para que solo la sección Repuesto y Taller lo muestre."""
-    try:
-        r = _cargar_taller_remoto()
-    except Exception as e:  # noqa: BLE001 - la UI muestra este mensaje; nunca un traceback
+    """Lectura cacheada del Sheet de Repuesto y Taller. El FRACASO no se cachea y nunca sube como excepción:
+    vuelve en "error", con la última lectura buena si la hubo, para que solo esa sección lo muestre."""
+    r, error = con_respaldo("taller", _cargar_taller_remoto)
+    if r is None:
         return {"df": pd.DataFrame(columns=COLUMNAS_TALLER + ["FilaSheet"]),
-                "hora": ahora_rd(), "aviso": "", "error": str(e)}
+                "hora": ahora_rd(), "aviso": "", "error": error, "vacia": True}
     aviso = ""
     if len(r["df"]) + 1 >= MAX_FILAS_TALLER:
         aviso = (f"El Sheet de Repuesto y Taller llegó al tope de {MAX_FILAS_TALLER:,} filas que la app lee. "
                  "Puede haber renglones más abajo que no se muestran.")
-    return {"df": r["df"], "hora": r["hora"], "aviso": aviso, "error": None}
+    return {"df": r["df"], "hora": r["hora"], "aviso": aviso, "error": error, "vacia": False}
 
 
 # --- Escrituras -------------------------------------------------------------
@@ -1819,7 +1828,6 @@ def _escribir_log(fila: list):
             _refrescar_estructura()
             ws = get_worksheet(LOG_SHEET)
         ws.append_row(fila, value_input_option="RAW")
-        _leer_log.clear()
         _anotar_bitacora()
     except Exception as e:  # noqa: BLE001 - la acción principal ya se hizo; el fallo se anota
         if isinstance(e, gspread.exceptions.APIError) and _codigo_api(e) == 403:
@@ -2122,16 +2130,6 @@ def taller_limpiar(fila: int, snapshot: tuple):
         columnas = _DATOS_TALLER + [c for c in COLUMNAS_TALLER_ABONO if c in vivo]
         return None, {c: "" for c in columnas}, "borrado: " + _resumen_taller(vivo)
     return _taller_operar("Repuesto y Taller: eliminar", fila, snapshot, construir)
-
-
-@st.cache_data(ttl=60, show_spinner=False)
-def _leer_log(maximo: int = 300) -> pd.DataFrame:
-    ws = get_worksheet(LOG_SHEET)
-    if ws is None:
-        return pd.DataFrame(columns=COLUMNAS_LOG)
-    valores = _con_reintento(lambda: ws.get_all_values()) or []
-    df = _df_desde_valores(valores, COLUMNAS_LOG)
-    return df.tail(maximo).iloc[::-1].reset_index(drop=True)
 
 
 @_con_manejo_apierror

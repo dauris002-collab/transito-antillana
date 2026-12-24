@@ -252,21 +252,20 @@ def main():
 
     with st.spinner("Leyendo los embarques…"):
         datos = cargar_todo()
+    st.session_state["_recien_leido"] = True   # ver ui_componentes.lectura_vigente
 
     st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
     es_admin = st.session_state.rol == "admin"
     secciones = (["Dashboard", "Analítica", "Agregar", "Editar", "Carga masiva", "Histórico",
                   "Estatus de Pago", "Herramientas"]
                  if es_admin else ["Dashboard", "Analítica", "Histórico", "Estatus de Pago"])
-    # Órdenes de compra (Sheet aparte, secret ORDENES_SHEET_ID): sin el secret la sección no aparece.
-    # El rol "compras" (analistas de compras internacionales) solo ve Dashboard y esta sección.
+    # El rol "compras" (analistas de compras internacionales) solo ve Dashboard y Órdenes de compra: nunca los pagos,
+    # tampoco si falta el secret ORDENES_SHEET_ID (Sheet aparte), sin el cual esa sección no aparece.
+    if st.session_state.rol == "compras":
+        secciones = ["Dashboard"]
     if _ordenes_configurado():
-        if st.session_state.rol == "compras":
-            secciones = ["Dashboard", SECCION_ORDENES]
-        else:
-            antes = "Herramientas" if es_admin else None
-            secciones = (secciones[:secciones.index(antes)] + [SECCION_ORDENES, antes]
-                         + secciones[secciones.index(antes) + 1:]) if antes else secciones + [SECCION_ORDENES]
+        i = secciones.index("Herramientas") if es_admin else len(secciones)
+        secciones = secciones[:i] + [SECCION_ORDENES] + secciones[i:]
     # Taller (Sheet aparte) vive dentro de Estatus de Pago, como opción del filtro
     # "Origen", y solo si existe el secret TALLER_SHEET_ID. El rol "taller" ve el resto
     # como viewer (es_admin False) y solo escribe en Taller; el admin también.
@@ -319,6 +318,8 @@ def main():
     aviso_bitacora = st.empty()
     if es_admin:
         _avisar_bitacora(aviso_bitacora)
+    if datos["error"]:
+        _avisar_lectura(datos, es_admin)
 
     # Al cambiar de sección, la pantalla anterior desaparece de una vez en vez de
     # quedarse atenuada y mezclarse con la nueva mientras carga. Streamlit conserva
@@ -360,7 +361,24 @@ def _avisar_bitacora(hueco) -> None:
         hueco.empty()
 
 
+def _avisar_lectura(datos: dict, es_admin: bool) -> None:
+    """Google falló: qué pasó (el detalle técnico, solo al administrador) y de qué hora es lo que se ve."""
+    aviso = datos["error"] if es_admin else "No se pudieron leer los datos más recientes."
+    if datos["vacia"]:
+        st.error(f"{aviso} Pulsa ↻ Actualizar en unos segundos.")
+    else:
+        hora = datos["hora"].strftime("%I:%M %p").lstrip("0").lower()
+        st.error(f"{aviso} Lo que ves es de las {hora}; la app lo vuelve a intentar sola.")
+
+
+# Con Google caído y sin ninguna lectura previa, estas secciones no tienen nada que mostrar. Las demás leen
+# además otros Sheets o sirven para arreglar el problema.
+SECCIONES_DEL_SHEET = ("Dashboard", "Analítica", "Agregar", "Editar", "Carga masiva", "Histórico")
+
+
 def _pintar_seccion(cuerpo, seccion: str, datos: dict, es_admin: bool, taller_escribe) -> None:
+    if datos["vacia"] and seccion in SECCIONES_DEL_SHEET:
+        return
     with cuerpo:
         if seccion == "Dashboard":
             mostrar_dashboard(datos)

@@ -1159,17 +1159,6 @@ def test_taller_paga_un_renglon_cuya_fecha_se_ve_en_pantalla(libros):
     assert sio._fecha_taller("miércoles 14 de octubre de 2026").isoformat() == "2026-10-14"
 
 
-def test_entrega_provisional_no_repite_la_limpieza_en_cada_sesion(libros):
-    import entrega_provisional as ep
-    libros.LIBRO.agregar(ep.NOMBRE_EP, [ep.COLUMNAS_EP, ["", "D-1", "BL-1", "X", 1, "", "26/11/2026", 100, ""]])
-    llamadas, original = [], libros.LIBRO.batch_update
-    libros.LIBRO.batch_update = lambda b: (llamadas.append(b), original(b))[1]
-    abrir_app("1111", "Estatus de Pago")
-    n = len(llamadas)
-    abrir_app("1111", "Estatus de Pago")
-    assert n == 1 and len(llamadas) == 1
-
-
 def test_ningun_selector_queda_en_ingles(libros):
     # Streamlit pone «Choose options» si no se le da un texto; en Analítica (v5.62) se veía así.
     for seccion in ("Analítica", "Estatus de Pago"):

@@ -163,7 +163,6 @@ AVANZADOS = {"DESPACHADO", "EN TRÁNSITO", "EN PUERTO"}
 ESTATUS_ORDEN = ["ABIERTA", "COMPLETA", "CANCELADA"]
 CERRADOS_ORDEN = {"COMPLETA", "CANCELADA"}
 EMPRESAS = [EMPRESA_ANTILLANA, EMPRESA_TECNICARIBE, EMPRESA_MOTOR_IBERICO]
-SIN_ESTATUS = "SIN ESTATUS"
 SIN_ASIGNAR = "Sin asignar"
 
 _ALIAS_ESTATUS = {
@@ -624,27 +623,6 @@ def tablas(valores_o: list, hojas_d, resp_hojas: dict | None = None, valores_e: 
 # ---------------------------------------------------------------------------
 def _etq(est: str) -> str:
     return est.capitalize() if est else "Sin estatus"
-
-
-def estatus_derivado(ests: list, total_lineas: int, parcial: bool = False) -> str:
-    """Estatus de la ORDEN a partir de sus líneas abiertas. `ests`: estatus de las líneas abiertas
-    (SIN_ESTATUS para las vacías)."""
-    if total_lineas == 0:
-        return "Sin líneas"
-    if not ests:
-        return "Por cerrar"
-    s = set(ests)
-    if "BACKORDER" in s:
-        return "Backorder"
-    if len(s) == 1:
-        etiqueta = _etq(next(iter(s)))
-    elif s & AVANZADOS and s - AVANZADOS:
-        return "Despacho parcial"
-    else:
-        etiqueta = "En camino"
-    if parcial and (s & AVANZADOS) and etiqueta != "Sin estatus":
-        return etiqueta + " parcial"
-    return etiqueta
 
 
 def derivado_flujo(tramos: list) -> str:
@@ -1351,10 +1329,6 @@ def _lineas_txt(n: int) -> str:
     return f"{n} línea" if n == 1 else f"{n} líneas"
 
 
-def _encabezado(*_) -> None:
-    st.markdown(encabezado_html(NOMBRE_SECCION, "transito", hoy_rd().year), unsafe_allow_html=True)
-
-
 def _csv(df: pd.DataFrame) -> bytes:
     df = df.drop(columns=[c for c in ("NParte", "Solicitante", "Solicitantes", "Recepcion", "Puerto", "Despacho")
                           if c in df.columns and not any(_hay(x) and x != "" for x in df[c])])
@@ -2059,7 +2033,7 @@ def _pestana(vista, estado: dict, rol: str) -> None:
 def panel_ordenes(rol: str, token: str = "") -> None:
     """Contenido de la sección «Órdenes de compra». `token`: ver _leer_remoto."""
     st.markdown(tz.CSS, unsafe_allow_html=True)   # la ruta de etapas
-    _encabezado()
+    st.markdown(encabezado_html(NOMBRE_SECCION, "transito", hoy_rd().year), unsafe_allow_html=True)
     estado = _estado(token)
     datos, t, d = estado["datos"], estado["t"], estado["d"]
     if datos["error"]:

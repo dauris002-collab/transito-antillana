@@ -191,27 +191,6 @@ def _formato_pestana(ws) -> None:
     ws.spreadsheet.batch_update({"requests": peticiones})
 
 
-def quitar_validacion_fechas(ws=None) -> None:
-    """Pestañas ya creadas con la validación de fecha vieja: la quita de las 3 columnas de fecha
-    (los triángulos rojos). Mejor esfuerzo, idempotente, sin efecto en los datos."""
-    if ws is None:
-        ws = sio.get_spreadsheet().worksheet(NOMBRE_EP)
-    peticiones = []
-    for col in (COL_LLEGADA, COL_LIMITE, COL_PAGADO):
-        n = COLUMNAS_EP.index(col)
-        peticiones.append({"setDataValidation": {"range": {
-            "sheetId": ws.id, "startRowIndex": 1, "endRowIndex": 1000,
-            "startColumnIndex": n, "endColumnIndex": n + 1}}})   # sin "rule" = quita la validación
-    _con_reintento(lambda: ws.spreadsheet.batch_update({"requests": peticiones}))
-
-
-@st.cache_resource
-def _validacion_revisada() -> dict:
-    """v5.63: la limpieza de quitar_validacion_fechas se hace una vez por arranque del servidor. Antes, una por
-    sesión: cada vez que un administrador entraba, esta vista esperaba dos llamadas a Google."""
-    return {"hecho": False}
-
-
 def crear_pestana() -> tuple:
     """Crea la pestaña con sus encabezados justo ANTES de 'Pagos' (o al final si Pagos no
     existe). No pisa nada: si ya existe, no hace nada. Devuelve (ok, mensaje). Solo admin."""
@@ -474,12 +453,6 @@ def panel_entrega_provisional(es_admin: bool, token: str = ""):
             st.info(f"La pestaña '{NOMBRE_EP}' todavía no existe en el Sheet. Un administrador la crea "
                     "al abrir esta vista.")
         return
-    if es_admin and not _validacion_revisada()["hecho"]:
-        _validacion_revisada()["hecho"] = True   # sin reintentos
-        try:
-            quitar_validacion_fechas()
-        except Exception:  # noqa: BLE001 - cosmético
-            pass
     if datos["aviso"]:
         st.warning(datos["aviso"])
 

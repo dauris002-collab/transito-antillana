@@ -28,7 +28,7 @@ from sheets_io import (
     INDICE_ETAPA, MESES_ES_CORTO, MONEDA_CONCEPTO,
     _fecha_de_tokens, _interpretar_tokens, _norm, _slug_css, _tokenizar_fecha,
     a_numero, columna_de_valor, es_llego_no, es_llego_si,
-    es_numero, hoy_rd, parsear_fecha, sla_etapas,
+    hoy_rd, parsear_fecha, sla_etapas,
     _validar_orden_flujo,
 )
 
@@ -166,9 +166,6 @@ EST_RETRASADO = "Retrasado"
 EST_SIN_FECHA = "Sin fecha válida"
 
 
-STATUS_ORDER = [EST_RETRASADO, EST_PUERTO, EST_PROXIMO, EST_TRANSITO, EST_SIN_FECHA]
-
-
 PRIORIDAD_ESTADO = {EST_RETRASADO: 0, EST_PUERTO: 1, EST_PROXIMO: 2, EST_TRANSITO: 3, EST_SIN_FECHA: 4}
 
 
@@ -221,56 +218,6 @@ def _lleno(v) -> bool:
     except (TypeError, ValueError):
         pass
     return str(v).strip() != ""
-
-
-def resumen_atraso_puerto(df) -> dict:
-    """Lo que está en puerto/aeropuerto ahora mismo y cuánto lleva ahí.
-
-    No calcula dinero. El costo de la demora no se estima con una tarifa por día
-    —varía por naviera, terminal, volumen y espacio— sino que se observa
-    comparando el monto estimado con el realmente pagado; eso vive en el módulo
-    de Estatus de Pago. Aquí solo se cuentan días, que es lo que sí se sabe con
-    certeza desde tránsito.
-
-    Ya no distingue "atrasados": ese filtro comparaba los días en puerto contra
-    un umbral interno fijo, igual para carga marítima y aérea, que no reflejaba
-    ningún plazo contractual real. Lo único que este dato certifica es si el
-    embarque ya se declaró o no, así que el resumen se queda solo con eso.
-
-    Cada fila del detalle trae "lugar" ("puerto" o "aeropuerto") calculado a
-    partir de su propia columna Via_Transporte, para que un embarque aéreo
-    nunca aparezca etiquetado como si estuviera en un puerto marítimo."""
-    vacio = {"n_puerto": 0, "n_sin_declarar": 0, "dias_promedio": 0.0, "detalle": []}
-    if df is None or df.empty or "DiasEnPuerto" not in df.columns:
-        return vacio
-
-    n_puerto = n_sin_dec = 0
-    suma_dias = 0
-    detalle = []
-    for _, fila in df.iterrows():
-        dias = fila.get("DiasEnPuerto")
-        if not es_numero(dias):
-            continue
-        n_puerto += 1
-        suma_dias += int(dias)
-        sin_declarar = not _lleno(fila.get("F_Declaracion"))
-        if sin_declarar:
-            n_sin_dec += 1
-        detalle.append({
-            "bl": str(fila.get(COL_BL, "") or ""),
-            "oc": str(fila.get(COL_OC, "") or "").strip(),
-            "cat": fila.get("Categoria", ""),
-            "dias": int(dias),
-            "sin_declarar": sin_declarar,
-            "lugar": lugar_de(fila.get(COL_VIA, "")),
-        })
-
-    detalle.sort(key=lambda d: d["dias"], reverse=True)
-    return {
-        "n_puerto": n_puerto, "n_sin_declarar": n_sin_dec,
-        "dias_promedio": (suma_dias / n_puerto) if n_puerto else 0.0,
-        "detalle": detalle,
-    }
 
 
 def formato_corto(f) -> str:
@@ -389,35 +336,6 @@ def _etiqueta_mes_eta(clave: str) -> str:
         return "Sin ETA"
     anio, mes = clave.split("-")
     return f"{MESES_ES_CORTO[int(mes)]} {anio}"
-
-
-def contar_activos_por_mes_eta(df: pd.DataFrame) -> dict:
-    """Cuenta embarques ACTIVOS por mes de ETA, en vivo -- no se guarda un mes
-    fijo en ningún lado: si la ETA de una fila cambia de fecha, el conteo se
-    recalcula solo la próxima vez que se llame esta función.
-
-    Cuenta TODO lo activo sin importar la etapa (sin declarar, en trámite,
-    etc.) -- lo único que sale del conteo es lo ya archivado, porque eso ya
-    salió del tablero. Un embarque atrasado con ETA de un mes anterior sigue
-    contando en SU mes, no en un bucket aparte de 'vencidos': así el número
-    de un mes pasado que se mantiene alto es la señal de que hay atraso
-    acumulado ahí. Lo que no tiene un ETA interpretable va bajo la clave
-    'sin_eta', nunca se pierde del total.
-
-    Devuelve {clave_mes: cantidad, ...} ya ordenado cronológicamente, con
-    'sin_eta' (si existe) al final. clave_mes es 'AAAA-MM' -- usa
-    _etiqueta_mes_eta() para el texto que se le muestra al usuario."""
-    if df is None or df.empty or COL_ETA not in df.columns:
-        return {}
-    conteos = {}
-    for valor in df[COL_ETA]:
-        clave = _clave_mes_eta(parsear_fecha(valor))
-        conteos[clave] = conteos.get(clave, 0) + 1
-    meses = sorted(k for k in conteos if k != "sin_eta")
-    ordenado = {k: conteos[k] for k in meses}
-    if "sin_eta" in conteos:
-        ordenado["sin_eta"] = conteos["sin_eta"]
-    return ordenado
 
 
 def enriquecer(df: pd.DataFrame) -> pd.DataFrame:

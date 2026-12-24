@@ -38,6 +38,7 @@ from sheets_io import (
     guardar_pago, hoy_rd, invalidar_caches, marcar_estado_pago,
     parsear_fecha, registrar_log,
     igualar_llegadas_pagos, registrar_pago_realizado, registrar_sin_mora, sincronizar_pagos_con_transito,
+    token_lectura,
 )
 from logica import (clave_bl, clave_fila, enriquecer_pagos, esc, llegadas_desfasadas,
                     pagos_sin_empresa, resumen_pagos, texto_dias, totales_conceptos)
@@ -635,15 +636,6 @@ def _plan_captura(enriquecido: pd.DataFrame):
 _NOMBRE_EP = "Entrega Provisional"
 
 
-def _token_lectura(datos: dict) -> str:
-    """Llave de la caché de Entrega Provisional: datos["token"] (v5.43), que sube con cada escritura de
-    la app o ↻ Actualizar. Antes era la hora de la lectura principal; ahora esa lectura se renueva sola
-    en segundo plano y con la hora cada renovación hacía esperar a Google. Sin token (versión vieja de
-    sheets_io aún en memoria tras un push), la hora como antes."""
-    datos = datos or {}
-    return str(datos.get("token") or datos.get("hora") or "")
-
-
 @st.fragment
 def _vista_taller(escribe: bool) -> None:
     """Contenido de la pestaña Repuesto y Taller. Un fallo aquí se muestra dentro de su pestaña y
@@ -660,7 +652,7 @@ def _vista_taller(escribe: bool) -> None:
 
 
 @st.fragment
-def _vista_entrega_provisional(es_admin: bool, datos: dict) -> None:
+def _vista_entrega_provisional(es_admin: bool) -> None:
     """Contenido de la pestaña Entrega Provisional, con el mismo aislamiento de fallos."""
     try:
         from entrega_provisional import panel_entrega_provisional
@@ -668,7 +660,7 @@ def _vista_entrega_provisional(es_admin: bool, datos: dict) -> None:
         st.error(f"La vista de Entrega Provisional no pudo cargarse: {e}")
         return
     try:
-        panel_entrega_provisional(es_admin, _token_lectura(datos))
+        panel_entrega_provisional(es_admin, token_lectura())
     except Exception as e:  # noqa: BLE001
         st.error(f"Error en la vista de Entrega Provisional: {e}")
 
@@ -1162,7 +1154,7 @@ def panel_pagos(datos: dict, es_admin: bool, taller_escribe=None):
     with pestanas[0]:
         _panel_embarques(datos, es_admin)
     with pestanas[1]:
-        _vista_entrega_provisional(es_admin, datos)
+        _vista_entrega_provisional(es_admin)
     if taller_escribe is not None:
         with pestanas[2]:
             _vista_taller(bool(taller_escribe))

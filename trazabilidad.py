@@ -386,23 +386,6 @@ def html_ruta_libre(pasos: list) -> str:
             f'aria-hidden="true">{curvas}</svg>{nodos}</div>')
 
 
-def html_tarjeta(bl: str, detalles, fecha_liquidado, llegada, declaracion, almacen, cargo,
-                 tipo_recepcion: str = "", estancia: dict = None, insignia: str = "", avisos=(),
-                 siguiente: str = "") -> str:
-    """La tarjeta de un embarque: BL y detalles, y debajo la ruta de pasos con el estatus al final.
-    `estancia` (carga todavía en puerto o aeropuerto) = {"notas": [(texto, "" | "ojo" | "mal")]}.
-    `avisos` ya vienen escapados."""
-    partes = [escape(t) for t in (_texto_celda(d) for d in detalles) if t]
-    for texto, nivel in (estancia or {}).get("notas", ()):
-        partes.append(f'<span class="{nivel}">{escape(texto)}</span>')
-    sub = "".join(f" · {p}" for p in partes)
-    return (f'<div class="tz-cuerpo">'
-            f'<div class="tz-bl">{escape(bl) if bl else "(sin BL)"} {insignia}<span class="tz-sub">{sub}</span></div>'
-            f'{html_cinta(llegada, declaracion, almacen, cargo, tipo_recepcion, fecha_liquidado, siguiente)}'
-            + "".join(f'<div class="tz-aviso">⚠ {a}</div>' for a in avisos)
-            + '</div>')
-
-
 # ---------------------------------------------------------------------------
 # ESCRITURA
 # ---------------------------------------------------------------------------

@@ -66,15 +66,15 @@ def test_normalizar_estatus():
     assert oc.normalizar_estatus_orden("zzz")[1] is False
 
 
-def test_estatus_derivado():
-    f = oc.estatus_derivado
-    assert f([], 0) == "Sin líneas" and f([], 3) == "Por cerrar"
-    assert f(["COLOCADA", "BACKORDER"], 2) == "Backorder"
-    assert f(["COLOCADA", "COLOCADA"], 2) == "Colocada"
-    assert f(["COLOCADA", "DESPACHADO"], 2) == "Despacho parcial"
-    assert f(["CONFIRMADA", "COLOCADA"], 2) == "En camino"
-    assert f(["DESPACHADO"], 1, parcial=True) == "Despachado parcial"
-    assert f(["SIN ESTATUS"], 1) == "Sin estatus"
+def test_estatus_de_la_orden_segun_sus_tramos():
+    f = oc.derivado_flujo                                # [(paso, estatus de la línea, es el saldo)]
+    assert f([(0, "COLOCADA", False), (0, "BACKORDER", False)]) == "Backorder"
+    assert f([(0, "COLOCADA", False), (0, "", False)]) == "Colocada"
+    assert f([(0, "CONFIRMADA", False), (0, "COLOCADA", False)]) == "Confirmada parcial"
+    assert f([(0, "CONFIRMADA", False)]) == "Confirmada"
+    assert f([(0, "COLOCADA", False), (1, "DESPACHADO", False)]) == "Despacho parcial"
+    assert f([(1, "DESPACHADO", False)]) == "Salió de fábrica"
+    assert f([(1, "DESPACHADO", False), (3, "EN TRÁNSITO", False)]) == "En camino"
 
 
 def test_fechas_ambiguas_como_texto_se_detectan_y_las_reales_no():
@@ -105,6 +105,11 @@ def _fila_orden(ses, doc):
     return oc._html_orden(d["ordenes"][d["ordenes"].Doc == doc].iloc[0], d["lineas"][d["lineas"].Doc == doc])
 
 
+def _fecha(dias: int) -> str:
+    """Como sale en pantalla el día de hoy + `dias`: el libro de prueba tiene fechas relativas a hoy."""
+    return sio.formato_eta(HOY() + timedelta(days=dias))
+
+
 def _etapas(h):
     """[(etapa, texto, estado)] del recorrido grande de una orden."""
     import re
@@ -114,7 +119,7 @@ def _etapas(h):
 
 def test_recorrido_de_la_orden_dice_cuantas_lineas_hay_en_cada_etapa(ses):
     h = _detalle(ses, "4300000448")   # 1 COLOCADA, 1 DESPACHADO con embarque (DHL), 1 COMPLETO cerrada
-    assert [e for e in _etapas(h) if e[1]] == [("Colocada", "25 nov 2026", "ok"), ("Embarcada", "1 línea", "med"),
+    assert [e for e in _etapas(h) if e[1]] == [("Colocada", _fecha(-28), "ok"), ("Embarcada", "1 línea", "med"),
                                               ("Almacén", "1 línea", "med")]
     assert _etapas(h)[1] == ("Salió de fábrica", "", "med"), "una ya salió y la otra no: verde a medias"
     assert "Colocación</small>" not in h, "la fecha ya está en la ruta"
@@ -126,7 +131,7 @@ def test_recorrido_de_la_orden_dice_cuantas_lineas_hay_en_cada_etapa(ses):
 def test_recorrido_avisa_el_backorder_y_el_eta_que_falta(ses):
     h = _detalle(ses, "4300000455")   # BACKORDER (2 de 5 enviadas) + DESPACHADO A INTRANS sin fechas
     e = _etapas(h)
-    assert e[0][1:] == ("05 dic 2026", "ok"), "colocada, con su fecha"
+    assert e[0][1:] == (_fecha(-18), "ok"), "colocada, con su fecha"
     assert e[1] == ("Salió de fábrica", "2 líneas, 1 en backorder", "amb"), "lo que el proveedor debe no ha salido"
     assert "ETA</small>sin fecha" in h, "algo ya despachado y sin ETA se dice"
 
@@ -648,22 +653,10 @@ def test_no_parte_ni_solicitante_se_dibujan_pero_se_pueden_buscar(ses2):
     assert oc._norm("P-141132") in o.loc["4100003641", "Haystack"], "la búsqueda de la Vista general encuentra el No. Parte"
 
 
-def test_el_encabezado_ya_no_muestra_la_hora_de_lectura():
+def test_el_encabezado_ya_no_muestra_la_hora_de_lectura(libros):
     # v5.39: se quitó la línea «Sheet de órdenes … leído a las …» (pedido de Dauris).
-    import datetime as _dt
-    h = _dt.datetime(2026, 11, 25, 21, 40)
-    antes = oc._encabezado.__code__
-    out = []
-    import streamlit as st
-    orig = st.markdown
-    try:
-        st.markdown = lambda t, **k: out.append(t)
-        oc._encabezado(h, "Seguimiento_Ordenes_Compra_v3")
-        oc._encabezado(h)
-    finally:
-        st.markdown = orig
-    assert all("leído a las" not in t and "eh-sello" not in t for t in out)
-    assert oc.NOMBRE_SECCION in out[0]
+    md = _md(_seccion())
+    assert "leído a las" not in md and f'eh-titulo">{oc.NOMBRE_SECCION}' in md
 
 
 def _poner_coment(ses2, hoja, fila, texto):
@@ -978,3 +971,37 @@ def test_cada_avance_de_la_orden_se_pone_en_verde():
     assert todas[1][1] == "ok" and "nov" in todas[1][0], "todas salieron el mismo día: se dice la fecha"
     assert [e for _, e in estados({"salfab": f, "consol": c}, {"salfab": f})] == ["ok", "ok", "med", "no"]
     assert oc._pasos_orden(*_orden_de({}, Colocacion=None))[0][1:3] == ("", "ok"), "sin fecha no se inventa"
+
+
+def test_las_ordenes_se_arman_una_vez_por_lectura_y_no_en_cada_clic(libros, monkeypatch):
+    """v7.0: cada filtro o contenedor volvía a armar todas las órdenes y su HTML (~200 ms por clic)."""
+    veces, original = [], oc.construir
+    monkeypatch.setattr(oc, "construir", lambda *a, **k: (veces.append(1), original(*a, **k))[1])
+    at = _seccion()
+    primera = [m.value for m in at.markdown]
+    at.text_input(key="oc_g_q").set_value("4300000455").run()
+    at.text_input(key="oc_g_q").set_value("").run()
+    sin_errores(at)
+    assert len(veces) == 1 and [m.value for m in at.markdown] == primera
+    import sheets_io as sio
+    sio.invalidar_caches()                                     # guardar o ↻ Actualizar: lectura nueva
+    at.run()
+    assert len(veces) == 2
+
+
+def test_una_pestana_de_ordenes_usa_la_lectura_vigente(libros):
+    """Al filtrar corre solo la pestaña tocada: no debe quedarse con las órdenes de cuando se abrió la pantalla."""
+    import streamlit as st
+    viejo = oc._estado("g0")
+    assert viejo["d"]
+    recibido = []
+
+    def vista(estado, usuario, rol):
+        recibido.append(estado)
+    st.session_state["_oc_frescas"] = {"vista"}
+    oc._pestana.__wrapped__(vista, viejo, "admin")
+    assert recibido[-1] is viejo, "corrida completa: no se relee"
+    import sheets_io as sio
+    sio.invalidar_caches()
+    oc._pestana.__wrapped__(vista, viejo, "admin")
+    assert recibido[-1]["datos"]["hora"] >= viejo["datos"]["hora"] and recibido[-1]["d"] is not viejo["d"]

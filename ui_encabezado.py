@@ -25,6 +25,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+from datetime import datetime
 from html import escape
 from pathlib import Path
 
@@ -135,13 +136,12 @@ def _ruta_pagos() -> str:
             f'{_nodo(_MONEDA, c, "Pagado")}{_L}{_punto(_AZUL_MOTOR_IBERICO)}</div>')
 
 
-def encabezado_html(titulo: str, ruta: str, anio: int, sello: str, subtitulo_extra: str = "") -> str:
-    """ruta: 'transito', 'pagos' o 'taller' (sin ruta). `sello` ya no se muestra (v5.39, pedido de
-    Dauris); el parámetro se conserva para no tocar a los cinco que llaman a esta función."""
-    bloque_ruta = "" if ruta == "taller" else (_ruta_pagos() if ruta == "pagos" else _ruta_transito())
+def encabezado_html(titulo: str, ruta: str, anio: int, sello: str = "") -> str:
+    """ruta: 'transito' o 'pagos'. `sello` ya no se muestra (v5.39, pedido de Dauris)."""
+    bloque_ruta = _ruta_pagos() if ruta == "pagos" else _ruta_transito()
     return (f'{_CSS}<div class="eh">{_marca()}{bloque_ruta}'
             f'<div class="eh-titulo">{escape(titulo)}</div>'
-            f'<div class="eh-sub">Logística e Importaciones {anio}{escape(subtitulo_extra)}</div></div>')
+            f'<div class="eh-sub">Logística e Importaciones {anio}</div></div>')
 
 
 def restaurar_filtro(clave: str, opciones: list, defecto="Todos") -> None:
@@ -200,6 +200,17 @@ def limpiar_filtro(clave: str) -> None:
     if clave_widget:
         st.session_state.pop(clave_widget, None)
     st.session_state.pop(clave + "_ult", None)
+
+
+def avisar_lectura(error: str, hora=None) -> None:
+    """Google no respondió. `hora`: la de la última lectura buena, que es la que se está viendo; None si no hay."""
+    error = error.replace("$", "\\$").rstrip(". ") + "."
+    if hora is None:
+        st.error(f"{error} Pulsa ↻ Actualizar en unos segundos.")
+        return
+    dia = "" if hora.date() == datetime.now(hora.tzinfo).date() else f" del {hora:%d/%m/%Y}"
+    st.error(f"{error} Lo que ves es de las {hora.strftime('%I:%M %p').lstrip('0').lower()}{dia}; "
+             "la app lo vuelve a intentar sola.")
 
 
 def avisar_tras_recarga(texto: str, tipo: str = "ok") -> None:

@@ -19,15 +19,15 @@ import streamlit as st
 
 import sheets_io as _sio
 from sheets_io import (
-    CACHE_TTL, CATEGORIAS, COL_ACTUALIZACION, COL_BL, COL_CANT, COL_CLIENTE_STOCK, COL_DESC,
+    CATEGORIAS, COL_ACTUALIZACION, COL_BL, COL_CANT, COL_CLIENTE_STOCK, COL_DESC,
     COL_EE, COL_EMPRESA_EMBARQUE, COL_ETA, COL_FECHA_ALMACEN, COL_FECHA_DECLARACION,
     COL_FECHA_LLEGADA_PUERTO, COL_FECHA_SALIDA, COL_LLEGO, COL_MODELO, COL_OC,
     COL_PAIS, COL_VIA, MESES_ES, MESES_ES_CORTO, NO_ESPECIFICADO,
-    REQUIRED_COLUMNS, VIA_AEREA, VIA_MARITIMA,
+    REQUIRED_COLUMNS, TTL_CALCULO, VIA_AEREA, VIA_MARITIMA,
     COLUMNAS_LOG, LOG_SHEET, _codigo_api, _df_desde_valores, get_worksheet,
-    _con_reintento, _leer_log, _norm, _norm_encabezado, _refrescar_estructura, _validar_orden_flujo,
+    _con_reintento, _norm, _norm_encabezado, _refrescar_estructura, _validar_orden_flujo,
     actualizar_embarque, ahora_rd, append_row, append_rows_bulk, es_llego_si,
-    corregir_fechas_recibido, es_numero, get_spreadsheet, hoy_rd, invalidar_caches, normalizar_etas,
+    corregir_fechas_recibido, get_spreadsheet, hoy_rd, invalidar_caches, normalizar_etas,
     parsear_fecha, quitar_de_recibido, registrar_log, sincronizar_pagos_con_transito,
     sla_etapas, validar_eta_confirmado, RECIBIDO_SHEET,
 )
@@ -38,7 +38,7 @@ from logica import (
     analizar_eta, canonizar_empresa, clave_bl, clave_fila, empresa_de_embarque, esc,
 )
 from ui_componentes import (
-    VERSION_APP, _df_a_excel, _enriquecer_cacheado, rerun_fragmento, selector_horizontal,
+    VERSION_APP, _al_dia, _df_a_excel, _enriquecer_cacheado, paises_legibles, selector_horizontal,
 )
 from ui_encabezado import avisar_tras_recarga, encabezado_html, limpiar_filtro, selectbox_sincronizado, valor_previo
 import trazabilidad as tz
@@ -46,17 +46,22 @@ import ui_historico as uh
 import ui_tablero as tb
 
 
+def _titulo(texto: str) -> None:
+    """El mismo encabezado que las demás secciones."""
+    st.markdown(encabezado_html(texto, "transito", hoy_rd().year), unsafe_allow_html=True)
+
+
 # ---------------------------------------------------------------------------
 # ALTA MANUAL
 # ---------------------------------------------------------------------------
 def _bls_existentes(datos: dict) -> set:
-    activos = set(datos["activos"][COL_BL].astype(str).str.strip()) if not datos["activos"].empty else set()
-    historicos = set(datos["historico"][COL_BL].astype(str).str.strip()) if not datos["historico"].empty else set()
-    return {b for b in activos | historicos if b}
+    """Llaves (clave_bl) de todo lo activo y lo archivado. Con el texto exacto, «abc-1» entraba aunque ya
+    existiera «ABC-1»: dos embarques en Tránsito y un solo expediente en Pagos."""
+    return {clave_bl(b) for d in (datos["activos"], datos["historico"]) if not d.empty for b in d[COL_BL]} - {""}
 
 
 def form_alta_manual(datos: dict):
-    st.subheader("Agregar embarque")
+    _titulo("Agregar Embarque")
     # La Categoría vive FUERA del form: así, al elegirla, la app puede mostrar
     # solo los campos que esa categoría usa de verdad (dentro de un st.form los
     # demás widgets no reaccionan hasta el submit). No todas traen Modelo/Serie,
@@ -107,7 +112,7 @@ def form_alta_manual(datos: dict):
     if not bl.strip() or not descripcion.strip():
         st.error("BL y Descripción son obligatorios.")
         return
-    if bl.strip() in _bls_existentes(datos):
+    if clave_bl(bl) in _bls_existentes(datos):
         st.error(f"Ya existe un embarque con el BL '{bl.strip()}' (activo o en el histórico). "
                  "Si es un embarque parcial del mismo BL, agrégale un sufijo (por ejemplo "
                  f"'{bl.strip()}-2') para poder distinguirlos.")
@@ -159,6 +164,7 @@ def form_alta_manual(datos: dict):
             avisar_tras_recarga(f"El embarque se guardó, pero no se pudo reflejar en Pagos automáticamente "
                                 f"({msg_pago}). Se sincronizará solo la próxima vez que alguien abra esa pestaña.",
                                 "aviso")
+        invalidar_caches()   # otra vez: la lectura de fondo pudo pasar antes de crear la fila de Pagos
         avisar_tras_recarga(f"Embarque {bl.strip()} guardado en '{categoria}'.")
         st.rerun()
     else:
@@ -169,7 +175,7 @@ def form_alta_manual(datos: dict):
 # EDICIÓN
 # ---------------------------------------------------------------------------
 def form_editar(datos: dict):
-    st.subheader("Editar embarque")
+    _titulo("Editar Embarque")
     df = datos["activos"]
     if df.empty:
         st.info("No hay embarques cargados.")
@@ -292,7 +298,7 @@ def form_editar(datos: dict):
     if salida and eta and salida > eta:
         st.error("La fecha de salida no puede ser posterior al ETA.")
         return
-    if bl_nuevo.strip() != bl_original and bl_nuevo.strip() in _bls_existentes(datos):
+    if clave_bl(bl_nuevo) != clave_bl(bl_original) and clave_bl(bl_nuevo) in _bls_existentes(datos):
         st.error(f"Ya existe otro embarque con el BL '{bl_nuevo.strip()}'.")
         return
     # Se valida aquí además de en sheets_io para dar el mensaje antes de gastar
@@ -348,7 +354,6 @@ def form_editar(datos: dict):
 # ---------------------------------------------------------------------------
 # CARGA MASIVA
 # ---------------------------------------------------------------------------
-@st.cache_data(show_spinner=False)
 def _plantilla_excel() -> bytes:
     buffer = io.BytesIO()
     columnas = REQUIRED_COLUMNS + [COL_MODELO, COL_FECHA_SALIDA, COL_CLIENTE_STOCK, COL_VIA,
@@ -374,10 +379,11 @@ def _plantilla_excel() -> bytes:
 
 
 def form_carga_masiva(datos: dict):
-    st.subheader("Carga masiva desde Excel")
+    _titulo("Carga Masiva desde Excel")
     st.download_button(
         "Descargar plantilla",
-        data=_plantilla_excel(),
+        data=_plantilla_excel,
+        on_click="ignore",
         file_name="plantilla_embarques_antillana.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
@@ -509,14 +515,15 @@ def form_carga_masiva(datos: dict):
         nuevo[COL_VIA] = via_defecto
 
     existentes = _bls_existentes(datos)
-    bl_norm = nuevo[COL_BL].astype(str).str.strip()
+    bl_escrito = nuevo[COL_BL].astype(str).str.strip()
+    bl_norm = bl_escrito.map(clave_bl)
     dup_archivo = bl_norm.duplicated(keep="first") & bl_norm.ne("")
     if dup_archivo.any():
         st.warning("El archivo trae BL repetidos internamente; solo se cargará la primera aparición de: " +
-                   ", ".join(sorted(set(bl_norm[dup_archivo]))))
+                   ", ".join(sorted(set(bl_escrito[dup_archivo]))))
     es_dup = bl_norm.isin(existentes) | dup_archivo
     if es_dup.any():
-        ya = sorted({b for b in bl_norm[bl_norm.isin(existentes)] if b})
+        ya = sorted({b for b in bl_escrito[bl_norm.isin(existentes)] if b})
         if ya:
             st.warning("Estos BL ya existen en el sistema y no se cargarán de nuevo: " + ", ".join(ya))
 
@@ -540,6 +547,7 @@ def form_carga_masiva(datos: dict):
                 avisar_tras_recarga(f"Los embarques se cargaron, pero no se pudieron reflejar en Pagos "
                                     f"automáticamente ({msg_pago}). Se sincronizarán solos la próxima vez "
                                     "que alguien abra esa pestaña.", "aviso")
+            invalidar_caches()   # otra vez: la lectura de fondo pudo pasar antes de crear las filas de Pagos
             avisar_tras_recarga(f"{len(nuevos)} embarque(s) cargado(s) en '{categoria}'.")
             st.rerun()
         else:
@@ -549,7 +557,7 @@ def form_carga_masiva(datos: dict):
 # ---------------------------------------------------------------------------
 # HISTÓRICO
 # ---------------------------------------------------------------------------
-@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+@st.cache_data(ttl=TTL_CALCULO, max_entries=4, show_spinner=False)
 def _preparar_historico(historico: pd.DataFrame) -> pd.DataFrame:
     """Histórico crudo -> DataFrame con fecha parseada, año, mes y tiempos de
     ciclo. Nada se borra nunca de la pestaña 'Recibido (Mes)': cada recepción
@@ -568,6 +576,8 @@ def _preparar_historico(historico: pd.DataFrame) -> pd.DataFrame:
         return df
     df["Anio"] = [f.year for f in df["FechaParsed"]]
     df["Mes"] = [f.month for f in df["FechaParsed"]]
+    if COL_PAIS in df.columns:
+        df[COL_PAIS] = paises_legibles(df[COL_PAIS])
     if "Categoria_Origen" in df.columns:
         df["Categoria_Origen"] = df["Categoria_Origen"].replace("", "Sin categoría").fillna("Sin categoría")
     else:
@@ -623,9 +633,6 @@ def _tabla_detalle(df: pd.DataFrame) -> pd.DataFrame:
     return salida.reset_index(drop=True)
 
 
-HISTORICO_POR_PAGINA = 25
-
-
 def _fechas_paso(fila: dict) -> tuple:
     """(llegada, declaración, almacén) de un recibido, para la ruta de pasos."""
     return (parsear_fecha(fila.get(COL_FECHA_LLEGADA_PUERTO, "")) or parsear_fecha(fila.get(COL_ETA, "")),
@@ -651,21 +658,17 @@ def _acciones_recibido(fila: dict, clave: str, sfx: str, llave: str, liquidado: 
         if accion[0] == "liq":
             _liquidar_con_cotejo(fila, sfx, llave, datos)
         elif accion[0] == "ed":
-            _form_fechas_recibido(fila, sfx, llave)
+            _form_fechas_recibido(fila, llave)
         else:
             _revertir_recepcion(fila, sfx, llave)
 
 
 def _tabla_recibidos(vista: pd.DataFrame, rol: str, sfx: str, encabezado: str, html_de, liquidaciones: pd.Series,
-                     datos: dict, vacio: str):
+                     datos: dict, vacio: str, descarga: dict | None = None):
     """La tabla del Histórico, por páginas. `html_de(idx, fila, abierta)` arma cada fila. Las acciones van
     dentro de la fila y solo las ve el administrador."""
-    llave, llave_n = f"hist_accion{sfx}", f"hist_n{sfx}"
-    firma = tuple(vista.index)
-    if st.session_state.get(f"hist_firma{sfx}") != firma:   # cambió un filtro: primera página
-        st.session_state[f"hist_firma{sfx}"] = firma
-        st.session_state[llave_n] = HISTORICO_POR_PAGINA
-    n = st.session_state.get(llave_n, HISTORICO_POR_PAGINA)
+    llave = f"hist_accion{sfx}"
+    n = tb.filas_a_la_vista(f"hist{sfx}", tuple(vista.index))
     visibles = vista.head(n)
     accion, claves = st.session_state.get(llave), set()
     with st.container(key=f"tbl_hist{sfx}", gap=None):
@@ -687,10 +690,7 @@ def _tabla_recibidos(vista: pd.DataFrame, rol: str, sfx: str, encabezado: str, h
                         st.caption("Sin BL: no se puede gestionar desde aquí.")
             if accion and accion[1] not in claves:   # la fila ya no está a la vista: se olvida la acción
                 st.session_state[llave] = None
-    if len(vista) > n:
-        with st.container(key=f"tblnk_hist{sfx}", horizontal=True):
-            st.button(f"Mostrar más ({len(vista) - n} restantes)", key=f"hist_mas{sfx}",
-                      on_click=lambda: st.session_state.update({llave_n: n + HISTORICO_POR_PAGINA}))
+    tb.pie_de_tabla(f"hist{sfx}", len(vista), n, descarga=descarga)
 
 
 @st.fragment
@@ -698,6 +698,7 @@ def _liquidacion_vista(df: pd.DataFrame, rol: str, datos: dict):
     """Lista «Liquidación» del Histórico: todo lo recibido (cualquier año y tipo), lo que lleva más tiempo
     esperando primero. El administrador liquida o quita la liquidación con el cotejo a la vista y puede
     corregir las fechas, dentro de cada fila."""
+    df, datos = _al_dia(df, datos, lambda d: _preparar_historico(d["historico"]))
     liquidaciones = pd.Series(tz.fechas_liquidacion(df), index=df.index, dtype=object)
     liquidado = liquidaciones.notna()
     cargos, aviso = tz.leer_cargos(datos, df[COL_BL])
@@ -716,15 +717,12 @@ def _liquidacion_vista(df: pd.DataFrame, rol: str, datos: dict):
         st.button("Limpiar", key="limpiar_liq", on_click=lambda: st.session_state.update(hist_liq_busca="", hist_liq_ver="sin"))
     promedio = uh.promedio(espera[~liquidado])[0].replace(" d", "")
     pieza = lambda i, t, p, c: dict(id=i, titulo=t, valor=int(grupos[i].sum()), pie=p, color=c, activo=ver == i, base=i == "sin")   # noqa: E731
-    tocado = tb.contenedores("liq", [
+    tb.contenedores("liq", [
         pieza("sin", "Sin liquidar", "embarques", "rojo"), pieza("ok", "Listos", "para liquidar", "verde"),
         pieza("falta", "Con pendientes", "les falta un paso", "ambar"),
         dict(id="espera", titulo="Espera", valor=promedio, pie="días en promedio", color="indigo", fijo=True),
         pieza("liq", "Liquidados", "embarques", "azul"),
-    ])
-    if tocado and tocado != "espera":
-        st.session_state["hist_liq_ver"] = "sin" if tocado == ver else tocado
-        rerun_fragmento()
+    ], tb.alternar("hist_liq_ver", "sin"))
     if aviso:
         st.caption(aviso)
 
@@ -745,9 +743,21 @@ def _liquidacion_vista(df: pd.DataFrame, rol: str, datos: dict):
         "No hay embarques con esta selección.")
 
 
+VISTAS_HISTORICO = {"almacen": ("Almacén", ""), "cif": ("Venta CIF", "_cif"), "cliente": ("Enviado al cliente", "_cliente")}
+
+
+def _de_la_vista(df: pd.DataFrame, vista: str) -> pd.DataFrame:
+    """Los recibidos de una lista del Histórico, según Tipo_Recepcion."""
+    tipo = (df["Tipo_Recepcion"].astype(str).str.strip() if "Tipo_Recepcion" in df.columns
+            else pd.Series([""] * len(df), index=df.index))
+    if vista == "almacen":
+        return df[~tipo.isin(["Venta CIF", "Enviado al Cliente"])]
+    return df[tipo == ("Venta CIF" if vista == "cif" else "Enviado al Cliente")]
+
+
 def mostrar_historico(datos: dict, rol: str):
     st.markdown(uh.CSS + tz.CSS, unsafe_allow_html=True)
-    st.markdown(encabezado_html("Histórico de Cargas", "transito", hoy_rd().year, ""), unsafe_allow_html=True)
+    st.markdown(encabezado_html("Histórico de Cargas", "transito", hoy_rd().year), unsafe_allow_html=True)
 
     crudo = datos["historico"]
     df = _preparar_historico(crudo)
@@ -770,27 +780,21 @@ def mostrar_historico(datos: dict, rol: str):
     # «Enviado al Cliente» no, así que no se mezclan con los ciclos ni con el conteo de almacén.
     # v5.59: selector con el estilo de las categorías de Tránsito en vez de st.tabs (con tabs se
     # ejecutaban las cuatro vistas en cada recarga). Las claves de la vista de almacén son las de siempre.
-    tipo = (df["Tipo_Recepcion"].astype(str).str.strip() if "Tipo_Recepcion" in df.columns
-            else pd.Series([""] * len(df), index=df.index))
-    vistas = {"almacen": ("Almacén", "", "", ~tipo.isin(["Venta CIF", "Enviado al Cliente"])),
-              "cif": ("Venta CIF", "_cif", "_cif", tipo == "Venta CIF"),
-              "cliente": ("Enviado al cliente", "_cliente", "_cliente", tipo == "Enviado al Cliente")}
     sin_liquidar = sum(1 for f in tz.fechas_liquidacion(df) if f is None)
 
-    def rotulo(k):
-        return f"Liquidación · {sin_liquidar}" if k == "liq" else f"{vistas[k][0]} · {int(vistas[k][3].sum())}"
-
+    rotulos = {k: f"{nombre} · {len(_de_la_vista(df, k))}" for k, (nombre, _) in VISTAS_HISTORICO.items()} \
+        | {"liq": f"Liquidación · {sin_liquidar}"}
     with st.container(key="tbseg_corta_hist"):
-        elegido = selector_horizontal("Tipo de recepción", list(vistas) + ["liq"], key="hist_flujo", formato=rotulo, ancho="content")
+        elegido = selector_horizontal("Tipo de recepción", list(rotulos), key="hist_flujo", formato=rotulos.get, ancho="content")
     if elegido == "liq":
         _liquidacion_vista(df, rol, datos)
         return
-    nombre, sfx, arch, mascara = vistas[elegido]
-    df_t = df[mascara]
+    nombre, sfx = VISTAS_HISTORICO[elegido]
+    df_t = _de_la_vista(df, elegido)
     if df_t.empty:
         st.info(f"No hay embarques archivados como «{nombre}».")
         return
-    _historico_vista(df_t, rol, sfx, arch, datos)
+    _historico_vista(df_t, rol, sfx, sfx, datos)
 
 
 def _opciones_periodo(df: pd.DataFrame) -> list:
@@ -822,6 +826,9 @@ def _limpiar_historico(sfx: str, inicial):
 @st.fragment   # v5.47: filtrar no recalcula la app entera
 def _historico_vista(df: pd.DataFrame, rol: str, sfx: str, arch: str, datos: dict):
     """Lo recibido en el periodo: contenedores, la curva por mes (tocar un mes lo elige) y la tabla."""
+    lista = next(k for k, (_, s) in VISTAS_HISTORICO.items() if s == sfx)
+    al_dia = _al_dia(df, datos, lambda d: _de_la_vista(_preparar_historico(d["historico"]), lista))
+    df, datos = al_dia if len(al_dia[0]) else (df, datos)   # si la lista quedó vacía, lo dice la próxima corrida completa
     hoy = hoy_rd()
     es_almacen = sfx == ""
     clave_periodo, clave_curva = f"hist_periodo{sfx}", f"hist{sfx or '_alm'}"
@@ -855,7 +862,7 @@ def _historico_vista(df: pd.DataFrame, rol: str, sfx: str, arch: str, datos: dic
     etiqueta = _rotulo_periodo(periodo)
     ver = st.session_state.get(f"hist_ver{sfx}", "todos")
     dias = lambda c: uh.promedio(filtrado[c])[0].replace(" d", "")   # noqa: E731
-    tocado = tb.contenedores(f"hist{sfx}", [
+    tb.contenedores(f"hist{sfx}", [
         dict(id="todos", titulo="Recibidos", valor=len(filtrado), color="teal", activo=ver == "todos", base=True,
              pie=f"en {MESES_ES[periodo[2]].lower()}" if periodo[0] == "mes" else f"en {periodo[1]}"),
         dict(id="sin", titulo="Sin liquidar", valor=int((~liquidado).sum()), pie="embarques", color="rojo", activo=ver == "sin"),
@@ -864,10 +871,7 @@ def _historico_vista(df: pd.DataFrame, rol: str, sfx: str, arch: str, datos: dic
              pie="días en promedio", color="indigo", fijo=True),
         dict(id="dec", titulo="Llegada a declaración", valor=dias("CicloLlegadaDeclaracion"), pie="días en promedio",
              color="pizarra", fijo=True),
-    ])
-    if tocado in ("todos", "sin", "liq"):
-        st.session_state[f"hist_ver{sfx}"] = "todos" if tocado == ver else tocado
-        rerun_fragmento()
+    ], tb.alternar(f"hist_ver{sfx}", "todos"))
 
     # -------------------- RECIBIDOS POR MES --------------------
     meses = _meses_de_la_curva(df, periodo[1], hoy)
@@ -913,13 +917,10 @@ def _historico_vista(df: pd.DataFrame, rol: str, sfx: str, arch: str, datos: dic
     _tabla_recibidos(vista, rol, sfx, tb.encabezado_tabla(
         "tb-gH", ["Empresa", "BL", "Descripción", "Origen", "Recibido",
                   "Puerto a almacén" if es_almacen else "Llegada a declaración", "Estado"]), html_de, liquidaciones, datos,
-        "Ningún embarque coincide con lo que buscas." if buscado or pais != "Todos" else "No hay embarques con esta selección.")
-    with st.container(key=f"tblnk_pie{sfx}", horizontal=True):
-        st.download_button(
-            "Descargar Excel", data=lambda: _df_a_excel(_tabla_detalle(vista.iloc[::-1]), etiqueta[:31]), on_click="ignore",
-            file_name=f"recibidos{arch}_{periodo[1]}{f'_{periodo[2]:02d}' if periodo[0] == 'mes' else ''}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"dl_mes{sfx}",
-        )
+        "Ningún embarque coincide con lo que buscas." if buscado or pais != "Todos" else "No hay embarques con esta selección.",
+        dict(label="Descargar Excel", data=lambda: _df_a_excel(_tabla_detalle(vista.iloc[::-1]), etiqueta),
+             file_name=f"recibidos{arch}_{periodo[1]}{f'_{periodo[2]:02d}' if periodo[0] == 'mes' else ''}.xlsx",
+             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"dl_mes{sfx}"))
     _resumen_anual(df, sfx, arch)
 
 
@@ -1009,7 +1010,7 @@ def _revertir_recepcion(fila: dict, sfx: str, llave: str):
             st.error(mensaje)
 
 
-def _form_fechas_recibido(fila_f: dict, sfx: str, llave: str):
+def _form_fechas_recibido(fila_f: dict, llave: str):
     bl_f = str(fila_f[COL_BL]).strip()
     sufijo = f"{bl_f}_{fila_f.get('FilaSheet', '')}"
     f_puerto, f_decl, f_alm = (_fecha_o_none(fila_f.get(k)) for k in ("F_Puerto", "F_Declaracion", "F_Almacen"))
@@ -1345,7 +1346,7 @@ def _herramienta_respaldo():
             st.session_state["respaldo_filas"] = filas
     if st.session_state.get("respaldo_bytes"):
         st.download_button(
-            f"⬇ Descargar {st.session_state['respaldo_nombre']} "
+            f"Descargar {st.session_state['respaldo_nombre']} "
             f"({st.session_state.get('respaldo_filas', 0)} filas)",
             data=st.session_state["respaldo_bytes"],
             file_name=st.session_state["respaldo_nombre"],
@@ -1456,7 +1457,6 @@ def archivar_bitacora():
                            "servicio no está entre sus editores. No se borró nada.")
         return False, f"Google Sheets rechazó la operación ({e}). No se borró nada de 'Log' que no estuviera copiado."
     _leer_bitacora.clear()
-    _leer_log.clear()
     anios = ", ".join(f"{a} ({len(v)})" for a, v in sorted(por_anio.items()))
     registrar_log("Bitácora archivada", detalle=f"{k} registro(s) movidos a 'Log AAAA': {anios}")
     return True, f"{k} registro(s) archivados por año: {anios}."
@@ -1501,7 +1501,7 @@ def _herramienta_bitacora():
                                                          if len(registros) > MAX_FILAS_BITACORA_PANTALLA else "")
                     + "</div>", unsafe_allow_html=True)
         st.dataframe(registros.head(MAX_FILAS_BITACORA_PANTALLA), width="stretch", hide_index=True, height=340)
-        st.download_button(f"Descargar '{titulo}' completa (CSV)", registros.to_csv(index=False).encode("utf-8-sig"),
+        st.download_button(f"Descargar '{titulo}' completa (CSV)", lambda: registros.to_csv(index=False).encode("utf-8-sig"), on_click="ignore",
                            file_name=f"bitacora_{titulo.replace(' ', '_')}.csv", mime="text/csv",
                            key=f"dl_bitacora_{titulo}")
     if titulo != LOG_SHEET:
@@ -1522,16 +1522,14 @@ def _herramienta_bitacora():
 
 
 def herramientas(datos: dict):
-    st.subheader("Herramientas")
-    df = datos["activos"]
-    if df.empty:
-        st.info("No hay embarques cargados.")
-        return
-    df = _enriquecer_cacheado(df)
-
-    _herramienta_fechas(df)
-    st.divider()
-    _herramienta_salud(df, datos["historico"])
+    _titulo("Herramientas")
+    if datos["activos"].empty:
+        st.info("No hay embarques activos que revisar.")   # el respaldo y la bitácora sirven igual
+    else:
+        df = _enriquecer_cacheado(datos["activos"], hoy_rd())
+        _herramienta_fechas(df)
+        st.divider()
+        _herramienta_salud(df, datos["historico"])
     st.divider()
     _herramienta_respaldo()
     st.divider()

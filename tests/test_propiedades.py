@@ -91,7 +91,7 @@ def test_prioridad_valida(n):
 @given(st.one_of(st.none(), fechas, texto_sucio), st.sampled_from(["", "SI", "si", "Sí", "NO", "no", "x", None]), fechas)
 def test_estado_embarque(eta, llego, hoy):
     estado, dias = logica.estado_embarque(eta, llego, hoy)
-    assert estado in logica.STATUS_ORDER
+    assert estado in logica.PRIORIDAD_ESTADO
     f = sio.parsear_fecha(eta)
     if f is None:
         assert estado == logica.EST_SIN_FECHA
@@ -144,10 +144,8 @@ def test_enriquecer_aguanta_datos_sucios(filas):
             "sin '¿Llegó?' = SI no hay fecha de llegada"
         if not confirmado:
             assert r["DiasEnPuerto"] is None or pd.isna(r["DiasEnPuerto"]), "el reloj de puerto no corre sin confirmar"
-        assert r["EstadoTexto"] in logica.STATUS_ORDER
+        assert r["EstadoTexto"] in logica.PRIORIDAD_ESTADO
         assert r["EmpresaTransito"]
-    logica.resumen_atraso_puerto(out)
-    logica.contar_activos_por_mes_eta(out)
 
 
 # -------------------------------------------------------------------- pagos

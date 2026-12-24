@@ -243,7 +243,6 @@ def test_pestanas_de_origen_en_orden_y_todas_se_dibujan_en_una_pasada(libros):
 
 
 def test_sin_taller_solo_dos_pestanas(libros, monkeypatch):
-    import sheets_io
     at = abrir_app("1111")
     at.secrets["TALLER_SHEET_ID"] = ""
     ir(at, "Estatus de Pago")
@@ -263,20 +262,6 @@ def test_fechas_en_cualquier_forma_se_leen_igual(libros):
     out, avisos = ep.enriquecer_ep(df, HOY())
     assert set(out["Limite"]) == {objetivo} and set(out["Llegada"]) == {objetivo}, out[["Limite", "Llegada"]]
     assert not [a for a in avisos if "no válida" in a], avisos
-
-
-def test_admin_quita_la_validacion_de_fechas_una_vez_y_el_viewer_no(libros):
-    _datos(libros)
-    peticiones = []
-    original = libros.LIBRO.batch_update
-    libros.LIBRO.batch_update = lambda body, *a, **k: (peticiones.append(body), original(body, *a, **k))[1]
-    _ir("1111")
-    quitadas = [r for b in peticiones for r in b.get("requests", []) if "setDataValidation" in r
-                and "rule" not in r["setDataValidation"]]
-    assert len(quitadas) == 3, quitadas
-    peticiones.clear()
-    _ir("2222")
-    assert not peticiones, "el viewer nunca escribe"
 
 
 def test_en_pantalla_dice_fecha_de_vencimiento_y_el_sheet_acepta_ese_encabezado(libros):
@@ -299,18 +284,27 @@ def test_vencimiento_en_pantalla_como_numero_y_texto_dia_mes(libros):
     at = _ir("1111")
     sin_errores(at)
     html = _html(at)
-    for esperado in ("02 dic 2026", "05 ene 2027", "26 nov 2026"):
+    for esperado in ("12 feb 2026", "01 may 2027", "26 nov 2026"):
         assert esperado in html, esperado
     assert "26/11/2026" not in html and "12/02/2026" not in html
 
 
-def test_texto_ambiguo_se_lee_mes_dia_y_el_claro_no_cambia():
-    assert ep._fecha_ep("12/02/2026") == date(2026, 12, 2)
-    assert ep._fecha_ep("01/05/2027") == date(2027, 1, 5)
-    assert ep._fecha_ep("01/12/2027") == date(2027, 1, 12)
-    assert ep._fecha_ep("26/11/2026") == date(2026, 11, 26)
-    assert ep._fecha_ep("17/10/2026") == date(2026, 10, 17)
-    assert ep._fecha_ep("12-dic-2026") == date(2026, 12, 12)
-    assert ep._fecha_ep("2026-02-12") == date(2026, 2, 12)
-    assert ep._fecha_ep(serial(date(2026, 12, 2))) == date(2026, 12, 2)
-    assert ep._fecha_ep("") is None and ep._fecha_ep("basura") is None
+def _leer_ep(valor):
+    fila = dict.fromkeys(ep.COLUMNAS_EP, "") | {ep.COL_DECLARACION: "D-1", ep.COL_LIMITE: valor, ep.COL_LLEGADA: valor,
+                                                ep.COL_PAGADO: valor, "FilaSheet": 2}
+    r = ep.enriquecer_ep(pd.DataFrame([fila]), HOY())[0].iloc[0]
+    assert r["Limite"] == r["Llegada"] == r["Pago"]      # las tres columnas se leen con la misma regla
+    return r["Limite"]
+
+
+def test_la_fecha_siempre_se_lee_dia_mes_anio():
+    """Regla del dueño (24 dic 2026): Entrega Provisional es día-mes-año, como el resto de la app."""
+    assert _leer_ep("12/02/2026") == _leer_ep("12-02-2026") == date(2026, 2, 12)
+    assert _leer_ep("01-05-2027") == date(2027, 5, 1)
+    assert _leer_ep("\t 02-12-2026 ") == date(2026, 12, 2)
+    assert _leer_ep("26/11/2026") == date(2026, 11, 26)
+    assert _leer_ep("17/10/2026") == date(2026, 10, 17)
+    assert _leer_ep("12-dic-2026") == date(2026, 12, 12)
+    assert _leer_ep("2026-02-12") == date(2026, 2, 12)
+    assert _leer_ep(serial(date(2026, 12, 2))) == date(2026, 12, 2)
+    assert _leer_ep("") is None and _leer_ep("basura") is None

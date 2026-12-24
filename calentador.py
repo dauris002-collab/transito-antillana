@@ -77,6 +77,10 @@ def ciclo() -> dict:
             resultado[nombre] = ""
         except Exception as e:  # noqa: BLE001 - un fallo de Google se reintenta en la próxima pasada
             resultado[nombre] = f"{type(e).__name__}: {e}"
+            # Que quien entre vea la última lectura buena sin esperar los reintentos (sheets_io.con_respaldo).
+            vigencia = 2 * (getattr(sio, "CACHE_TTL", 45) if nombre == "principal" else 120)
+            getattr(sio, "anotar_fallo", lambda *a: None)(
+                nombre, str(e) if isinstance(e, RuntimeError) else f"Google Sheets no respondió ({e}).", vigencia)
             _LOG.warning("Calentador: no se pudo leer %s: %s", nombre, e)
     return resultado
 

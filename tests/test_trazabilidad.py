@@ -8,7 +8,7 @@ import pytest
 import entrega_provisional as ep
 import sheets_io as sio
 import trazabilidad as tz
-from conftest import abrir_app, boton, ir, sin_errores
+from conftest import abrir_app, sin_errores
 
 HOY = sio.hoy_rd
 PUERTO = "Puerto/Aeropuerto · Estatus"
@@ -104,8 +104,6 @@ def test_cinta_estados_y_escape():
     assert nodos["Almacén"] == ("no", ""), "sin recepción: gris y sin texto"
     assert nodos["Llegada"] == ("ok", "31 jul") and nodos["Declaración"] == ("ok", "01 ago")
     assert "<i>x</i>" not in tz.html_cinta(None, None, None, None, "<i>x</i>")
-    cabeza = tz.html_tarjeta("<b>", ("<i>", "", float("nan"), "Aéreos"), None, None, None, None, None)
-    assert "&lt;b&gt;" in cabeza and "<i> ·" not in cabeza and "&lt;i&gt; · Aéreos</span>" in cabeza
 
 
 def test_adicionales_color_y_conteo():
@@ -138,23 +136,11 @@ def test_almacen_con_fecha_o_con_destino():
     assert "&lt;i&gt;x&lt;/i&gt;" in html and "No entró a almacén propio" in html
 
 
-def test_donde_esta_la_carga_va_en_la_primera_linea():
-    est = {"aerea": True, "notas": [("18 días en aeropuerto", "mal")]}
-    html = tz.html_tarjeta("BL1", ("REFLECTORES", "Aéreos"), None, date(2026, 11, 20), date(2026, 11, 30), None,
-                           None, estancia=est)
-    assert '<span class="mal">18 días en aeropuerto</span>' in html
-    assert html.index("REFLECTORES") < html.index("18 días") < html.index('class="tz-ruta"')
-    assert "sin retirar" not in html and "tz-disco" not in html, "solo el tiempo en puerto, sin disco"
-    assert "18 días" not in tz.html_tarjeta("BL1", (), None, None, None, None, None), "en el Histórico no hay estancia"
-
-
-def test_estatus_es_el_ultimo_nodo_y_los_avisos_van_dentro():
-    html = tz.html_tarjeta("BL1", (), date(2026, 11, 12), None, None, None, None, avisos=("fechas raras",))
-    assert html.index('class="tz-cuerpo"') < html.index('class="tz-ruta"') < html.index("fechas raras")
-    assert _nodos(html)["Liquidado"] == ("ok", "12/11/2026") and "Sin liquidar" not in html
-    sin = _nodos(tz.html_tarjeta("BL1", (), None, None, None, None, None))
+def test_estatus_es_el_ultimo_nodo():
+    con = _nodos(tz.html_cinta(None, None, None, None, "", date(2026, 11, 12)))
+    assert list(con)[-1] == "Liquidado" and "Sin liquidar" not in con
+    sin = _nodos(tz.html_cinta(None, None, None, None))
     assert sin["Sin liquidar"] == ("fin", "") and list(sin)[-1] == "Sin liquidar"
-    assert "tz-panel" not in html
 
 
 def test_ruta_numerada_curva_y_siguiente():

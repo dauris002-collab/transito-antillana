@@ -20,7 +20,7 @@ import streamlit as st
 import sheets_io as _sio
 from sheets_io import cargar_todo, invalidar_caches, registrar_log, taller_configurado
 from ui_componentes import CUSTOM_CSS, VERSION_APP, mostrar_dashboard, selector_horizontal
-from ui_encabezado import mostrar_avisos_pendientes
+from ui_encabezado import avisar_lectura, mostrar_avisos_pendientes
 from ui_login import LOGIN_CSS, html_portada, html_tarjeta
 from vistas_admin import (
     form_alta_manual, form_carga_masiva, form_editar, herramientas, mostrar_historico,
@@ -252,21 +252,20 @@ def main():
 
     with st.spinner("Leyendo los embarques…"):
         datos = cargar_todo()
+    st.session_state["_recien_leido"] = True   # ver ui_componentes.lectura_vigente
 
     st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
     es_admin = st.session_state.rol == "admin"
     secciones = (["Dashboard", "Analítica", "Agregar", "Editar", "Carga masiva", "Histórico",
                   "Estatus de Pago", "Herramientas"]
                  if es_admin else ["Dashboard", "Analítica", "Histórico", "Estatus de Pago"])
-    # Órdenes de compra (Sheet aparte, secret ORDENES_SHEET_ID): sin el secret la sección no aparece.
-    # El rol "compras" (analistas de compras internacionales) solo ve Dashboard y esta sección.
+    # El rol "compras" (analistas de compras internacionales) solo ve Dashboard y Órdenes de compra: nunca los pagos,
+    # tampoco si falta el secret ORDENES_SHEET_ID (Sheet aparte), sin el cual esa sección no aparece.
+    if st.session_state.rol == "compras":
+        secciones = ["Dashboard"]
     if _ordenes_configurado():
-        if st.session_state.rol == "compras":
-            secciones = ["Dashboard", SECCION_ORDENES]
-        else:
-            antes = "Herramientas" if es_admin else None
-            secciones = (secciones[:secciones.index(antes)] + [SECCION_ORDENES, antes]
-                         + secciones[secciones.index(antes) + 1:]) if antes else secciones + [SECCION_ORDENES]
+        i = secciones.index("Herramientas") if es_admin else len(secciones)
+        secciones = secciones[:i] + [SECCION_ORDENES] + secciones[i:]
     # Taller (Sheet aparte) vive dentro de Estatus de Pago, como opción del filtro
     # "Origen", y solo si existe el secret TALLER_SHEET_ID. El rol "taller" ve el resto
     # como viewer (es_admin False) y solo escribe en Taller; el admin también.
@@ -319,6 +318,10 @@ def main():
     aviso_bitacora = st.empty()
     if es_admin:
         _avisar_bitacora(aviso_bitacora)
+    if datos["error"]:
+        # El detalle técnico, solo al administrador.
+        avisar_lectura(datos["error"] if es_admin else "No se pudieron leer los datos más recientes.",
+                       None if datos["vacia"] else datos["hora"])
 
     # Al cambiar de sección, la pantalla anterior desaparece de una vez en vez de
     # quedarse atenuada y mezclarse con la nueva mientras carga. Streamlit conserva
@@ -360,7 +363,14 @@ def _avisar_bitacora(hueco) -> None:
         hueco.empty()
 
 
+# Con Google caído y sin ninguna lectura previa, estas secciones no tienen nada que mostrar. Las demás leen
+# además otros Sheets o sirven para arreglar el problema.
+SECCIONES_DEL_SHEET = ("Dashboard", "Analítica", "Agregar", "Editar", "Carga masiva", "Histórico")
+
+
 def _pintar_seccion(cuerpo, seccion: str, datos: dict, es_admin: bool, taller_escribe) -> None:
+    if datos["vacia"] and seccion in SECCIONES_DEL_SHEET:
+        return
     with cuerpo:
         if seccion == "Dashboard":
             mostrar_dashboard(datos)

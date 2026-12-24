@@ -9,7 +9,6 @@ import streamlit as st
 import calentador
 import entrega_provisional
 import ordenes
-import pagos
 import sheets_io as sio
 from conftest import abrir_app, ir, sin_errores
 
@@ -90,11 +89,6 @@ def test_el_token_cambia_solo_al_guardar_o_actualizar(sheets_falsos):
     assert sio.cargar_todo()["token"] != t0
 
 
-def test_pagos_y_ordenes_usan_el_token_y_no_la_hora():
-    assert pagos._token_lectura({"token": "g3", "hora": "12:00"}) == "g3"
-    assert pagos._token_lectura({"hora": "12:00"}) == "12:00"    # sheets_io viejo en memoria tras un push
-
-
 def test_en_pruebas_no_arranca_ningun_hilo():
     assert calentador.iniciar() is False
     assert not [t for t in threading.enumerate() if t.name == calentador.NOMBRE_HILO]
@@ -124,3 +118,22 @@ def test_la_app_entra_igual_con_el_calentador(libros):
     for s in ("Dashboard", "Estatus de Pago", "Órdenes de compra"):
         ir(at, s)
         sin_errores(at)
+
+
+def test_un_fallo_de_fondo_se_avisa_solo_cuando_la_lectura_ya_vencio(sheets_falsos, monkeypatch):
+    calentador.ciclo()
+
+    def falla():
+        raise RuntimeError("Google Sheets no respondió")
+    real = sio._cargar_todo_remoto
+    monkeypatch.setattr(sio, "_cargar_todo_remoto", falla)
+    calentador.ciclo()
+    assert sio._lecturas()["principal"]["fallo"] is None, "la última lectura es de hace un momento: nada que avisar"
+    sio._lecturas()["principal"]["hora"] -= 200
+    calentador.ciclo()
+    datos = sio.cargar_todo()
+    assert "no respondió" in datos["error"] and not datos["activos"].empty and not datos["vacia"]
+    monkeypatch.setattr(sio, "_cargar_todo_remoto", real)
+    real.clear()
+    calentador.ciclo()
+    assert sio.cargar_todo()["error"] is None

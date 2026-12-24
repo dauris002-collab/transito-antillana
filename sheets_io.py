@@ -4,12 +4,13 @@ sheets_io.py — Capa de acceso a Google Sheets para Antillana Comercial.
 Conexión, lectura, escritura, caché de datos, reintentos ante errores de la
 API, bitácora y accesores de configuración (Secrets). Sin lógica de negocio:
 solo constantes de columnas/pestañas y las funciones que hablan directamente
-con el Google Sheet. No debe ser importado por logica.py, ui_componentes.py,
-vistas_admin.py ni causar dependencias circulares.
+con el Google Sheet. Es la capa de abajo: los demás módulos la importan y ella
+no importa ninguno al cargarse.
 """
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import re
 import threading
@@ -182,7 +183,7 @@ COLUMNAS_INTERNAS = {
     "ValorNum", "Buscar", "EtapaActual", "EtapaIdx", "Alerta", "AlertaDias",
     "DiasTransito", "DiasEnPuerto", "DiasEnEtapa",
     "F_Salida", "F_Puerto", "F_Declaracion",
-    "BLRepetido", "FlujoRaro", "EmpresaTransito",
+    "BLRepetido", "FlujoRaro", "EmpresaTransito", "MesETA",
     COL_DIAS_PUERTO,
 }
 
@@ -272,9 +273,9 @@ MONEDA_CONCEPTO = {
 }
 
 
-# Pendiente/Pagado: campo MANUAL que marca Logística a criterio propio. No se
-# deriva de si hay fecha de Pago Realizado, porque son preguntas distintas
-# ("¿ya se pagó?" no siempre coincide con "¿ya quedó todo conciliado?").
+# Pendiente/Pagado: campo MANUAL de Logística. No es la única fuente: el expediente
+# está pagado si esta celda dice "Pagado" O si hay fecha en Fecha_PagoRealizado
+# (ver EstadoEfectivo en logica.enriquecer_pagos).
 COL_ESTADO_PAGO = "Estado_Pago"
 
 
@@ -393,6 +394,7 @@ COLUMNAS_PAGOS = [
 
 
 CACHE_TTL = 45              # segundos de caché de lectura
+TTL_CALCULO = 3600          # cálculos en memoria: su llave son los propios datos y el día, así que no envejecen
 
 
 REINTENTOS_API = 5
@@ -812,24 +814,9 @@ def _columna_indice(headers: list, nombre: str):
 
 def marca_ahora() -> str:
     """Sello que se estampa en Fecha_Actualizacion cada vez que alguien carga o
-    modifica información. Lleva hora, no solo fecha, porque es lo que el tablero
-    muestra como 'información actualizada'."""
+    modifica información. Lleva hora, no solo fecha: también es el sello con el que
+    una escritura detecta que otra persona cambió la fila."""
     return ahora_rd().strftime("%Y-%m-%d %H:%M:%S")
-
-
-def parsear_marca(valor):
-    """Lee un sello de Fecha_Actualizacion como datetime. Acepta los registros
-    viejos que solo tienen fecha (se asumen a medianoche)."""
-    texto = "" if valor is None else str(valor).strip()
-    if not texto:
-        return None
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
-        try:
-            return datetime.strptime(texto, fmt)
-        except ValueError:
-            continue
-    f = parsear_fecha(texto)
-    return datetime(f.year, f.month, f.day) if f else None
 
 
 def _fila_desde_dict(headers: list, datos: dict) -> list:
@@ -1278,12 +1265,35 @@ def _leer_pestanas(ss, titulos: list) -> list:
     return [c["hojas"][t][1] if t in c["hojas"] else [] for t in titulos]
 
 
+PAUSA_TRAS_FALLO = 180      # s sin volver a hacer esperar a nadie por una fuente que está fallando
+
+
+@st.cache_resource
+def _lecturas() -> dict:
+    """{fuente: {"buena": última lectura que salió bien, "hora": cuándo, "fallo": (cuándo, mensaje) o None}},
+    compartido por el servidor (ver con_respaldo)."""
+    return {}
+
+
+def recordar_lectura(fuente: str, lectura: dict) -> dict:
+    """Lo llama cada lectura de Google al terminar bien, también las del calentador."""
+    _lecturas()[fuente] = {"buena": lectura, "hora": time.time(), "fallo": None}
+    return lectura
+
+
+def anotar_fallo(fuente: str, mensaje: str, vigencia: float = 0) -> None:
+    """`vigencia`: segundos en que la última lectura buena todavía cuenta como al día (no hay nada que avisar)."""
+    previa = _lecturas().get(fuente)
+    if previa and time.time() - previa["hora"] >= vigencia:
+        previa["fallo"] = (time.time(), mensaje)
+
+
 # refresh_mode="background" (v5.43): pasado CACHE_TTL se entrega la copia vencida al instante y se relee en
 # segundo plano; solo después de 2×CACHE_TTL sin releer alguien espera a Google. calentador.py la mantiene
 # siempre dentro de esa ventana, así que entrar tras un rato sin uso ya no espera la lectura completa.
 @st.cache_data(ttl=CACHE_TTL, show_spinner=False, refresh_mode="background")
 def _cargar_todo_remoto() -> dict:
-    """UNA sola llamada a la API trae las 9 pestañas de categoría, el histórico y Pagos (o solo las
+    """UNA sola llamada a la API trae las pestañas de categoría, el histórico y Pagos (o solo las
     que se acaban de escribir: ver _leer_pestanas).
 
     A propósito NO atrapa errores de lectura: st.cache_data solo guarda retornos
@@ -1373,34 +1383,8 @@ def _cargar_todo_remoto() -> dict:
     if not pagos.empty:
         pagos = pagos[pagos[COL_BL].astype(str).str.strip() != ""].reset_index(drop=True)
 
-    # "Última carga" = la marca más reciente escrita por alguien al agregar,
-    # editar, cargar en masa o archivar. Es distinto de "última lectura".
-    sellos = []  # por cuadro: [(marca_parseada, autor)]; se parsea una sola vez
-    for cuadro in (activos, historico):
-        if cuadro.empty or COL_ACTUALIZACION not in cuadro.columns:
-            sellos.append([])
-            continue
-        columna_autor = COL_ACTUALIZADO_POR if COL_ACTUALIZADO_POR in cuadro.columns else None
-        if columna_autor is None and "Registrado_Por" in cuadro.columns:
-            columna_autor = "Registrado_Por"
-        autores = cuadro[columna_autor] if columna_autor else [""] * len(cuadro)
-        sellos.append(list(zip((parsear_marca(v) for v in cuadro[COL_ACTUALIZACION]), autores)))
-    marcas = [m for par in sellos for m, _ in par if m]
-    ultima_carga = max(marcas) if marcas else None
-
-    ultima_persona = ""
-    if ultima_carga is not None:
-        for par in sellos:
-            for marca, autor in par:
-                if marca == ultima_carga and str(autor).strip():
-                    ultima_persona = str(autor).strip()
-                    break
-            if ultima_persona:
-                break
-
-    return {"activos": activos, "historico": historico, "pagos": pagos, "hora": ahora_rd(),
-            "ultima_carga": ultima_carga, "ultima_persona": ultima_persona,
-            "avisos": avisos, "error": None}
+    return recordar_lectura("principal", {
+        "activos": activos, "historico": historico, "pagos": pagos, "hora": ahora_rd(), "avisos": avisos})
 
 
 def _tablero_vacio() -> dict:
@@ -1411,25 +1395,33 @@ def _tablero_vacio() -> dict:
         "activos": pd.DataFrame(columns=ALL_COLUMNS + ["Categoria", "FilaSheet"]),
         "historico": pd.DataFrame(columns=COLUMNAS_RECIBIDO),
         "pagos": pd.DataFrame(columns=COLUMNAS_PAGOS + ["FilaSheet"]),
-        "hora": ahora_rd(), "ultima_carga": None, "ultima_persona": "", "avisos": [], "error": None,
+        "hora": ahora_rd(), "avisos": [],
     }
 
 
-def cargar_todo() -> dict:
-    """Lectura cacheada del libro completo, con un matiz: el FRACASO no se cachea.
-
-    Antes el return con error quedaba guardado por el @st.cache_data(ttl=45) y
-    durante hasta 45 segundos TODOS los reruns (tocar un filtro, cambiar de
-    sección, darle a actualizar) recibían el tablero vacío aunque Google ya
-    respondiera bien — de ahí el 'tengo que refrescar o cambiar el filtro varias
-    veces hasta que muestre todo'. Ahora el error se muestra una sola vez y el
-    siguiente rerun reintenta contra Google al instante.
-    """
-    _hilo.guardo = _hilo.repetida = False     # empieza una corrida: no arrastra nada de la anterior
+def con_respaldo(fuente: str, leer):
+    """(lectura, error). Si Google falla, una copia de la última lectura buena de esa `fuente` con el error al
+    lado; None si todavía no hubo ninguna (v7.0). Antes, un fallo de Google dejaba la pantalla vacía, como si no
+    hubiera datos, y cada clic esperaba los reintentos (~30 s). Ahora, mientras siga fallando, solo espera el
+    primero: el calentador reintenta por detrás y ↻ Actualizar fuerza otro intento. Escribir viendo una lectura
+    vieja sigue siendo seguro: toda escritura relee su fila en vivo."""
+    previa = _lecturas().get(fuente)
+    if previa and previa["fallo"] and time.time() - previa["fallo"][0] < PAUSA_TRAS_FALLO:
+        return copy.deepcopy(previa["buena"]), previa["fallo"][1]
     try:
-        return {**_cargar_todo_remoto(), "token": token_lectura()}
+        return leer(), None
     except Exception as e:  # noqa: BLE001 - la UI muestra este mensaje; nunca un traceback
-        return {**_tablero_vacio(), "error": str(e), "token": token_lectura()}
+        mensaje = str(e) or type(e).__name__
+        anotar_fallo(fuente, mensaje)
+        return copy.deepcopy(previa["buena"]) if previa else None, mensaje
+
+
+def cargar_todo() -> dict:
+    """Lectura cacheada del libro completo. El FRACASO no se cachea: la siguiente corrida vuelve a pedirle a
+    Google. Mientras tanto se entrega la última lectura buena; "vacia" dice que no hay ninguna."""
+    _hilo.guardo = _hilo.repetida = False     # empieza una corrida: no arrastra nada de la anterior
+    lectura, error = con_respaldo("principal", _cargar_todo_remoto)
+    return {**(lectura or _tablero_vacio()), "error": error, "vacia": lectura is None, "token": token_lectura()}
 
 
 @st.cache_resource
@@ -1450,6 +1442,8 @@ def invalidar_caches():
     """Que la próxima lectura vaya a Google. Justo después de guardar (_escritura) basta con las pestañas
     escritas y no hace falta releer Taller, Entrega Provisional ni Órdenes, que no cambiaron. Llamada sin
     haber guardado (↻ Actualizar) relee todo."""
+    for lectura in list(_lecturas().values()):
+        lectura["fallo"] = None          # se vuelve a intentar ahora mismo
     if getattr(_hilo, "guardo", False):
         _hilo.guardo = False
         _cargar_todo_remoto.clear()
@@ -1616,22 +1610,21 @@ def _cargar_taller_remoto() -> dict:
     abonos = [c for c in COLUMNAS_TALLER_ABONO if valores and _columna_indice(valores[0], c)]
     df = _df_desde_valores(valores, COLUMNAS_TALLER + abonos)
     df["FilaSheet"] = range(2, len(df) + 2)   # fila real = índice + 2 (encabezado + base 1)
-    return {"df": df, "hora": ahora_rd()}
+    return recordar_lectura("taller", {"df": df, "hora": ahora_rd()})
 
 
 def cargar_taller() -> dict:
-    """Lectura cacheada del Sheet de Repuesto y Taller. El FRACASO no se cachea y nunca sube
-    como excepción: vuelve en "error" para que solo la sección Repuesto y Taller lo muestre."""
-    try:
-        r = _cargar_taller_remoto()
-    except Exception as e:  # noqa: BLE001 - la UI muestra este mensaje; nunca un traceback
+    """Lectura cacheada del Sheet de Repuesto y Taller. El FRACASO no se cachea y nunca sube como excepción:
+    vuelve en "error", con la última lectura buena si la hubo, para que solo esa sección lo muestre."""
+    r, error = con_respaldo("taller", _cargar_taller_remoto)
+    if r is None:
         return {"df": pd.DataFrame(columns=COLUMNAS_TALLER + ["FilaSheet"]),
-                "hora": ahora_rd(), "aviso": "", "error": str(e)}
+                "hora": ahora_rd(), "aviso": "", "error": error, "vacia": True}
     aviso = ""
     if len(r["df"]) + 1 >= MAX_FILAS_TALLER:
         aviso = (f"El Sheet de Repuesto y Taller llegó al tope de {MAX_FILAS_TALLER:,} filas que la app lee. "
                  "Puede haber renglones más abajo que no se muestran.")
-    return {"df": r["df"], "hora": r["hora"], "aviso": aviso, "error": None}
+    return {"df": r["df"], "hora": r["hora"], "aviso": aviso, "error": error, "vacia": False}
 
 
 # --- Escrituras -------------------------------------------------------------
@@ -1819,7 +1812,6 @@ def _escribir_log(fila: list):
             _refrescar_estructura()
             ws = get_worksheet(LOG_SHEET)
         ws.append_row(fila, value_input_option="RAW")
-        _leer_log.clear()
         _anotar_bitacora()
     except Exception as e:  # noqa: BLE001 - la acción principal ya se hizo; el fallo se anota
         if isinstance(e, gspread.exceptions.APIError) and _codigo_api(e) == 403:
@@ -2122,16 +2114,6 @@ def taller_limpiar(fila: int, snapshot: tuple):
         columnas = _DATOS_TALLER + [c for c in COLUMNAS_TALLER_ABONO if c in vivo]
         return None, {c: "" for c in columnas}, "borrado: " + _resumen_taller(vivo)
     return _taller_operar("Repuesto y Taller: eliminar", fila, snapshot, construir)
-
-
-@st.cache_data(ttl=60, show_spinner=False)
-def _leer_log(maximo: int = 300) -> pd.DataFrame:
-    ws = get_worksheet(LOG_SHEET)
-    if ws is None:
-        return pd.DataFrame(columns=COLUMNAS_LOG)
-    valores = _con_reintento(lambda: ws.get_all_values()) or []
-    df = _df_desde_valores(valores, COLUMNAS_LOG)
-    return df.tail(maximo).iloc[::-1].reset_index(drop=True)
 
 
 @_con_manejo_apierror

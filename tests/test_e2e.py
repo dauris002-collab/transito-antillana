@@ -589,7 +589,7 @@ def test_quitar_abonos_editar_y_vaciar_respetan_el_abonado(libros):
     assert t.real(3, 14) == "" and t.real(3, 9) == 90000
 
     t.celdas[(3, 14)] = 10.0
-    sio.invalidar_taller()                       # editado fuera de la app: releer
+    sio.invalidar_caches()                       # editado fuera de la app: ↻ Actualizar
     at = _ir_taller("1111")
     v = _v(at)
     at.selectbox(key=f"taller_sel_{v}").set_value(3).run()
@@ -1159,17 +1159,6 @@ def test_taller_paga_un_renglon_cuya_fecha_se_ve_en_pantalla(libros):
     assert sio._fecha_taller("miércoles 14 de octubre de 2026").isoformat() == "2026-10-14"
 
 
-def test_entrega_provisional_no_repite_la_limpieza_en_cada_sesion(libros):
-    import entrega_provisional as ep
-    libros.LIBRO.agregar(ep.NOMBRE_EP, [ep.COLUMNAS_EP, ["", "D-1", "BL-1", "X", 1, "", "26/11/2026", 100, ""]])
-    llamadas, original = [], libros.LIBRO.batch_update
-    libros.LIBRO.batch_update = lambda b: (llamadas.append(b), original(b))[1]
-    abrir_app("1111", "Estatus de Pago")
-    n = len(llamadas)
-    abrir_app("1111", "Estatus de Pago")
-    assert n == 1 and len(llamadas) == 1
-
-
 def test_ningun_selector_queda_en_ingles(libros):
     # Streamlit pone «Choose options» si no se le da un texto; en Analítica (v5.62) se veía así.
     for seccion in ("Analítica", "Estatus de Pago"):
@@ -1576,3 +1565,291 @@ def test_aduanas_mas_adicionales_es_el_total_por_pagar():
         total = logica.resumen_pagos(enr)["total_por_pagar"]
         aduanas, dop, usd = pagos._desglose_pendiente(enr.to_dict("records"))
         assert aduanas + dop == pytest.approx(total["DOP"]) and usd == pytest.approx(total["USD"])
+
+
+# ------------------------------------------------ revisión del 23 dic 2026 (v7.0): cada una falla en la v6.9
+def _google_caido(libros):
+    libros.LIBRO.values_batch_get = lambda *a, **k: (_ for _ in ()).throw(__import__("fake_gspread").api_error(503))
+
+
+def test_corregir_un_pago_conserva_su_fecha(libros):
+    """«Corregir fecha y/o extra» abría con la fecha de HOY: cambiar solo el extra le movía la fecha al pago."""
+    at = abrir_app("1111", "Estatus de Pago")
+    at.selectbox(key="sel_bl_pago_real").set_value("HIS-1").run()
+    at.checkbox(key="corregir_pago_real_HIS-1").check().run()
+    campo = next(d for d in at.date_input if str(d.key).startswith("fecha_pago_real_HIS-1"))
+    assert campo.value == HOY() - timedelta(days=28)
+    next(n for n in at.number_input if str(n.key).startswith("extra_dop_pago_real_HIS-1")).set_value(9000.0)
+    at.button(key="btn_pago_real").click()
+    at.run()
+    p = libros.LIBRO.hoja("Pagos")
+    f = fila_de(p, "HIS-1")
+    assert p.valor(f, "PagoRealizado_DOP") == 9000.0
+    assert p.valor(f, "Fecha_PagoRealizado") == (HOY() - timedelta(days=28)).isoformat()
+
+
+def test_corregir_la_fecha_saludable_parte_de_la_que_hay(libros):
+    at = abrir_app("1111", "Estatus de Pago")
+    at.selectbox(key="sel_bl_sin_mora").set_value("MON-PUERTO").run()
+    at.checkbox(key="corregir_sin_mora_MON-PUERTO").check().run()
+    assert next(d for d in at.date_input if str(d.key).startswith("fecha_sin_mora_MON-PUERTO")).value == HOY() + timedelta(days=3)
+
+
+def test_si_google_falla_se_sigue_viendo_la_ultima_lectura(libros):
+    """Con Google caído, todas las secciones salían vacías, como si no hubiera datos."""
+    import streamlit as st
+    at = abrir_app("2222", "Histórico")
+    assert any("HIS-2" in m.value or "HIS-5" in m.value or "HIS-1" in m.value for m in at.markdown)
+    _google_caido(libros)
+    st.cache_data.clear()                     # = venció la caché de lectura
+    for seccion, bl in (("Histórico", "HIS-"), ("Dashboard", "MON-TRANSITO"), ("Estatus de Pago", "MON-PUERTO")):
+        ir(at, seccion)
+        assert any(bl in m.value for m in at.markdown), seccion
+        assert any("No se pudieron leer" in e.value for e in at.error), f"{seccion}: el fallo se avisa"
+        sin_errores(at)
+
+
+def test_sin_ninguna_lectura_no_se_dice_que_no_hay_datos(libros):
+    _google_caido(libros)
+    at = abrir_app("2222")
+    for seccion in VIEWER:
+        ir(at, seccion)
+        assert any("No se pudieron leer" in e.value for e in at.error), seccion
+        dichos = " ".join(i.value for i in at.info)
+        assert "Todavía no hay" not in dichos and "No hay expedientes" not in dichos, f"{seccion}: {dichos}"
+
+
+def test_la_ficha_y_el_excel_no_traen_columnas_internas(libros):
+    import ui_componentes as ui
+    at = abrir_app("2222")
+    assert not any("MesETA" in m.value for m in at.markdown)
+    tabla = ui.tabla_exportable(ui.enriquecer(sio.cargar_todo()["activos"]))
+    assert "MesETA" not in tabla.columns
+    fila = tabla[tabla["BL"] == "GEN-1"].iloc[0]
+    assert fila["Empresa"] == "Tecnicaribe", "la tabla en pantalla empieza por la empresa; el Excel no la traía"
+
+
+def test_herramientas_sirve_aunque_no_haya_embarques_activos(libros):
+    """El respaldo, la bitácora y «Releer estructura» desaparecían justo cuando más falta hacen."""
+    for cat in sio.CATEGORIAS:
+        h = libros.LIBRO.hoja(cat)
+        h.celdas = {k: v for k, v in h.celdas.items() if k[0] == 1}
+    at = abrir_app("1111", "Herramientas")
+    for texto in ("Generar respaldo", "Ver bitácora", "Releer estructura"):
+        assert boton(at, texto)
+    sin_errores(at)
+
+
+def test_el_pais_se_escribe_igual_en_transito_y_en_lo_recibido(libros):
+    """El Histórico decía «USA» y Tránsito «Estados Unidos»: en «Recibidas» el filtro País no encontraba nada."""
+    r = libros.LIBRO.hoja("Recibido (Mes)")
+    for fila, pais in ((2, "USA"), (3, "usa"), (6, "")):
+        r.celdas.pop((fila, 4), None)
+        if pais:
+            r.celdas[(fila, 4)] = pais
+    f = fila_de(r, "HIS-2")
+    r.celdas[(f, r.columna("Fecha_Recibido"))] = HOY().isoformat()
+    r.celdas[(f, r.columna("Fecha_Almacen"))] = HOY().isoformat()
+    at = abrir_app("2222")
+    paises = next(s for s in at.selectbox if s.label == "País de origen").options
+    assert "Estados Unidos" in paises and "usa" not in paises and "USA" not in paises
+    ir(at, "Histórico")
+    paises = next(s for s in at.selectbox if s.label == "País").options
+    assert "Estados Unidos" in paises and not {"usa", "USA", "Sin especificar"} & set(paises)
+    sin_errores(at)
+
+
+def test_un_bl_con_otras_mayusculas_es_el_mismo_embarque(libros):
+    """Pagos trata «grl-1» y «GRL-1» como el mismo expediente; el alta en otra categoría lo dejaba entrar."""
+    at = abrir_app("1111", "Agregar")
+    antes = escrituras_fuera_de_log(libros.LIBRO)
+    at.text_input[0].set_value("grl-1")
+    at.text_input[1].set_value("Repetido")
+    boton(at, "Guardar embarque").click()
+    at.run()
+    assert any("Ya existe un embarque" in e.value for e in at.error)
+    assert escrituras_fuera_de_log(libros.LIBRO) == antes
+    ir(at, "Editar")                          # corregir solo las mayúsculas del propio BL sí se puede
+    at.selectbox(key="sel_editar").set_value(next(o for o in at.selectbox(key="sel_editar").options if o.startswith("GEN-1"))).run()
+    next(t for t in at.text_input if t.label == "BL").set_value("Gen-1")
+    boton(at, "Guardar cambios").click()
+    at.run()
+    assert not at.error, [e.value for e in at.error]
+    assert fila_de(libros.LIBRO.hoja("Generadores"), "Gen-1")
+
+
+def test_el_alta_se_ve_en_pagos_aunque_la_lectura_de_fondo_pase_en_medio(libros, monkeypatch):
+    """El calentador puede releer entre guardar el embarque y crear su fila en Pagos: Pagos quedaba viejo 45 s."""
+    import vistas_admin
+    original = vistas_admin.sincronizar_pagos_con_transito
+
+    def con_lectura_en_medio(*a, **k):
+        sio._cargar_todo_remoto()
+        return original(*a, **k)
+    monkeypatch.setattr(vistas_admin, "sincronizar_pagos_con_transito", con_lectura_en_medio)
+    at = abrir_app("1111", "Agregar")
+    at.text_input[0].set_value("NUEVO-7")
+    at.text_input[1].set_value("Equipo")
+    boton(at, "Guardar embarque").click()
+    at.run()
+    sin_errores(at)
+    assert "NUEVO-7" in set(sio.cargar_todo()["pagos"]["BL"])
+
+
+def test_compras_no_ve_los_pagos_aunque_falte_el_sheet_de_ordenes(libros, monkeypatch):
+    import conftest
+    monkeypatch.setitem(conftest.SECRETS["pins"], "444444", {"nombre": "David Tejeda", "rol": "compras"})
+    at = abrir_app("444444")
+    assert at.session_state["rol"] == "compras"
+    assert not [s for s in at.segmented_control if s.key == "seccion_actual" and "Estatus de Pago" in s.options]
+    ir(at, "Estatus de Pago")
+    assert at.session_state["seccion_actual"] == "Dashboard"
+
+
+def test_la_fecha_saludable_se_lee_como_las_demas(libros):
+    at = abrir_app("2222", "Estatus de Pago")
+    html = next(m.value for m in at.markdown if "Fecha saludable" in m.value and "MON-PUERTO" in m.value)
+    limite = HOY() + timedelta(days=3)
+    assert f"Fecha saludable</small>{sio.formato_eta(limite)}" in html and limite.isoformat() not in html
+
+
+@pytest.mark.parametrize("vista", ["pagos", "puerto", "historico", "liquidacion", "analitica"])
+def test_filtrar_con_la_pantalla_abierta_usa_la_lectura_vigente(libros, vista):
+    """Un filtro recalcula solo su vista con los datos de cuando se abrió la pantalla: quien la dejaba abierta y
+    solo filtraba podía ver los de horas atrás. Aquí la vista recibe una lectura vieja y debe dibujar la de ahora."""
+    from streamlit.testing.v1 import AppTest
+
+    def guion():
+        import streamlit as st
+        import estado_prueba
+        import sheets_io as sio
+        sio.get_spreadsheet = lambda: estado_prueba.LIBRO
+        sio.get_spreadsheet_taller = lambda: estado_prueba.TALLER
+        vista, viejo = st.session_state["vista"], st.session_state["viejo"]
+        st.session_state["rol"] = "viewer"
+        import analitica, logica, pagos, ui_componentes as ui, vistas_admin as va   # noqa: E401
+        if vista == "pagos":
+            pagos._panel_embarques(viejo, False)
+        elif vista == "analitica":
+            analitica.panel_analitica(viejo)
+        elif vista == "puerto":
+            ui._vista_puerto(logica._en_proceso(logica.enriquecer(viejo["activos"])), "viewer", viejo)
+        else:
+            df = va._preparar_historico(viejo["historico"])
+            if vista == "historico":
+                va._historico_vista(df, "viewer", "", "", viejo)
+            else:
+                va._liquidacion_vista(df, "viewer", viejo)
+
+    at = AppTest.from_function(guion, default_timeout=60)
+    from conftest import SECRETS
+    for k, v in SECRETS.items():
+        at.secrets[k] = v
+    sio.get_spreadsheet = lambda: libros.LIBRO
+    viejo = sio.cargar_todo()
+    libro = libros.LIBRO
+    libro.hoja("Pagos").append_rows([[{"BL": "RECIEN", "Descripcion": "Nuevo", "ADUANAS": "5"}.get(c, "") for c in sio.COLUMNAS_PAGOS]])
+    m = libro.hoja("Montacargas")
+    m.append_rows([["RECIEN", "Nuevo", "1", "Vietnam", (HOY() - timedelta(days=2)).isoformat(), "SI"]])
+    r = {"BL": "RECIEN", "Descripcion": "Nuevo", "Pais_Origen": "Vietnam", "Fecha_Recibido": HOY().isoformat(),
+         "Fecha_Almacen": HOY().isoformat(), "Fecha_Llegada_Puerto": HOY().isoformat(), "Categoria_Origen": "Montacargas"}
+    libro.hoja("Recibido (Mes)").append_rows([[r.get(c, "") for c in sio.COLUMNAS_RECIBIDO]])
+    sio.invalidar_caches()
+    at.session_state["vista"], at.session_state["viejo"] = vista, viejo
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    buscado = "Vietnam" if vista == "analitica" else "RECIEN"
+    assert any(buscado in m.value for m in at.markdown), f"{vista}: sigue con la lectura vieja"
+
+
+def test_la_paginacion_es_la_misma_en_todas_las_tablas(libros, monkeypatch):
+    """Tránsito decía «Ver los N restantes», el Histórico «Mostrar más (N restantes)» y Pagos «Mostrar 20 más»."""
+    import ui_componentes as ui
+    monkeypatch.setattr(ui, "TOPE_LISTA", 3)
+    at = abrir_app("2222")
+    total = int(next(str(b.label).split("(")[1][:-1] for b in at.button if str(b.label).startswith("Mostrar todos (")))
+    assert total > 3 and any(f"Mostrando 3 de {total}" in c.value for c in at.caption)
+    boton(at, "Mostrar 3 más").click()
+    at.run()
+    assert any(f"Mostrando 6 de {total}" in c.value for c in at.caption)
+    boton(at, "Mostrar todos").click()
+    at.run()
+    assert not [c for c in at.caption if "Mostrando" in c.value]
+    boton(at, "Mostrar menos").click()
+    at.run()
+    assert any(f"Mostrando 3 de {total}" in c.value for c in at.caption)
+    boton(at, "Mostrar todos").click()
+    at.run()
+    at.text_input(key="busca_Todos").set_value("a").run()          # otro filtro: otra vez la primera página
+    assert not [b for b in at.button if b.label == "Mostrar menos"]
+    sin_errores(at)
+
+
+def test_tocar_un_contenedor_es_una_sola_pasada(libros, monkeypatch):
+    """Cada toque dibujaba la pantalla dos veces: una para enterarse y otra para aplicar el filtro."""
+    import pagos
+    at = abrir_app("2222", "Estatus de Pago")
+    veces, original = [], pagos.mostrar_dashboard_pagos
+    monkeypatch.setattr(pagos, "mostrar_dashboard_pagos", lambda *a, **k: (veces.append(1), original(*a, **k)))
+    next(b for b in at.button if str(b.key).startswith("tbkpagos_verde")).click()
+    at.run()
+    assert len(veces) == 1 and at.session_state["pago_filtro_estado"] == "cerrados"
+    next(b for b in at.button if str(b.key).startswith("tbkpagos_verde")).click()
+    at.run()
+    assert at.session_state["pago_filtro_estado"] == "abiertos", "tocar el activo lo quita"
+
+
+@pytest.mark.parametrize("libro,seccion,buscado", [("TALLER", "Repuesto y Taller", "Cummins Inc"),
+                                                   ("ORDENES", "Órdenes de compra", "4300000455")])
+def test_taller_y_ordenes_tambien_conservan_su_ultima_lectura(libros, libro, seccion, buscado):
+    import streamlit as st
+    from fake_gspread import api_error
+    at = abrir_app("1111", "Estatus de Pago" if libro == "TALLER" else seccion, ordenes=libro == "ORDENES")
+    assert any(buscado in m.value for m in at.markdown)
+
+    def caido(*a, **k):
+        raise api_error(503)
+    getattr(libros, libro).values_get = getattr(libros, libro).values_batch_get = caido
+    st.cache_data.clear()
+    at.run()
+    sin_errores(at)
+    assert any(buscado in m.value for m in at.markdown), "sigue viéndose lo último que se leyó"
+    assert any("Lo que ves es de las" in e.value for e in at.error)
+
+
+def test_con_google_caido_no_se_espera_en_cada_clic(libros):
+    """Cada clic volvía a hacer los cinco intentos (~30 s de espera). Solo espera el primero; ↻ Actualizar reintenta."""
+    import streamlit as st
+    at = abrir_app("2222", "Histórico")
+    intentos, original = [], libros.LIBRO.values_batch_get
+    fallar = __import__("fake_gspread").api_error(503)
+
+    def caido(*a, **k):
+        intentos.append(1)
+        raise fallar
+    libros.LIBRO.values_batch_get = caido
+    st.cache_data.clear()
+    at.run()
+    n = len(intentos)
+    assert n and any("Lo que ves es de las" in e.value for e in at.error)
+    for seccion in ("Dashboard", "Estatus de Pago", "Histórico"):
+        ir(at, seccion)
+        assert any("Lo que ves es de las" in e.value for e in at.error)
+    assert len(intentos) == n, "los clics siguientes no vuelven a esperar a Google"
+    at.button(key="refrescar_top").click()
+    at.run()
+    assert len(intentos) > n, "↻ Actualizar sí lo vuelve a intentar"
+    libros.LIBRO.values_batch_get = original
+    sio._cargar_todo_remoto()                  # lo que hace el calentador cuando Google vuelve
+    at.run()
+    assert not at.error, "al volver Google, el aviso se quita solo"
+
+
+def test_buscar_en_transito_sin_nada_recibido_este_mes(libros):
+    """Del día 1 de cada mes hasta la primera recepción, escribir en «Buscar» tumbaba la pantalla de Tránsito."""
+    r = libros.LIBRO.hoja("Recibido (Mes)")
+    r.celdas = {k: v for k, v in r.celdas.items() if k[0] == 1}
+    at = abrir_app("2222")
+    at.text_input(key="busca_Todos").set_value("yale").run()
+    sin_errores(at)
+    assert any("Yale" in m.value for m in at.markdown)

@@ -33,7 +33,6 @@ Pagos.
 from __future__ import annotations
 
 from html import escape as _esc
-from datetime import date
 from numbers import Real
 
 import gspread
@@ -45,7 +44,7 @@ from sheets_io import (
     EMPRESA_ANTILLANA, MESES_ES_CORTO, _codigo_api, _con_reintento, _df_desde_valores, _norm_encabezado,
     a_numero, ahora_rd, hoy_rd, parsear_fecha,
 )
-from ui_encabezado import limpiar_filtro, recordar_filtro, restaurar_filtro, selectbox_sincronizado, valor_previo
+from ui_encabezado import avisar_lectura, limpiar_filtro, recordar_filtro, restaurar_filtro, selectbox_sincronizado, valor_previo
 import trazabilidad as tz
 import ui_tablero as tb
 
@@ -131,21 +130,20 @@ def _cargar_ep_remoto(token: str = "") -> dict:
         valores = [_canonizar_encabezados(valores[0])] + valores[1:]
     df = _df_desde_valores(valores, COLUMNAS_EP)
     df["FilaSheet"] = range(2, len(df) + 2)   # fila real = índice + 2 (encabezado + base 1)
-    return {"existe": True, "df": df, "hora": ahora_rd()}
+    return sio.recordar_lectura("entrega_provisional", {"existe": True, "df": df, "hora": ahora_rd()})
 
 
 def cargar_ep(token: str = "") -> dict:
-    """Lectura cacheada. El FRACASO nunca sube como excepción: vuelve en 'error' para que
-    solo esta vista lo muestre."""
-    try:
-        r = _cargar_ep_remoto(str(token or ""))
-    except Exception as e:  # noqa: BLE001 - la UI muestra el mensaje; nunca un traceback
-        return {"existe": True, "df": _vacio(), "hora": ahora_rd(), "aviso": "", "error": str(e)}
+    """Lectura cacheada. El FRACASO nunca sube como excepción: vuelve en 'error', con la última lectura
+    buena si la hubo ('vacia' = no la hay), para que solo esta vista lo muestre."""
+    r, error = sio.con_respaldo("entrega_provisional", lambda: _cargar_ep_remoto(str(token or "")))
+    if r is None:
+        return {"existe": True, "df": _vacio(), "hora": ahora_rd(), "aviso": "", "error": error, "vacia": True}
     aviso = ""
     if len(r["df"]) + 1 >= MAX_FILAS_EP:
         aviso = (f"La pestaña '{NOMBRE_EP}' llegó al tope de {MAX_FILAS_EP:,} filas que la app lee. "
                  "Puede haber renglones más abajo que no se muestran.")
-    return {**r, "aviso": aviso, "error": None}
+    return {**r, "aviso": aviso, "error": error, "vacia": False}
 
 
 def invalidar_ep():
@@ -185,7 +183,8 @@ def _formato_pestana(ws) -> None:
     for col in (COL_LLEGADA, COL_LIMITE, COL_PAGADO):
         # Sin validación de fecha: la app lee cualquier forma (17/10/2026, 17-oct-26, 2026-10-17, fecha
         # real de Sheets...) y DATE_IS_VALID marcaba con triángulo rojo las escritas como texto.
-        peticiones.append(formato(i[col], "DATE", "dd/mm/yyyy"))
+        # El orden es SIEMPRE día-mes-año, igual que lo lee `parsear_fecha`.
+        peticiones.append(formato(i[col], "DATE", "dd-mm-yyyy"))
     peticiones.append({"setDataValidation": {"range": rango(i[COL_EMPRESA]), "rule": {
         "condition": {"type": "ONE_OF_LIST", "values": [{"userEnteredValue": EMPRESA_ANTILLANA}]},
         "showCustomUi": True, "strict": False}}})
@@ -280,23 +279,6 @@ def dias_de_retraso(limite, pago, hoy):
     return (hoy - limite).days
 
 
-def _fecha_ep(valor):
-    """Como `parsear_fecha`, pero un TEXTO ambiguo (día y mes ambos <= 12, p. ej. «12/02/2026») se lee
-    mes/día, igual que lo muestra el Sheet (configuración regional US): «12/02/2026» = 2 dic. Con un
-    número > 12 no hay duda y no cambia nada: «26/11/2026» = 26 nov. Seriales, fechas reales, ISO y
-    mes en letras no cambian."""
-    f = parsear_fecha(valor)
-    if f is not None and isinstance(valor, str):
-        t = sio._interpretar_tokens(sio._tokenizar_fecha(valor.strip()))
-        if t and t[3]:                       # ambigua: parsear_fecha asumió día/mes
-            dia, mes, anio, _ = t
-            try:
-                return date(anio, dia, mes)  # intercambiados: el primer número es el MES
-            except ValueError:
-                return f
-    return f
-
-
 def enriquecer_ep(df: pd.DataFrame, hoy):
     """Devuelve (DataFrame limpio, avisos sobre los datos del Sheet)."""
     filas, avisos, vistas = [], [], {}
@@ -307,7 +289,7 @@ def enriquecer_ep(df: pd.DataFrame, hoy):
             continue  # fila preparada y todavía en blanco
         n = int(r["FilaSheet"])
         lim_crudo, pag_crudo = _plano(r.get(COL_LIMITE)), _plano(r.get(COL_PAGADO))
-        limite, pago = _fecha_ep(lim_crudo), _fecha_ep(pag_crudo)
+        limite, pago = parsear_fecha(lim_crudo), parsear_fecha(pag_crudo)
         if limite is None:
             avisos.append(f"Fila {n}: " + (f"fecha de vencimiento '{_texto(lim_crudo)}' no válida; no se cuentan días."
                                            if _texto(lim_crudo) else "sin fecha de vencimiento; no se cuentan días."))
@@ -322,7 +304,7 @@ def enriquecer_ep(df: pd.DataFrame, hoy):
         else:
             vistas[decl] = n
         llegada_crudo = _plano(r.get(COL_LLEGADA))
-        llegada = _fecha_ep(llegada_crudo)
+        llegada = parsear_fecha(llegada_crudo)
         if llegada is None and _texto(llegada_crudo):
             avisos.append(f"Fila {n}: llegada '{_texto(llegada_crudo)}' no válida.")
         filas.append({"Fila": n, "Empresa": EMPRESA_ANTILLANA, "Declaracion": decl, "BL": bl,
@@ -433,7 +415,15 @@ def _contenedores(pend: pd.DataFrame, pagados: pd.DataFrame, estatus: str, vence
     vencidas = int(sum(_vencida(d) for d in pend["Dias"]))
     promedio, _n = tiempo_promedio_pago(pagados)
     uno = lambda n: "entrega" if n == 1 else "entregas"   # noqa: E731
-    tocado = tb.contenedores("ep", [
+
+    def _tocar(elegido):
+        if elegido == "pagadas":
+            nuevo = (_ESTATUS_INICIAL if estatus == "Pagado" else "Pagado", "")
+        else:
+            nuevo = (_ESTATUS_INICIAL, "" if elegido == vence else elegido)
+        st.session_state["ep_estatus"], st.session_state["ep_vence"] = nuevo
+
+    tb.contenedores("ep", [
         dict(id="vencidas", titulo="Vencidas", valor=vencidas, pie=uno(vencidas), color="rojo", activo=vence == "vencidas"),
         dict(id="por_vencer", titulo="Por vencer", valor=len(pend) - vencidas, pie=uno(len(pend) - vencidas), color="azul",
              activo=vence == "por_vencer"),
@@ -442,12 +432,7 @@ def _contenedores(pend: pd.DataFrame, pagados: pd.DataFrame, estatus: str, vence
         dict(id="pagadas", titulo="Pagadas", valor=len(pagados), pie=uno(len(pagados)), color="verde", activo=estatus == "Pagado"),
         dict(id="total", titulo="Total por pagar", valor=_dop(total_por_pagar(pend)), pie=f"{len(pend)} {uno(len(pend))}", color="marino",
              doble=True, fijo=True),
-    ])
-    if tocado in ("vencidas", "por_vencer", "pagadas"):
-        # el selector Estatus ya se dibujó en esta pasada: el cambio se aplica al empezar la siguiente
-        st.session_state["ep_ir"] = ("Pendiente", "") if tocado in (vence, "pagadas" if estatus == "Pagado" else None) \
-            else ("Pagado", "") if tocado == "pagadas" else ("Pendiente", tocado)
-        tb.recargar()
+    ], _tocar)
 
 
 def _limpiar_filtros():
@@ -468,11 +453,11 @@ def _etiqueta_mes(clave: str, conteo) -> str:
 
 
 def panel_entrega_provisional(es_admin: bool, token: str = ""):
-    """Contenido de la pestaña «Entrega Provisional» de Estatus de Pagos. `token`: hora de la
-    última lectura del Sheet principal (ver _cargar_ep_remoto)."""
+    """Contenido de la pestaña «Entrega Provisional» de Estatus de Pagos. `token`: ver _cargar_ep_remoto."""
     datos = cargar_ep(token)
     if datos["error"]:
-        st.error(datos["error"])
+        avisar_lectura(datos["error"], None if datos["vacia"] else datos["hora"])
+    if datos["vacia"]:
         return
     if not datos["existe"]:
         # Solo admin, y una vez por sesión: si falla no se entra en bucle de reintentos.
@@ -512,8 +497,6 @@ def panel_entrega_provisional(es_admin: bool, token: str = ""):
         if _hay(d):
             conteo[_clave_mes(d)] += 1
     opciones_mes = ["Todos"] + claves
-    if st.session_state.get("ep_ir"):
-        st.session_state["ep_estatus"], st.session_state["ep_vence"] = st.session_state.pop("ep_ir")
     restaurar_filtro("ep_estatus", list(_ESTATUS), _ESTATUS_INICIAL)
     with st.container(key="tbflt_ep", horizontal=True):
         estatus = st.selectbox("Estatus", _ESTATUS, key="ep_estatus")
@@ -545,14 +528,6 @@ def panel_entrega_provisional(es_admin: bool, token: str = ""):
                                                ({"Pendiente": "RD$ pendiente", "Pagado": "RD$ pagado", "Todos": "RD$"}[estatus], "tb-d")], tb.titulo(titulo))
         st.markdown(cabeza + ("".join(_html_entrega(r) for r in mostrar.head(n).itertuples()) if len(mostrar)
                               else '<div class="tb-vacio">Ninguna entrega coincide con este filtro.</div>'), unsafe_allow_html=True)
-    if len(mostrar) > n:
-        with st.container(key="tblnk_ep", horizontal=True):
-            tb.ver_mas("ep", len(mostrar), n)
-
-    if es_admin and avisos:
-        with st.container(key="tbmas_ep"):
-            with st.expander(f"Datos por revisar en el Sheet ({len(avisos)})"):
-                for a in avisos[:50]:
-                    st.write(a)
-                if len(avisos) > 50:
-                    st.write(f"… y {len(avisos) - 50} más.")
+    tb.pie_de_tabla("ep", len(mostrar), n)
+    if es_admin:
+        tb.datos_por_revisar("ep", avisos)

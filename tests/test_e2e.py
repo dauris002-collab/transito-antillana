@@ -832,12 +832,7 @@ def _abrir_analitica(libros):
 
 
 def _recibidos_an(at):
-    """El número del centro de la dona."""
-    return int(re.search(r'class="an-do">.*?<b>(\d+)</b>', _html_analitica(at)).group(1))
-
-
-def _contenedor_an(at):
-    return next(m.value for m in at.markdown if m.value.startswith('<div class="an-co">'))
+    return int(re.search(r'class="an-nu"><div><b>(\d+)</b>', _html_analitica(at)).group(1))
 
 
 def _toque_an(at, clave):
@@ -848,13 +843,11 @@ def test_analitica_dibuja_todas_sus_partes(libros):
     at = _abrir_analitica(libros)
     assert not at.get("plotly_chart"), "v6.0: dibujo propio, el teléfono no descarga Plotly"
     html = _html_analitica(at)
-    for titulo in ("Puerto a almacén", "Llegadas por mes", "De dónde viene", "Qué traemos", "en puerto ahora", "15 días o más"):
-        assert titulo in html, titulo
-    ruta = _contenedor_an(at)
-    assert all(p in ruta for p in ("Llegada", "Declaración", "Pago", "Almacén")) and ruta.count('class="t mayor"') == 1
+    for texto in ("de puerto a almacén", "en puerto ahora", "15 días o más", "Cuánto tarda una carga, del origen a nuestro almacén"):
+        assert texto in html, texto
+    assert html.count('class="an-f ') >= 3 and html.count('class="an-e ') == 3 and "Hasta el pago" not in html
     assert [s.label for s in at.selectbox if (s.key or "").startswith("an_f_")] == \
         ["Empresa", "Recibidos en", "País de origen", "Mercancía", "Vía"]
-    assert any("con fecha de pago" in c.value for c in at.caption), "dice de cuántos embarques sale el reparto"
 
 
 def test_analitica_no_muestra_montos(libros):
@@ -863,31 +856,24 @@ def test_analitica_no_muestra_montos(libros):
     assert "RD$" not in html and "US$" not in html
 
 
-def test_analitica_tocar_un_mes_filtra_todo(libros):
+def test_analitica_un_mes_elegido_se_compara_con_el_anterior(libros):
     at = _abrir_analitica(libros)
-    total = _recibidos_an(at)
-    toque = _toque_an(at, "llegadas")
-    n = len(toque.options) - 3
-    toque.set_value(n).run()
+    at.selectbox(key="an_f_per").set_value(at.selectbox(key="an_f_per").options[-4]).run()
     sin_errores(at)
-    mes = at.session_state["an_f_per"]
-    assert str(_toque_an(at, "llegadas").options[n]).startswith(mes) and 0 < _recibidos_an(at) < total
-    assert "días</span></div><small>" in _contenedor_an(at) and re.search(r"<small>\d+ en [a-z]+</small>", _contenedor_an(at)), "compara con el mes anterior"
-    at.button(key="an_limpiar_todo").click().run()
-    sin_errores(at)
-    assert at.session_state["tbtoque_an_llegadas"] is None and _recibidos_an(at) == total
+    assert re.search(r"<small>\d+ en [a-z]+</small>", _html_analitica(at))
 
 
-@pytest.mark.parametrize("clave,filtro", [("pais", "an_f_pais"), ("merc", "an_f_merc")])
-def test_analitica_tocar_un_pais_o_una_mercancia_filtra_todo(libros, clave, filtro):
+@pytest.mark.parametrize("clave,filtro", [("pais", "an_f_pais"), ("emp", "an_f_emp")])
+def test_analitica_tocar_un_pais_o_una_empresa_filtra_todo(libros, clave, filtro):
     at = _abrir_analitica(libros)
-    total = _recibidos_an(at)
-    nombre = str(_toque_an(at, clave).options[1]).rsplit(": ", 1)[0]
-    antes = len(_toque_an(at, clave).options)
-    _toque_an(at, clave).set_value(nombre).run()
+    total, opciones = _recibidos_an(at), [str(o).rsplit(": ", 1)[0] for o in _toque_an(at, clave).options]
+    _toque_an(at, clave).set_value(opciones[0]).run()
     sin_errores(at)
-    assert at.session_state[filtro] == nombre and 0 < _recibidos_an(at) < total
-    assert len(_toque_an(at, clave).options) == antes, "las demás siguen a la vista para poder cambiar"
+    assert at.session_state[filtro] == opciones[0] and 0 < _recibidos_an(at) < total
+    assert [str(o).rsplit(": ", 1)[0] for o in _toque_an(at, clave).options] == opciones, "las demás siguen a la vista"
+    if clave == "pais":
+        html = _html_analitica(at)
+        assert html.count('class="an-d"') == 1 and "Declarar" in html, "se abre el tiempo en puerto del país"
     at.button(key="an_limpiar_todo").click().run()
     sin_errores(at)
     assert _recibidos_an(at) == total and at.session_state[f"tbtoque_an_{clave}"] is None
@@ -897,11 +883,10 @@ def test_analitica_volver_a_tocar_lo_elegido_quita_el_filtro(monkeypatch):
     # AppTest no sabe deseleccionar: se prueba lo que corre cuando el control se queda sin nada marcado.
     import analitica as an
     from types import SimpleNamespace
-    estado = {"an_f_per": "Octubre 2026", "an_f_pais": "China", "tbtoque_an_llegadas": None, "tbtoque_an_pais": None}
+    estado = {"an_f_pais": "China", "tbtoque_an_pais": None}
     monkeypatch.setattr(an, "st", SimpleNamespace(session_state=estado))
-    an._fijar_mes([date(2026, 10, 1)])
     an._fijar_opcion("an_f_pais", "an_pais")
-    assert (estado["an_f_per"], estado["an_f_pais"]) == (an.FILTROS["an_f_per"], an.FILTROS["an_f_pais"])
+    assert estado["an_f_pais"] == an.FILTROS["an_f_pais"]
 
 
 def test_analitica_un_mes_sin_nada_no_tumba_la_pantalla(libros):
@@ -1829,7 +1814,10 @@ def test_filtrar_con_la_pantalla_abierta_usa_la_lectura_vigente(libros, vista):
     at.run()
     assert not at.exception, [e.value for e in at.exception]
     buscado = "Vietnam" if vista == "analitica" else "RECIEN"
-    assert any(buscado in m.value for m in at.markdown), f"{vista}: sigue con la lectura vieja"
+    visto = [m.value for m in at.markdown]
+    if vista == "analitica":   # un país con un solo embarque no sale en la gráfica: se busca en su filtro
+        visto = [str(o) for o in at.selectbox(key="an_f_pais").options]
+    assert any(buscado in v for v in visto), f"{vista}: sigue con la lectura vieja"
 
 
 def test_la_paginacion_es_la_misma_en_todas_las_tablas(libros, monkeypatch):

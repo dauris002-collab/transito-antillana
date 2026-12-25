@@ -568,37 +568,6 @@ def test_las_conexiones_a_google_tienen_tope_de_espera(monkeypatch):
 
 
 # ---------------------------------------------------------------- analítica
-@LENTO
-@given(st.lists(fila_transito, max_size=12), st.integers(0, 40))
-def test_llegadas_mensuales_no_pierde_ni_inventa(transito, n_hist):
-    """Cada embarque con fecha legible aparece UNA vez; lo no confirmado nunca cae en
-    un mes pasado; el histórico siempre cuenta como llegada confirmada."""
-    import analitica as an
-    import streamlit
-    from datos import libro_analitica
-    streamlit.cache_data.clear()
-    libro = libro_analitica()
-    sio.get_spreadsheet = lambda: libro
-    historico = sio.cargar_todo()["historico"].head(n_hist)
-    act = pd.DataFrame(transito)
-    for c in sio.ALL_COLUMNS + ["Categoria", "FilaSheet"]:
-        if c not in act.columns:
-            act[c] = ""
-    out = an._llegadas_mensuales(act, historico)
-    con_fecha_act = sum(1 for v in act[sio.COL_ETA] if sio.parsear_fecha(v))
-    con_fecha_hist = sum(1 for _, r in historico.iterrows()
-                         if sio.parsear_fecha(r.get(sio.COL_FECHA_LLEGADA_PUERTO, "")) or sio.parsear_fecha(r.get(sio.COL_ETA, "")))
-    assert len(out) == con_fecha_act + con_fecha_hist
-    mes_actual = date(sio.hoy_rd().year, sio.hoy_rd().month, 1)
-    prog = out[out["Estado"] == an.LLEGADA_PROGRAMADA]
-    assert all(m >= mes_actual for m in prog["Mes"])
-    assert len(prog) == sum(1 for v, ll in zip(act[sio.COL_ETA], act[sio.COL_LLEGO])
-                            if sio.parsear_fecha(v) and not sio.es_llego_si(ll))
-    assert set(out["Via"]) <= {sio.VIA_AEREA, sio.VIA_MARITIMA}
-    an._figura_llegadas_mes(out)
-    an._figura_llegadas_via_mes(out)
-
-
 _FECHAS = st.one_of(st.just(""), st.integers(0, 400).map(lambda n: (sio.hoy_rd() - timedelta(days=n)).isoformat()), st.just("no es fecha"))
 
 
@@ -634,14 +603,14 @@ def test_analitica_los_tramos_suman_el_total(filas):
     if corte:
         base = df[df["pago"].notna()] if corte[2] else df[df["total"].notna()]
         assert corte[1] == len(base) and abs(sum(d for _, d in corte[0]) - base["total"].mean()) < 1e-9
-        an._html_contenedor(an._promedio_n(df["total"])[0], [], corte[0])
-    for columna in ("Pais", "Mercancia"):
-        for elegido in (None, "USA", "Repuestos", "Camiones"):
-            partes, demas = an._reparto(df, columna, 2, elegido)
-            assert sum(n for _, n in partes) + demas == len(df) and len(partes) <= 2
-            assert elegido not in set(df[columna]) or elegido in dict(partes), "el elegido siempre se ve"
-            colores = an._colores([n for n, _ in partes], df, columna, an.PALETA_MERCANCIA)
-            assert len(set(colores.values())) == len(partes), "dos partes nunca comparten color"
+    for elegido in (None, "Estados Unidos"):
+        paises = an._viajes(df)
+        assert all(min(nv, np) >= an.MINIMO for *_, nv, np in paises)
+        if paises:
+            html = an._html_viajes(paises, elegido, corte[0] if corte else None)
+            v, d = round(paises[0][1]), round(paises[0][2])
+            assert f"<span>{v + d} días</span>" in html, "el total es la suma de lo que se lee"
+    an._html_empresas(df, df, "Tecnicaribe", None)
 
 
 @pytest.mark.parametrize("categoria,descripcion,familia", [

@@ -77,7 +77,7 @@ Borrador generado el 2026-10-01.
 - **Reconsiderar si:** [?]
 
 ## 12. Analítica
-- **Decisión:** vive dentro de esta misma app (Streamlit/Plotly), no en Power BI ni Looker Studio. [CHAT] Pagos queda FUERA de Analítica por ahora. [CÓDIGO]
+- **Decisión:** vive dentro de esta misma app (Streamlit/Plotly), no en Power BI ni Looker Studio. [CHAT] Pagos queda FUERA de Analítica por ahora (desde la v7.1 entra solo la fecha de pago, ningún monto: #81). [CÓDIGO]
 - **Enfoque (2 oct 2026):** Analítica mide EMBARQUES (BL) y promedios por embarque, no unidades; no hay selector de unidades. Promedios con 1 solo embarque se muestran en barra clara. [PE]
 - **Tiempos (v5.2, 1 oct 2026):** el titular es el PROMEDIO de puerto → almacén, con la mediana y el n al lado (antes: solo mediana). Los promedios usan solo embarques con `Fecha_Almacen` real; los que usaban `Fecha_Recibido` como respaldo quedan fuera (sep 2026: 9 d de promedio con respaldo contra 25 d con fecha real). [PE, 1 oct 2026]
 - **Por qué:** hay muy poca data de pagos para que un promedio signifique algo. En tiempos de puerto el promedio es lo que pide Logística; la mediana se muestra al lado porque un embarque trancado tres meses sí mueve el promedio de toda una categoría.
@@ -617,3 +617,20 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **`verificar.sh`, paso 5:** a propósito, `test_vencimiento_en_pantalla_como_numero_y_texto_dia_mes` y `test_texto_ambiguo_se_lee_mes_dia_y_el_claro_no_cambia` de la base (exigían mes/día en Entrega Provisional). Además, desde el 24 dic fallan dos pruebas de la base con la fecha escrita a mano (`test_recorrido_de_la_orden_dice_cuantas_lineas_hay_en_cada_etapa` y `test_recorrido_avisa_el_backorder_y_el_eta_que_falta`): solo valían el 23 dic. Fallan igual con el código de `main`; aquí ya son relativas a hoy. Al entrar a `main` vuelve a verde.
 - **Al publicar:** Reboot en Community Cloud (nombres nuevos en `sheets_io` y cambios en `config.toml`).
 - **Sin verificar:** Community Cloud y el Sheet real.
+
+81. **v7.1 (24 dic 2026): la Analítica en una sola pantalla: dónde se va el tiempo, cuánto llega, de dónde viene y qué es.** Pedido de Dauris («no la siento potente ni ajustada a lo que debe reflejar»). Descartó una primera versión, larga y con muchas barras, y eligió esta entre tres maquetas (las otras: mapa de orígenes y tres respuestas). Sustituye la presentación de #35 y #70 en esta pantalla. No cambian el Sheet, las escrituras ni los permisos. Solo cambia `analitica.py` (y el número de versión).
+- **Izquierda, contenedor «Puerto a almacén»:** promedio de días y la ruta Llegada → Declaración → Pago → Almacén; cada tramo mide lo que ocupa del tiempo y el mayor dice su porcentaje. Con un mes elegido, también cuánto fue el mes anterior.
+- **Centro:** «Llegadas por mes» (por mar y por aire) y «De dónde viene». **Derecha:** «Qué traemos», «en puerto ahora» y «15 días o más» (el corte de Puerto, `DIAS_ROJO_PUERTO`; es un dato, no un SLA, #12).
+- **Un solo conjunto de datos (`_recibidos`):** todo habla de los RECIBIDOS del período. Antes las barras sumaban además lo que venía en camino y no cuadraban con «Recibidos». Excepciones: «en puerto ahora» (hoy) y «Llegadas por mes» (por mes de llegada).
+- **El pago entra en Analítica (cambia #12):** se lee solo `Fecha_PagoRealizado`, nunca montos; Dauris aprobó que lo vea todo el que entra a la pantalla. El reparto usa los embarques con las cuatro fechas en orden; los que salieron antes de pagarse (Entrega Provisional, crédito) no entran. Con menos de tres con fecha de pago quedan dos tramos. La nota al pie dice de cuántos sale.
+- **Límite de ese tramo:** no hay fecha de solicitud de pago, así que «hasta el pago» junta lo que tarda Logística en solicitar y lo que tarda Finanzas en pagar. No se debe leer como demora de un área.
+- **Mercancía en vez de Categoría:** Aéreos, Carga Suelta, General y Consolidados dicen cómo viaja la carga. Esas se resuelven por la descripción (`_mercancia`); lo que no se reconoce va a «Otros». Es una tabla corta de reglas: si aparece una mercancía nueva, se agrega ahí. En el resto de la app las categorías no cambian.
+- **Filtros:** Empresa, Recibidos en, País de origen, Mercancía y Vía, en cadena como en #76. Si la fila del histórico no trae la empresa, se toma la de su expediente en Pagos (el Sheet no se toca). El período abre en los últimos 12 meses y no en el año, para que el 1 de enero no salga vacía.
+- **Tocar** un mes, un país o una mercancía fija el filtro de arriba; volver a tocar lo quita. «Otros» y «Todo lo demás» no se tocan: juntan varios.
+- **Color:** sigue al nombre, no al puesto; filtrar no repinta lo que queda.
+- **«Llegadas» no dibuja los meses que siguen:** solo hay registrado lo ya embarcado y la línea parecía una caída.
+- **Sale:** la mediana (modifica #12 y #35), los contenedores de seis indicadores, las curvas de recibidos y de días por mes, los días por país y por categoría, el cruce país × categoría y los 10 productos. `ui_tablero.barras`, `html_lineas`, `html_tramos` y `html_cruce` quedan sin uso: se borran en el próximo cambio que toque ese archivo, para no exigir un Reboot por esto.
+- **No se puede medir todavía:** puntualidad contra el ETA original (al confirmar la llegada, el ETA pasa a ser la fecha real, #4).
+- **`verificar.sh`, paso 5:** fallan a propósito `test_analitica_con_historia_dibuja_lineas_y_barras` y `test_analitica_tocar_una_categoria_filtra_todo` de la base, que describen la pantalla anterior. Al entrar a `main` vuelve a verde.
+- **Al publicar:** no usa nombres nuevos de otros módulos; el Reboot no debería hacer falta.
+- **Sin verificar:** Community Cloud y un iPhone de verdad (se probó con Chrome a 390, 1000, 1280 y 1600 px).

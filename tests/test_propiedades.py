@@ -597,3 +597,71 @@ def test_llegadas_mensuales_no_pierde_ni_inventa(transito, n_hist):
     assert set(out["Via"]) <= {sio.VIA_AEREA, sio.VIA_MARITIMA}
     an._figura_llegadas_mes(out)
     an._figura_llegadas_via_mes(out)
+
+
+_FECHAS = st.one_of(st.just(""), st.integers(0, 400).map(lambda n: (sio.hoy_rd() - timedelta(days=n)).isoformat()), st.just("no es fecha"))
+
+
+@LENTO
+@given(st.lists(st.tuples(_FECHAS, _FECHAS, _FECHAS, _FECHAS, _FECHAS, _FECHAS, st.sampled_from(["Aéreos", "General", "Generadores"]),
+                          st.sampled_from(["REPUESTOS PARA GENERADORES", "GENERADOR 80KW", "", "HV607", "SILLÓN"])), max_size=15))
+def test_analitica_los_tramos_suman_el_total(filas):
+    """Ningún recibido se pierde ni se inventa; los tramos de cada embarque suman sus días en puerto, y sin fecha de
+    almacén real no hay días (DECISIONS #12)."""
+    import analitica as an
+    import streamlit
+    streamlit.cache_data.clear()
+    historico = pd.DataFrame([{**dict.fromkeys(sio.COLUMNAS_RECIBIDO, ""), "BL": f"P-{i}", "Descripcion": desc, "Pais_Origen": "USA",
+                               "Fecha_Recibido": rec, "Fecha_Salida": sal, "Fecha_Llegada_Puerto": lle, "Fecha_Declaracion": dec,
+                               "Fecha_Almacen": alm, "Categoria_Origen": cat}
+                              for i, (rec, sal, lle, dec, alm, _, cat, desc) in enumerate(filas)], columns=sio.COLUMNAS_RECIBIDO)
+    pagos = pd.DataFrame([{"BL": f" p-{i} ", "Empresa": "TECNICARIBE", "Fecha_PagoRealizado": f[5]} for i, f in enumerate(filas)],
+                         columns=["BL", "Empresa", "Fecha_PagoRealizado"])
+    df = an._recibidos(historico, pagos)
+    assert len(df) == sum(1 for f in filas if sio.parsear_fecha(f[0]))
+    for r in df.to_dict("records"):
+        real = filas[int(r["BL"][2:])]
+        lle, dec, alm, pago = (sio.parsear_fecha(v) for v in real[2:6])
+        en_orden = bool(lle and dec and alm and lle <= dec <= alm)
+        assert pd.notna(r["total"]) == en_orden
+        if en_orden:
+            assert r["total"] == (alm - lle).days == r["declarar"] + r["resto"]
+            assert pd.notna(r["pago"]) == bool(pago and dec <= pago <= alm)
+            if pd.notna(r["pago"]):
+                assert r["pago"] + r["retiro"] == r["resto"] and min(r["pago"], r["retiro"]) >= 0
+        assert r["Empresa"] == "Tecnicaribe", "sin empresa en Tránsito manda la de Pagos"
+    corte = an._tramos(df)
+    if corte:
+        base = df[df["pago"].notna()] if corte[2] else df[df["total"].notna()]
+        assert corte[1] == len(base) and abs(sum(d for _, d in corte[0]) - base["total"].mean()) < 1e-9
+        an._html_contenedor(an._promedio_n(df["total"])[0], [], corte[0])
+    for columna in ("Pais", "Mercancia"):
+        for elegido in (None, "USA", "Repuestos", "Camiones"):
+            partes, demas = an._reparto(df, columna, 2, elegido)
+            assert sum(n for _, n in partes) + demas == len(df) and len(partes) <= 2
+            assert elegido not in set(df[columna]) or elegido in dict(partes), "el elegido siempre se ve"
+            colores = an._colores([n for n, _ in partes], df, columna, an.PALETA_MERCANCIA)
+            assert len(set(colores.values())) == len(partes), "dos partes nunca comparten color"
+
+
+@pytest.mark.parametrize("categoria,descripcion,familia", [
+    ("Aéreos", "REPUESTO PARA CAMIONES", "Repuestos"), ("Carga Suelta", "REPUSTOS CAMIONES", "Repuestos"),
+    ("Generadores", "GENERADOR 600KW", "Generadores"), ("Generadores", "", "Generadores"),
+    ("Generadores", "REPUESTOS PARA GENERADORES", "Repuestos"), ("General", "TORRES GENERADORAS", "Generadores"),
+    ("General", "HV607 4X2", "Camiones"), ("General", "Grúa", "Construcción y Minería"), ("Equipos", "CAMION GRUA", "Camiones"),
+    ("Equipos", "ASCENSORES", "Elevadores"), ("Carga Suelta", "ACEITES LUBRICANTES", "Lubricantes"), ("Aéreos", "CNH", "Repuestos"),
+    ("Carga Suelta", "SILENCIADORES MONTACARGAS", "Repuestos"), ("Consolidados", "CONSOLIDADO #7", "Consolidados"),
+    ("Carga Suelta", "SILLÓN", "Otros"), ("Aéreos", "", "Otros"), ("Aéreos", None, "Otros"),
+])
+def test_mercancia_sale_de_la_descripcion_y_no_del_modo_de_transporte(categoria, descripcion, familia):
+    import analitica as an
+    assert an._mercancia(categoria, descripcion) == familia
+
+
+def test_periodos_cubren_el_cambio_de_anio_y_lo_mas_viejo():
+    import analitica as an
+    meses = [date(2025, 7, 1), date(2026, 7, 1), date(2026, 12, 1)]
+    p = an._periodos(meses, date(2027, 1, 3))
+    assert p[an.DOCE][:2] == (date(2026, 2, 1), date(2027, 1, 1)) and p[an.TRES][:2] == (date(2026, 11, 1), date(2027, 1, 1))
+    assert p[an.TODO][:2] == (date(2025, 7, 1), date(2027, 1, 1)) and p["2026"][:2] == (date(2026, 1, 1), date(2026, 12, 1))
+    assert "Diciembre 2026" in p and an.TODO not in an._periodos([date(2026, 12, 1)], date(2026, 12, 24))

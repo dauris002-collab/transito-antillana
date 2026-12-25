@@ -1,24 +1,25 @@
 """
-analitica.py — Analítica de importaciones para Antillana Comercial (v6.0).
+analitica.py — Analítica de importaciones para Antillana Comercial (v7.1).
 
-Panel de negocio, no operativo: cómo se comportan las importaciones (cuánto llega y se recibe cada mes, de
-dónde viene, qué se trae y cuánto tarda cada tramo). Se arma sobre lo mismo que ya trae cargar_todo()
-(activos + histórico). Sin escrituras: todo aquí es de solo lectura.
+Panel de negocio, no operativo, en una sola pantalla: cuánto tarda la carga desde que llega hasta que entra a almacén y
+en qué tramo se va ese tiempo, cuánto llega cada mes, de dónde viene y qué es. Sin escrituras.
 
-Pagos (aduanas, costos) queda AFUERA a propósito (DECISIONS #12).
+Todo habla de los mismos embarques, los RECIBIDOS del período elegido, así que las cifras cuadran entre sí. Las dos
+excepciones son «En puerto ahora» (foto de hoy) y «Llegadas por mes» (mes en que llegó, no en que se recibió).
 
-Los días son PROMEDIO con la mediana y la cantidad de embarques al lado, solo con fecha de almacén real
-(_ciclo_real): los archivados sin Fecha_Almacen usan Fecha_Recibido como respaldo para el mes, pero quedan
-fuera de los promedios. Ver AlmacenAprox en _ciclo_historico().
+- Los días son PROMEDIO, solo con fecha de almacén real (DECISIONS #12): los archivados sin Fecha_Almacen cuentan como
+  recibidos, pero no entran en los promedios.
+- De Pagos sale una sola cosa: la FECHA en que se pagó el expediente. Ningún monto (DECISIONS #81).
+- Cinco filtros mandan sobre todo el panel. Tocar un mes, un país o una mercancía fija el mismo filtro de arriba; cada
+  dibujo se arma sin su propio filtro, para que se pueda elegir otro.
 
-Tres filtros (Año, País y Categoría) mandan sobre todo el panel. Tocar una barra de país o de categoría fija el
-mismo filtro de arriba; las barras de esa dimensión se dibujan sin él, para que se pueda elegir otra.
-
-Dibujo: HTML y SVG propios (ui_tablero), sin Plotly. Por mar azul y por aire naranja en todas las gráficas.
+Dibujo: HTML y SVG propios, sin Plotly ni JavaScript. Los toques los recibe un segmented_control transparente puesto
+encima, igual que en ui_tablero. Por mar azul y por aire naranja.
 """
 
 from __future__ import annotations
 
+import math
 import re
 from datetime import date
 from html import escape
@@ -27,24 +28,18 @@ import pandas as pd
 import streamlit as st
 
 from sheets_io import (
-    COL_BL, COL_DESC, COL_ETA, COL_FECHA_ALMACEN, COL_FECHA_DECLARACION,
-    COL_FECHA_LLEGADA_PUERTO, COL_FECHA_SALIDA, COL_PAIS, COL_VIA,
-    COL_LLEGO, MESES_ES, MESES_ES_CORTO, NO_ESPECIFICADO, TTL_CALCULO, VIA_AEREA, VIA_MARITIMA,
+    COL_BL, COL_DESC, COL_EMPRESA, COL_EMPRESA_EMBARQUE, COL_ETA, COL_FECHA_ALMACEN, COL_FECHA_DECLARACION,
+    COL_FECHA_LLEGADA_PUERTO, COL_FECHA_PAGO_REAL, COL_LLEGO, COL_PAIS, COL_VIA,
+    MESES_ES, MESES_ES_CORTO, NO_ESPECIFICADO, TTL_CALCULO, VIA_AEREA, VIA_MARITIMA, _norm,
     es_llego_si, hoy_rd, parsear_fecha, unificar_paises,
 )
-from logica import ETAPAS_PUERTO, es_aereo
-from ui_componentes import _enriquecer_cacheado, lectura_vigente, selector_horizontal
+from logica import (
+    EMPRESA_SIN_ASIGNAR, ETAPAS_PUERTO, _columna_o_vacia, _en_proceso, canonizar_empresa, clave_bl,
+    empresa_de_embarque, es_aereo,
+)
+from ui_componentes import DIAS_ROJO_PUERTO, _enriquecer_cacheado, lectura_vigente
 from ui_encabezado import encabezado_html
 import ui_tablero as tb
-
-
-# "Aéreos" sigue siendo una pestaña real del Sheet (y se puede filtrar por
-# ella), pero NO es un tipo de producto -- es un modo de transporte, igual que
-# Vía. Por eso se excluye de los gráficos que responden "qué se importa" y de
-# "categoría con más días en puerto": mezclarla ahí haría ver como si "cargar
-# por avión" fuera una categoría de mercancía, que no lo es. Esa dimensión ya
-# tiene su propio gráfico (Aéreo vs Marítimo, y las tarjetas de "ahora mismo").
-CATEGORIA_NO_PRODUCTO = "Aéreos"
 
 
 def _mes_de(valor) -> date | None:
@@ -52,153 +47,128 @@ def _mes_de(valor) -> date | None:
     return date(f.year, f.month, 1) if f else None
 
 
+def _mas_meses(m: date, n: int) -> date:
+    total = m.year * 12 + m.month - 1 + n
+    return date(total // 12, total % 12 + 1, 1)
+
+
+def _rango_meses(desde: date, hasta: date) -> list:
+    """Todos los meses entre dos fechas (inclusive): un mes sin llegadas es un 0, no un hueco que la línea salte."""
+    meses, m = [], date(desde.year, desde.month, 1)
+    while m <= hasta:
+        meses.append(m)
+        m = _mas_meses(m, 1)
+    return meses
+
+
+def _nombre_mes(m: date) -> str:
+    return f"{MESES_ES[m.month]} {m.year}"
+
+
+# ---------------------------------------------------------------------------
+# MERCANCÍA
+# ---------------------------------------------------------------------------
+# «Aéreos», «Carga Suelta», «General» y «Consolidados» dicen CÓMO viaja la carga, no QUÉ es. Para responder qué se
+# trae, esas cuatro se resuelven por la descripción; las demás categorías ya son un tipo de equipo. Gana la primera
+# regla que aparece. Lo que no se reconoce va a «Otros», nunca a la familia que más se parezca.
+OTROS = "Otros"
+_REPUESTO = re.compile(r"\b(rep[a-z]*stos?|partes?|piezas?)\b")
+_FAMILIAS = tuple((familia, re.compile(patron)) for familia, patron in (
+    ("Lubricantes", r"aceite|lubricante"),
+    ("Camiones", r"camion|\bhv607\b"),
+    ("Agrícola", r"tractor|agricola|\bbaldan\b"),
+    ("Montacargas", r"^montacarga"),
+    ("Generadores", r"generador|^planta"),
+    ("Elevadores", r"ascensor|elevador"),
+    ("Construcción y Minería", r"excavadora|rodillo|niveladora|cargadora|\bgrua"),
+    ("Repuestos", r"filtro|rodamiento|silenciador|bomba|bateria|celda|cubo|reflector"
+                  r"|^(agco|cnh|bomag|hitachi|cummins|international)$"),
+    ("Consolidados", r"consolidado"),
+))
+_CATEGORIAS_DE_EQUIPO = ("Montacargas", "Construcción y Minería", "Agrícola", "Elevadores", "Generadores")
+
+
+def _mercancia(categoria, descripcion) -> str:
+    texto = _norm(descripcion)
+    if _REPUESTO.search(texto):
+        return "Repuestos"
+    categoria = str(categoria or "").strip()
+    if categoria in _CATEGORIAS_DE_EQUIPO:
+        return categoria
+    return next((familia for familia, patron in _FAMILIAS if patron.search(texto)), OTROS)
+
+
 # ---------------------------------------------------------------------------
 # DATOS BASE
 # ---------------------------------------------------------------------------
-@st.cache_data(ttl=TTL_CALCULO, max_entries=4, show_spinner=False)
-def _universo(activos: pd.DataFrame, historico: pd.DataFrame) -> pd.DataFrame:
-    """Activos + histórico combinados (BL, Categoria, Pais, Descripcion, Anio)
-    para responder 'qué se importa' incluyendo tanto lo ya recibido como lo
-    que viene en camino. El país se re-normaliza aquí porque cargar_todo()
-    solo lo normaliza para activos; el histórico llega tal cual está en el
-    Sheet."""
-    columnas = ["BL", "Categoria", "Pais", "Descripcion", "Anio"]
-    piezas = []
-    if activos is not None and not activos.empty:
-        piezas.append(pd.DataFrame({
-            "BL": activos[COL_BL], "Categoria": activos.get("Categoria", ""),
-            "Pais": activos[COL_PAIS], "Descripcion": activos[COL_DESC],
-            "Anio": pd.Series([(f.year if f else None) for f in (parsear_fecha(v) for v in activos[COL_ETA])],
-                              index=activos.index, dtype=float),
-        }))
-    if historico is not None and not historico.empty:
-        fechas_ref = historico["Fecha_Recibido"] if "Fecha_Recibido" in historico.columns else [""] * len(historico)
-        piezas.append(pd.DataFrame({
-            "BL": historico[COL_BL], "Categoria": historico.get("Categoria_Origen", ""),
-            "Pais": unificar_paises(historico[COL_PAIS]), "Descripcion": historico[COL_DESC],
-            "Anio": pd.Series([(f.year if f else None) for f in (parsear_fecha(v) for v in fechas_ref)],
-                              index=historico.index, dtype=float),
-        }))
-    if not piezas:
-        return pd.DataFrame(columns=columnas)
-    return pd.concat(piezas, ignore_index=True)[columnas]
+def _via(via_cruda, categoria) -> str:
+    """Vía vacía en la pestaña Aéreos = aérea: 35 de las 47 filas archivadas ahí no la traen y, sin esto, contaban
+    como marítimas."""
+    via_cruda = str(via_cruda or "").strip()
+    return VIA_AEREA if es_aereo(via_cruda) or (not via_cruda and categoria == "Aéreos") else VIA_MARITIMA
 
 
-@st.cache_data(ttl=TTL_CALCULO, max_entries=4, show_spinner=False)
-def _ciclo_historico(historico: pd.DataFrame) -> pd.DataFrame:
-    """Un renglón por embarque cerrado con las etapas del ciclo:
-      dias_transito: Fecha_Salida -> Fecha_Llegada_Puerto (opcional: falta en
-                     bastantes filas porque depende del booking del forwarder)
-      dias          : Fecha_Llegada_Puerto -> Fecha_Declaracion
-      dias_tramite  : Fecha_Declaracion -> Almacén (ver AlmacenAprox abajo)
-      dias_total    : Fecha_Llegada_Puerto -> Almacén, el ciclo COMPLETO de
-                     puerto/aeropuerto. Se calcula directo contra Almacén (no
-                     como dias + dias_tramite) para no perderlo si algún
-                     registro viejo tiene declaración sin fecha de trámite
-                     coherente. Es la base de las comparaciones de fondo
-                     (categoría más lenta, Aéreo vs Marítimo): compararlas
-                     solo por el tramo de declaración deja fuera el trámite
-                     final, que es el tramo con dato más completo de los tres.
-      Mes           : mes de Almacén, para las tendencias mensuales por vía.
-      AlmacenAprox  : True si Fecha_Almacen venía vacía y se usó Fecha_Recibido
-                     como respaldo -- en el histórico real, julio y agosto
-                     (29 de 47 filas cerradas) no tienen Fecha_Almacen porque
-                     esa columna se empezó a llenar más adelante; sin este
-                     respaldo, todo lo que mide 'días en puerto' (incluida la
-                     comparación Aéreo vs Marítimo) ignoraba julio y agosto por
-                     completo y solo reflejaba septiembre. Fecha_Recibido es
-                     razonable como respaldo porque, por diseño de la app
-                     (BASE_FECHA_RECIBIDO='almacen'), se graba igual a Almacén
-                     al archivar -- pero en un puñado de filas muy viejas
-                     (de antes de ese criterio) puede reflejar en cambio la
-                     llegada; ahí el candado de orden (almacén >= declaración)
-                     ya descarta el dato en vez de dar un número incoherente."""
-    columnas = ["dias", "dias_transito", "dias_tramite", "dias_total", "Categoria", "Pais", "Anio", "Via", "Mes",
-               "AlmacenAprox"]
-    if (historico is None or historico.empty or COL_FECHA_LLEGADA_PUERTO not in historico.columns
-            or COL_FECHA_DECLARACION not in historico.columns):
-        return pd.DataFrame(columns=columnas)
-    paises = unificar_paises(historico[COL_PAIS]) if COL_PAIS in historico.columns else pd.Series([""] * len(historico))
-    filas = []
-    for (_, r), pais in zip(historico.iterrows(), paises):
-        llegada = parsear_fecha(r.get(COL_FECHA_LLEGADA_PUERTO, ""))
-        declaracion = parsear_fecha(r.get(COL_FECHA_DECLARACION, ""))
-        if not llegada or not declaracion or declaracion < llegada:
+def _de_pagos(pagos: pd.DataFrame) -> dict:
+    """{BL: (empresa, fecha de pago)}. Con el BL repetido y dos fechas distintas no se sabe cuál es: queda sin fecha."""
+    mapa = {}
+    if pagos is None or pagos.empty:
+        return mapa
+    for bl, empresa, pago in zip(*(_columna_o_vacia(pagos, c) for c in (COL_BL, COL_EMPRESA, COL_FECHA_PAGO_REAL))):
+        clave = clave_bl(bl)
+        if not clave:
             continue
-        salida = parsear_fecha(r.get(COL_FECHA_SALIDA, ""))
-        dias_transito = (llegada - salida).days if salida and salida <= llegada else None
-        almacen_real = parsear_fecha(r.get(COL_FECHA_ALMACEN, ""))
-        # Venta CIF: no hubo entrada a almacén propio; el respaldo con
-        # Fecha_Recibido (= declaración) fabricaría un trámite de 0 días.
-        es_cif = str(r.get("Tipo_Recepcion", "") or "").strip() in ("Venta CIF", "Enviado al Cliente")
-        almacen_aprox_val = None if (almacen_real or es_cif) else parsear_fecha(r.get("Fecha_Recibido", ""))
-        almacen = almacen_real or almacen_aprox_val
-        almacen_es_aprox = almacen_real is None and almacen_aprox_val is not None
-        dias_tramite = (almacen - declaracion).days if almacen and almacen >= declaracion else None
-        dias_total = (almacen - llegada).days if almacen and almacen >= llegada else None
-        # Mismo fallback que enriquecer() en logica.py para los activos: Vía
-        # vacía + categoría 'Aéreos' se infiere aérea, en vez de caer por
-        # default a Marítimo. En el histórico real, 26 de 31 filas archivadas
-        # bajo 'Aéreos' no traían Via_Transporte -- sin esto, la comparación
-        # Aéreo vs Marítimo cuenta la mayoría de lo aéreo como marítimo.
-        via_cruda = str(r.get(COL_VIA, "") or "").strip()
-        categoria_origen = r.get("Categoria_Origen", "") or ""
-        es_aerea = es_aereo(via_cruda) or (not via_cruda and categoria_origen == "Aéreos")
-        filas.append({
-            "dias": (declaracion - llegada).days,
-            "dias_transito": dias_transito,
-            "dias_tramite": dias_tramite,
-            "dias_total": dias_total,
-            "Categoria": r.get("Categoria_Origen", "") or NO_ESPECIFICADO,
-            "Pais": pais or NO_ESPECIFICADO,
-            "Anio": llegada.year,
-            "Via": VIA_AEREA if es_aerea else VIA_MARITIMA,
-            "Mes": date(almacen.year, almacen.month, 1) if almacen else None,
-            "AlmacenAprox": almacen_es_aprox if dias_total is not None else None,
-        })
-    return pd.DataFrame(filas, columns=columnas)
+        nuevo = (canonizar_empresa(empresa) or "", parsear_fecha(pago))
+        antes = mapa.get(clave)
+        mapa[clave] = nuevo if antes is None else (antes[0] or nuevo[0], antes[1] if antes[1] == nuevo[1] else None)
+    return mapa
 
 
-def _promedio_n(serie: pd.Series) -> tuple:
-    """(promedio, mediana, n) de una serie de días. El promedio es la cifra que
-    pide Logística; la mediana va al lado para que un embarque trancado meses
-    no pase desapercibido (DECISIONS #12)."""
-    limpio = pd.to_numeric(serie, errors="coerce").dropna()
-    if limpio.empty:
-        return None, None, 0
-    return float(limpio.mean()), float(limpio.median()), int(len(limpio))
-
-
-def _ciclo_real(dias_df: pd.DataFrame) -> pd.DataFrame:
-    """Solo los embarques cuya fecha de almacén es la REAL (columna
-    Fecha_Almacen). Los que usan Fecha_Recibido como respaldo se excluyen de
-    los promedios: en el histórico esa fecha suele ser igual a la de llegada,
-    así que dan 0-7 días y bajan el promedio (9 d contra 25 d con fecha real
-    en la data de sep 2026)."""
-    if dias_df.empty or "dias_total" not in dias_df.columns or "AlmacenAprox" not in dias_df.columns:
-        return dias_df.iloc[0:0] if not dias_df.empty else dias_df
-    return dias_df[dias_df["dias_total"].notna() & (dias_df["AlmacenAprox"] == False)]  # noqa: E712
-
-
-def _conteo_por(universo: pd.DataFrame, columna: str) -> pd.Series:
-    """Embarques por país/categoría, de mayor a menor."""
-    return universo[columna].replace("", NO_ESPECIFICADO).value_counts()
+def _empresa(categoria, valor_fila, de_pagos) -> str:
+    """La de Tránsito; si la fila no la dice (lo archivado antes de septiembre no la trae), la de su expediente en Pagos."""
+    empresa = empresa_de_embarque(categoria, valor_fila)
+    return empresa if empresa != EMPRESA_SIN_ASIGNAR else ((de_pagos or ("",))[0] or EMPRESA_SIN_ASIGNAR)
 
 
 @st.cache_data(ttl=TTL_CALCULO, max_entries=4, show_spinner=False)
-def _mensual_historico(historico: pd.DataFrame) -> pd.DataFrame:
-    columnas = ["Mes", "Anio", "Categoria", "Pais"]
-    if historico is None or historico.empty or "Fecha_Recibido" not in historico.columns:
+def _recibidos(historico: pd.DataFrame, pagos: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Un renglón por embarque del histórico con mes de recibido legible.
+      total      llegada -> almacén, solo con fecha de almacén REAL (sin ella queda vacío: Fecha_Recibido suele ser
+                 igual a la llegada y daba 9 días donde eran 25)
+      declarar   llegada -> declaración, solo si hay `total`
+      resto      declaración -> almacén, solo si hay `total`
+      pago       declaración -> pago del expediente  }  los dos o ninguno: solo si el pago cae entre la declaración y
+      retiro     pago -> almacén                     }  la entrada a almacén
+      antes_de_pagar  True si salió del puerto sin haberse pagado (Entrega Provisional o crédito)"""
+    columnas = ["BL", "Mes", "Empresa", "Pais", "Mercancia", "Via", "total", "declarar", "resto", "pago", "retiro",
+                "antes_de_pagar"]
+    if historico is None or historico.empty:
         return pd.DataFrame(columns=columnas)
-    paises = unificar_paises(historico[COL_PAIS]) if COL_PAIS in historico.columns else pd.Series([""] * len(historico))
+    expedientes = _de_pagos(pagos)
+    col = lambda c: _columna_o_vacia(historico, c)   # noqa: E731
+    paises = unificar_paises(historico[COL_PAIS]) if COL_PAIS in historico.columns else [NO_ESPECIFICADO] * len(historico)
     filas = []
-    for (_, r), pais in zip(historico.iterrows(), paises):
-        mes = _mes_de(r.get("Fecha_Recibido", ""))
+    for bl, desc, pais, cat, emp, via, rec, *fechas in zip(
+            col(COL_BL), col(COL_DESC), paises, col("Categoria_Origen"), col(COL_EMPRESA_EMBARQUE), col(COL_VIA),
+            col("Fecha_Recibido"), col(COL_FECHA_LLEGADA_PUERTO), col(COL_FECHA_DECLARACION), col(COL_FECHA_ALMACEN)):
+        mes = _mes_de(rec)
         if not mes:
             continue
-        filas.append({"Mes": mes, "Anio": mes.year, "Categoria": r.get("Categoria_Origen", "") or NO_ESPECIFICADO,
-                      "Pais": pais or NO_ESPECIFICADO})
-    return pd.DataFrame(filas, columns=columnas)
+        llegada, declaracion, almacen = (parsear_fecha(f) for f in fechas)
+        expediente = expedientes.get(clave_bl(bl))
+        fila = dict.fromkeys(columnas)
+        fila.update(BL=str(bl or "").strip(), Mes=mes, Pais=pais or NO_ESPECIFICADO, Empresa=_empresa(cat, emp, expediente),
+                    Mercancia=_mercancia(cat, desc), Via=_via(via, cat), antes_de_pagar=False)
+        if llegada and declaracion and almacen and llegada <= declaracion <= almacen:
+            fila.update(total=(almacen - llegada).days, declarar=(declaracion - llegada).days, resto=(almacen - declaracion).days)
+            pago = expediente[1] if expediente else None
+            if pago and declaracion <= pago <= almacen:
+                fila.update(pago=(pago - declaracion).days, retiro=(almacen - pago).days)
+            fila["antes_de_pagar"] = bool(pago and pago > almacen)
+        filas.append(fila)
+    df = pd.DataFrame(filas, columns=columnas)
+    for c in ("total", "declarar", "resto", "pago", "retiro"):
+        df[c] = pd.to_numeric(df[c], errors="coerce").astype(float)
+    return df
 
 
 LLEGADA_CONFIRMADA = "Confirmada"
@@ -206,327 +176,85 @@ LLEGADA_PROGRAMADA = "Por llegar"
 
 
 @st.cache_data(ttl=TTL_CALCULO, max_entries=4, show_spinner=False)
-def _llegadas_mensuales(activos: pd.DataFrame, historico: pd.DataFrame, hoy=None) -> pd.DataFrame:
+def _llegadas_mensuales(activos: pd.DataFrame, historico: pd.DataFrame, hoy=None, pagos: pd.DataFrame | None = None) -> pd.DataFrame:
     """Un renglón por embarque con el MES en que llegó (o llegará) a puerto/aeropuerto.
-    Es la base del comportamiento de las importaciones: cuánto entra cada mes.
 
-    - Histórico: siempre llegada confirmada; mes de Fecha_Llegada_Puerto (o el ETA
-      si esa columna está vacía en filas viejas).
-    - Activos con '¿Llegó?' = SI: confirmada, en el mes del ETA (que ya es la llegada
-      real, decisión #4).
-    - Activos sin confirmar: «Por llegar», en el mes del ETA. Si el ETA ya pasó sin
-      confirmación, se cuenta en el mes en curso: sigue esperándose ahora, no en un
-      mes que ya cerró.
+    - Histórico: siempre llegada confirmada; mes de Fecha_Llegada_Puerto (o el ETA si esa columna está vacía).
+    - Activos con '¿Llegó?' = SI: confirmada, en el mes del ETA (que ya es la llegada real, decisión #4).
+    - Activos sin confirmar: «Por llegar», en el mes del ETA. Si el ETA ya pasó sin confirmación, se cuenta en el mes
+      en curso: sigue esperándose ahora, no en un mes que ya cerró.
     Sin fecha legible, el embarque no entra (no se inventa un mes). `hoy` solo entra en la llave de la caché."""
-    columnas = ["Mes", "Anio", "Estado", "Via", "Categoria", "Pais"]
+    columnas = ["Mes", "Estado", "Via", "Mercancia", "Empresa", "Pais"]
     mes_actual = date(hoy_rd().year, hoy_rd().month, 1)
+    expedientes = _de_pagos(pagos)
     filas = []
-
-    def _via(via_cruda, categoria):
-        via_cruda = str(via_cruda or "").strip()
-        return VIA_AEREA if (es_aereo(via_cruda) or (not via_cruda and categoria == CATEGORIA_NO_PRODUCTO)) \
-            else VIA_MARITIMA
-
-    if historico is not None and not historico.empty:
-        paises = unificar_paises(historico[COL_PAIS]) if COL_PAIS in historico.columns \
-            else pd.Series([""] * len(historico))
-        for (_, r), pais in zip(historico.iterrows(), paises):
-            mes = _mes_de(r.get(COL_FECHA_LLEGADA_PUERTO, "")) or _mes_de(r.get(COL_ETA, ""))
+    for df, col_cat, col_fecha, cerrado in ((historico, "Categoria_Origen", COL_FECHA_LLEGADA_PUERTO, True),
+                                            (activos, "Categoria", COL_ETA, False)):
+        if df is None or df.empty:
+            continue
+        col = lambda c, _df=df: _columna_o_vacia(_df, c)   # noqa: E731
+        paises = unificar_paises(df[COL_PAIS]) if COL_PAIS in df.columns else [NO_ESPECIFICADO] * len(df)
+        for bl, desc, pais, cat, emp, via, fecha, eta, llego in zip(
+                col(COL_BL), col(COL_DESC), paises, col(col_cat), col(COL_EMPRESA_EMBARQUE), col(COL_VIA), col(col_fecha),
+                col(COL_ETA), col(COL_LLEGO)):
+            mes = _mes_de(fecha) or _mes_de(eta)
             if not mes:
                 continue
-            cat = r.get("Categoria_Origen", "") or NO_ESPECIFICADO
-            filas.append({"Mes": mes, "Estado": LLEGADA_CONFIRMADA, "Via": _via(r.get(COL_VIA, ""), cat),
-                          "Categoria": cat, "Pais": pais or NO_ESPECIFICADO})
-    if activos is not None and not activos.empty and COL_ETA in activos.columns:
-        llego = activos[COL_LLEGO] if COL_LLEGO in activos.columns else pd.Series([""] * len(activos),
-                                                                                 index=activos.index)
-        for (_, r), ll in zip(activos.iterrows(), llego):
-            mes = _mes_de(r.get(COL_ETA, ""))
-            if not mes:
-                continue
-            confirmada = es_llego_si(ll)
-            cat = r.get("Categoria", "") or NO_ESPECIFICADO
-            filas.append({"Mes": mes if confirmada else max(mes, mes_actual),
-                          "Estado": LLEGADA_CONFIRMADA if confirmada else LLEGADA_PROGRAMADA,
-                          "Via": _via(r.get(COL_VIA, ""), cat), "Categoria": cat,
-                          "Pais": (r.get(COL_PAIS, "") or NO_ESPECIFICADO)})
-    if not filas:
-        return pd.DataFrame(columns=columnas)
-    df = pd.DataFrame(filas)
-    df["Anio"] = [m.year for m in df["Mes"]]
-    return df[columnas]
+            confirmada = cerrado or es_llego_si(llego)
+            filas.append((mes if confirmada else max(mes, mes_actual), LLEGADA_CONFIRMADA if confirmada else LLEGADA_PROGRAMADA,
+                          _via(via, cat), _mercancia(cat, desc), _empresa(cat, emp, expedientes.get(clave_bl(bl))),
+                          pais or NO_ESPECIFICADO))
+    return pd.DataFrame(filas, columns=columnas)
 
 
-def _rango_meses(desde: date, hasta: date) -> list:
-    """Todos los meses entre dos fechas (inclusive): un mes sin llegadas es un 0,
-    no un hueco que la línea salte."""
-    meses, m = [], date(desde.year, desde.month, 1)
-    while m <= hasta:
-        meses.append(m)
-        m = date(m.year + (m.month == 12), m.month % 12 + 1, 1)
-    return meses
-
-
-def _aplicar_filtros(df: pd.DataFrame, anios_sel: list, paises_sel: list, cats_sel: list) -> pd.DataFrame:
-    """Vacío en cualquier filtro significa 'todos'."""
-    if df.empty:
-        return df
-    m = pd.Series(True, index=df.index)
-    if anios_sel and "Anio" in df.columns:
-        m &= df["Anio"].isin(anios_sel)
-    if paises_sel and "Pais" in df.columns:
-        m &= df["Pais"].replace("", NO_ESPECIFICADO).isin(paises_sel)
-    if cats_sel and "Categoria" in df.columns:
-        m &= df["Categoria"].replace("", NO_ESPECIFICADO).isin(cats_sel)
-    return df[m]
-
-
-def _en_puerto_ahora(activos_enriq: pd.DataFrame, paises_sel: list, cats_sel: list) -> tuple:
-    """Cuánta mercancía llegó y sigue sin declarar, AHORA MISMO. El filtro de
-    Año no aplica aquí a propósito: es una foto del presente, no un corte
-    histórico -- filtrarla por 2025 la vaciaría sin que eso signifique nada."""
-    if activos_enriq is None or activos_enriq.empty or "EtapaActual" not in activos_enriq.columns:
-        return 0, 0
-    df = activos_enriq[activos_enriq["EtapaActual"] == ETAPAS_PUERTO[0]]
-    if paises_sel and COL_PAIS in df.columns:
-        df = df[df[COL_PAIS].isin(paises_sel)]
-    if cats_sel and "Categoria" in df.columns:
-        df = df[df["Categoria"].replace("", NO_ESPECIFICADO).isin(cats_sel)]
-    if df.empty:
-        return 0, 0
-    aereo = df[COL_VIA].apply(es_aereo) if COL_VIA in df.columns else pd.Series([False] * len(df), index=df.index)
-    return int((~aereo).sum()), int(aereo.sum())
-
-
-_TOKEN_CON_DIGITO = re.compile(r"\d")
-
-# Palabras de relleno que pueden quedar colgando entre el nombre del producto
-# y su capacidad ('GENERADOR DE 600KW', 'GENERADOR 400KW / 500KW'): sin esto,
-# el recorte se detenía en 'DE' o en '/' antes de llegar al nombre real.
-_CONECTORES_RELLENO = {"DE", "PARA"}
-
-# Variantes conocidas que sobreviven al recorte de sufijos porque la
-# diferencia está en la palabra base, no en lo que le sigue (aquí: singular
-# vs. plural). Se revisa contra el resultado YA recortado completo, nunca
-# palabra por palabra, para no tocar frases donde 'GENERADORES' es parte
-# legítima de algo más largo ('REPUESTOS PARA GENERADORES ELECTRICOS').
-# Es una tabla chica a mano, no un normalizador lingüístico: crece según lo
-# que se vaya viendo en el Sheet real, no intenta adivinar plurales en general.
-_ALIAS_FAMILIA = {
-    "GENERADORES": "GENERADOR",
-}
-
-
-def _familia_producto(desc: str) -> str:
-    """Recorta del final de la descripción los tokens que traen un dígito
-    pegado -- capacidad ('350KW'), serie o modelo ('6013918') -- y los
-    conectores de relleno que puedan quedar colgando después de recortar
-    ('DE', 'PARA', '/', '-'), para que 'GENERADOR', 'GENERADOR 350KW' y
-    'GENERADOR DE 600KW' cuenten como el mismo producto en este ranking. Se
-    detiene en el primer token que no sea ninguna de las dos cosas, así que
-    una marca en medio ('EXCAVADORA CAT 320') queda como 'EXCAVADORA CAT', no
-    se pierde. Nunca recorta hasta dejar la descripción vacía.
-
-    Límite conocido: solo agrupa cuando el número y la unidad van pegados en
-    un mismo token ('350KW'). Si en el Sheet real aparece con espacio
-    ('350 KW'), esta regla no lo detecta -- no hay forma de saberlo sin ver
-    el texto real, así que no se intentó adivinar un patrón más agresivo."""
-    tokens = desc.split()
-    while len(tokens) > 1:
-        ultimo = tokens[-1].strip("/-,")
-        if _TOKEN_CON_DIGITO.search(tokens[-1]) or ultimo in _CONECTORES_RELLENO or ultimo == "":
-            tokens.pop()
-            continue
-        break
-    resultado = " ".join(tokens) if tokens else desc
-    return _ALIAS_FAMILIA.get(resultado, resultado)
-
-
-def _ventana_meses(llegadas: pd.DataFrame, atras: int = 18, adelante: int = 3) -> list:
-    """Meses a mostrar: hasta `atras` meses cerrados con datos + el actual + los
-    próximos con llegadas programadas (máx. `adelante`)."""
-    if llegadas.empty:
-        return []
-    actual = date(hoy_rd().year, hoy_rd().month, 1)
-    primero = max(min(llegadas["Mes"]), _rango_meses(date(actual.year - 2, actual.month, 1), actual)[-atras - 1])
-    tope = _rango_meses(actual, date(actual.year + 1, actual.month, 1))[adelante]
-    ultimo = min(max(max(llegadas["Mes"]), actual), tope)
-    return _rango_meses(primero, ultimo)
-
-
-def _promedio_mensual(mensual: pd.DataFrame):
-    """Promedio de embarques recibidos por mes. Solo meses COMPLETOS (el mes en
-    curso se excluye: un mes a medias bajaría el promedio); si no queda
-    ninguno, usa todos los que haya. None sin datos."""
-    if mensual is None or mensual.empty or "Mes" not in mensual.columns:
-        return None
-    conteo = mensual["Mes"].value_counts()
-    en_curso = date(hoy_rd().year, hoy_rd().month, 1)
-    completos = conteo[[m < en_curso for m in conteo.index]]
-    base = completos if len(completos) else conteo
-    return float(base.mean()) if len(base) else None
-
-
-def _espera_actual(activos_enriq: pd.DataFrame, paises_sel: list, cats_sel: list) -> tuple:
-    """(promedio, máximo, n) de días que llevan en puerto/aeropuerto los
-    embarques que llegaron y siguen sin declarar. Foto del presente."""
-    if activos_enriq is None or activos_enriq.empty or "EtapaActual" not in activos_enriq.columns \
-            or "DiasEnPuerto" not in activos_enriq.columns:
-        return None, None, 0
-    df = activos_enriq[activos_enriq["EtapaActual"] == ETAPAS_PUERTO[0]]
-    if paises_sel and COL_PAIS in df.columns:
-        df = df[df[COL_PAIS].isin(paises_sel)]
-    if cats_sel and "Categoria" in df.columns:
-        df = df[df["Categoria"].replace("", NO_ESPECIFICADO).isin(cats_sel)]
-    dias = pd.to_numeric(df["DiasEnPuerto"], errors="coerce").dropna()
-    if dias.empty:
-        return None, None, 0
-    return float(dias.mean()), float(dias.max()), int(len(dias))
+def _en_puerto_ahora(activos: pd.DataFrame, pagos: pd.DataFrame | None) -> pd.DataFrame:
+    """Lo que llegó y no ha entrado a almacén, HOY: los mismos embarques de la vista Puerto/Aeropuerto."""
+    df = _en_proceso(activos)
+    expedientes = _de_pagos(pagos)
+    paises = unificar_paises(df[COL_PAIS]) if COL_PAIS in df.columns else [NO_ESPECIFICADO] * len(df)
+    return pd.DataFrame([
+        (_empresa(cat, emp, expedientes.get(clave_bl(bl))), pais, _mercancia(cat, desc), _via(via, cat), etapa == ETAPAS_PUERTO[0])
+        for bl, desc, pais, cat, emp, via, etapa in zip(
+            *(_columna_o_vacia(df, c) for c in (COL_BL, COL_DESC)), paises,
+            *(_columna_o_vacia(df, c) for c in ("Categoria", COL_EMPRESA_EMBARQUE, COL_VIA, "EtapaActual")))],
+        columns=["Empresa", "Pais", "Mercancia", "Via", "sin_declarar"])
 
 
 # ---------------------------------------------------------------------------
-# GRÁFICAS
-# ---------------------------------------------------------------------------
-COLOR_MAR, COLOR_AIRE = tb.AZUL, tb.NARANJA   # el color sigue a la vía en todas las gráficas
-MESES_ATRAS = 12                               # meses cerrados que muestra la curva
-
-
-def _ejes(meses: list) -> list:
-    """Rótulos del eje: el mes, y el año debajo del primero y de cada enero."""
-    return [(MESES_ES_CORTO[m.month], m.year if i == 0 or m.month == 1 else "") for i, m in enumerate(meses)]
-
-
-def _leyenda(series: list) -> list:
-    """Solo las vías que se dibujaron."""
-    presentes = {s["color"] for s in series}
-    return [(t, c, False) for t, c in (("Por mar", COLOR_MAR), ("Por aire", COLOR_AIRE)) if c in presentes]
-
-
-def _figura_llegadas_via_mes(llegadas: pd.DataFrame):
-    """(meses, {(vía, estado): [embarques por mes]}) de lo que muestra la curva, o None con menos de dos meses."""
-    meses = _ventana_meses(llegadas, atras=MESES_ATRAS)
-    if len(meses) < 2:
-        return None
-    conteo = llegadas.groupby(["Via", "Estado", "Mes"]).size().to_dict()
-    return meses, {(via, estado): [int(conteo.get((via, estado, m), 0)) for m in meses]
-                   for via in (VIA_MARITIMA, VIA_AEREA) for estado in (LLEGADA_CONFIRMADA, LLEGADA_PROGRAMADA)}
-
-
-def _figura_llegadas_mes(llegadas: pd.DataFrame, elegido=None):
-    """(html, detalle, rótulos) de la curva «Llegadas»: lo confirmado en línea continua y, punteado, lo
-    mismo sumando lo que viene en camino según su ETA. None con menos de dos meses."""
-    base = _figura_llegadas_via_mes(llegadas)
-    if base is None:
-        return None
-    meses, n = base
-    actual = date(hoy_rd().year, hoy_rd().month, 1)
-    hoy_i = meses.index(actual) if actual in meses else len(meses) - 1
-    series, hay_camino = [], False
-    for via, color in ((VIA_MARITIMA, COLOR_MAR), (VIA_AEREA, COLOR_AIRE)):
-        conf, prog = n[(via, LLEGADA_CONFIRMADA)], n[(via, LLEGADA_PROGRAMADA)]
-        if not any(conf) and not any(prog):
-            continue
-        series.append(dict(valores=[v if i <= hoy_i else None for i, v in enumerate(conf)], color=color, relleno=via == VIA_MARITIMA))
-        if any(prog):
-            hay_camino = True
-            desde = max(hoy_i - 1, 0)   # sale del último mes cerrado, para que se vea de dónde parte
-            series.append(dict(valores=[conf[i] + prog[i] if i >= desde else None for i in range(len(meses))], color=color,
-                               punteada=True, puntos_desde=hoy_i))
-    leyenda = _leyenda(series)
-    if hay_camino:
-        leyenda.append(("Con lo que viene en camino", tb.GRIS, True))
-
-    def rotulo(i):
-        partes = [f"{n[(VIA_MARITIMA, LLEGADA_CONFIRMADA)][i]} por mar", f"{n[(VIA_AEREA, LLEGADA_CONFIRMADA)][i]} por aire"]
-        camino = n[(VIA_MARITIMA, LLEGADA_PROGRAMADA)][i] + n[(VIA_AEREA, LLEGADA_PROGRAMADA)][i]
-        if i > hoy_i:
-            return f"{_nombre_mes(meses[i])}: {camino} en camino"
-        return f"{_nombre_mes(meses[i])}: {', '.join(partes)}" + (f" y {camino} en camino" if camino else "")
-
-    confirmadas = int((llegadas["Estado"] == LLEGADA_CONFIRMADA).sum())
-    camino = len(llegadas) - confirmadas
-    detalle = rotulo(elegido) if elegido is not None and elegido < len(meses) else (
-        f"{confirmadas} llegadas confirmadas" + (f" y {camino} en camino" if camino else "") + ". Toca un mes para ver el detalle")
-    return tb.html_lineas(_ejes(meses), series, elegido, leyenda), detalle, [rotulo(i) for i in range(len(meses))]
-
-
-def _figura_recibidos_mes(mensual: pd.DataFrame, elegido=None):
-    """Lo mismo para «Recibidos»: embarques que entraron a almacén cada mes, con el promedio de los cerrados."""
-    if mensual.empty:
-        return None
-    conteo = mensual["Mes"].value_counts()
-    meses = _rango_meses(min(conteo.index), max(max(conteo.index), date(hoy_rd().year, hoy_rd().month, 1)))[-MESES_ATRAS - 1:]
-    if len(meses) < 2:
-        return None
-    n = [int(conteo.get(m, 0)) for m in meses]
-    promedio = _promedio_mensual(mensual)
-    rotulo = lambda i: f"{_nombre_mes(meses[i])}: {n[i]} recibido{'' if n[i] == 1 else 's'}"   # noqa: E731
-    detalle = rotulo(elegido) if elegido is not None and elegido < len(meses) else (
-        f"Entrada a almacén. Promedio de los meses cerrados: {promedio:.1f}" if promedio is not None else "Entrada a almacén")
-    puntos = [{"n": v, "eje": a, "sub": b} for v, (a, b) in zip(n, _ejes(meses))]
-    return (tb.html_curva("an", puntos, [(0, len(meses), tb.AZUL, tb.TURQUESA)], elegido, promedio=promedio), detalle,
-            [rotulo(i) for i in range(len(meses))])
-
-
-def _figura_tiempo_mensual(dias_real: pd.DataFrame, elegido=None):
-    """Lo mismo para «Días en puerto»: promedio de la llegada al almacén por mes de entrada, una línea por vía
-    (solo fecha de almacén real)."""
-    if dias_real.empty or "Mes" not in dias_real.columns:
-        return None
-    base = dias_real.dropna(subset=["Mes", "dias_total"])
-    con_dato = sorted(base["Mes"].unique())
-    if len(con_dato) < 2:
-        return None
-    meses = _rango_meses(con_dato[0], con_dato[-1])[-MESES_ATRAS - 1:]
-    agg = base.groupby(["Via", "Mes"])["dias_total"].agg(["mean", "median", "count"]).to_dict("index")
-    series = []
-    for via, color in ((VIA_MARITIMA, COLOR_MAR), (VIA_AEREA, COLOR_AIRE)):
-        valores = [float(agg[(via, m)]["mean"]) if (via, m) in agg else None for m in meses]
-        if any(v is not None for v in valores):
-            series.append(dict(valores=valores, color=color, relleno=via == VIA_MARITIMA))
-
-    def rotulo(i):
-        partes = [f"{agg[(via, meses[i])]['mean']:.0f} días por {nombre} (mediana {agg[(via, meses[i])]['median']:.0f}, "
-                  f"{int(agg[(via, meses[i])]['count'])} emb.)"
-                  for via, nombre in ((VIA_MARITIMA, "mar"), (VIA_AEREA, "aire")) if (via, meses[i]) in agg]
-        return f"{_nombre_mes(meses[i])}: " + (" y ".join(partes) or "sin entradas a almacén")
-
-    detalle = rotulo(elegido) if elegido is not None and elegido < len(meses) else (
-        "Promedio de la llegada al almacén, por mes de entrada. Toca un mes para ver el detalle")
-    return (tb.html_lineas(_ejes(meses), series, elegido, _leyenda(series)), detalle,
-            [rotulo(i) for i in range(len(meses))])
-
-
-def _nombre_mes(m: date) -> str:
-    return f"{MESES_ES[m.month]} {m.year}"
-
-
-def _dias_por(dias_real: pd.DataFrame, columna: str, minimo: int) -> list:
-    """[(nombre, promedio, texto, cantidad)] de días llegada → almacén, de más a menos. Con menos de `minimo`
-    embarques no se muestra: un solo embarque no es un promedio."""
-    if dias_real.empty or "dias_total" not in dias_real.columns:
-        return []
-    base = dias_real.assign(**{columna: dias_real[columna].replace("", NO_ESPECIFICADO)})
-    agg = base.groupby(columna)["dias_total"].agg(["mean", "count"])
-    agg = agg[agg["count"] >= minimo].sort_values("mean", ascending=False).head(10)
-    return [(k, float(r["mean"]), f"{r['mean']:.0f}", f"días, {int(r['count'])} emb.") for k, r in agg.iterrows()]
-
-
-def _embarques_por(universo: pd.DataFrame, columna: str) -> list:
-    """[(nombre, n, texto, porcentaje)] de más a menos; el porcentaje es sobre todos, no solo los que se ven."""
-    if universo.empty:
-        return []
-    serie = _conteo_por(universo, columna)
-    total = int(serie.sum())
-    return [(k, int(v), str(int(v)), f"{v / total:.0%}") for k, v in serie.head(10).items()]
-
-
-# ---------------------------------------------------------------------------
-# PANEL
+# FILTROS
 # ---------------------------------------------------------------------------
 TODOS, TODAS = "Todos", "Todas"
-FILTROS = {"an_f_anio": TODOS, "an_f_pais": TODOS, "an_f_cat": TODAS}
-CURVAS = {"llegadas": "Llegadas", "recibidos": "Recibidos", "dias": "Días en puerto"}
+DOCE, TRES, TODO = "Últimos 12 meses", "Últimos 3 meses", "Todo"
+FILTROS = {"an_f_emp": TODAS, "an_f_per": DOCE, "an_f_pais": TODOS, "an_f_merc": TODAS, "an_f_via": TODAS}
+COLUMNA = {"an_f_emp": "Empresa", "an_f_pais": "Pais", "an_f_merc": "Mercancia", "an_f_via": "Via"}
+VIAS = {VIA_MARITIMA: "Marítimo", VIA_AEREA: "Aéreo"}
+
+
+def _periodos(meses, hoy: date) -> dict:
+    """{opción: (desde, hasta, cuántos meses tiene el período anterior con el que se compara)}. Abre en los últimos 12
+    meses y no en el año, para que el 1 de enero la pantalla no amanezca vacía."""
+    actual = date(hoy.year, hoy.month, 1)
+    meses = [m for m in meses if m]
+    primero = min(meses, default=actual)
+    opciones = {DOCE: (_mas_meses(actual, -11), actual, 0), TRES: (_mas_meses(actual, -2), actual, 3)}
+    if primero < opciones[DOCE][0] or max(meses, default=actual) > actual:   # un mes futuro (dedazo) solo se ve en «Todo»
+        opciones[TODO] = (min(primero, actual), max(meses + [actual]), 0)
+    anios = sorted({m.year for m in meses if m <= actual}, reverse=True)
+    if len(anios) > 1:
+        opciones.update({str(a): (date(a, 1, 1), date(a, 12, 1), 12) for a in anios})
+    opciones.update({_nombre_mes(m): (m, m, 1) for m in reversed(_rango_meses(max(primero, _mas_meses(actual, -23)), actual))})
+    return opciones
+
+
+def _filtrar(df: pd.DataFrame, elegidos: dict, sin: tuple = (), entre: tuple | None = None) -> pd.DataFrame:
+    """`elegidos`: {clave del filtro: valor, o None}. `sin`: filtros que no se aplican. `entre`: (primer mes, último)."""
+    m = pd.Series(True, index=df.index)
+    for clave, columna in COLUMNA.items():
+        if elegidos.get(clave) is not None and clave not in sin:
+            m &= df[columna] == elegidos[clave]
+    if entre is not None:
+        m &= pd.Series([entre[0] <= mes <= entre[1] for mes in df["Mes"]], index=df.index, dtype=bool)
+    return df[m]
 
 
 def _limpiar_filtros():
@@ -534,169 +262,375 @@ def _limpiar_filtros():
         st.session_state[clave] = valor
 
 
-def _fijar_desde_barra(clave_filtro: str, clave_barra: str):
-    """Tocar una barra elige ese valor en el filtro de arriba; tocar la elegida lo quita."""
-    st.session_state[clave_filtro] = st.session_state.get(f"tbtoque_{clave_barra}") or FILTROS[clave_filtro]
+def _fijar_opcion(clave_filtro: str, clave_toque: str):
+    """Tocar un país o una mercancía la elige en el filtro de arriba; tocar la elegida la quita."""
+    st.session_state[clave_filtro] = st.session_state.get(f"tbtoque_{clave_toque}") or FILTROS[clave_filtro]
+
+
+def _fijar_mes(meses: list):
+    """Lo mismo con un mes de la gráfica."""
+    i = st.session_state.get("tbtoque_an_llegadas")
+    st.session_state["an_f_per"] = FILTROS["an_f_per"] if i is None or i >= len(meses) else _nombre_mes(meses[i])
+
+
+# ---------------------------------------------------------------------------
+# CÁLCULOS
+# ---------------------------------------------------------------------------
+def _promedio_n(serie: pd.Series) -> tuple:
+    """(promedio, n) de una serie de días."""
+    limpio = serie.dropna()
+    return (float(limpio.mean()), len(limpio)) if len(limpio) else (None, 0)
+
+
+MINIMO = 2                 # con un solo embarque no hay promedio que partir
+MINIMO_CON_PAGO = 3        # y para partirlo por el pago hacen falta algunos más
+
+
+def _tramos(df: pd.DataFrame):
+    """(tramos, embarques, por_el_pago) o None. tramos: [(hasta dónde, días promedio)]. Se parte por el pago cuando hay
+    suficientes con esa fecha; si no, quedan dos tramos con todos los que entraron a almacén."""
+    con_pago, cerrados = df[df["pago"].notna()], df[df["total"].notna()]
+    for base, columnas, minimo in ((con_pago, (("la declaración", "declarar"), ("el pago", "pago"), ("el almacén", "retiro")), MINIMO_CON_PAGO),
+                                   (cerrados, (("la declaración", "declarar"), ("el almacén", "resto")), MINIMO)):
+        if len(base) >= minimo and base["total"].sum() > 0:
+            return [(hasta, float(base[c].mean())) for hasta, c in columnas], len(base), len(columnas) == 3
+    return None
+
+
+SIN_NOMBRE = (OTROS, NO_ESPECIFICADO, EMPRESA_SIN_ASIGNAR, "VARIOS")
+
+
+def _reparto(df: pd.DataFrame, columna: str, cuantos: int, elegido=None) -> tuple:
+    """([(nombre, embarques)], los demás): los `cuantos` más grandes con nombre propio. El elegido en el filtro sale
+    siempre, aunque sea pequeño. Lo que no dice nada (Otros, Sin especificar) va con los demás."""
+    serie = df[columna].value_counts()
+    nombres = [n for n in serie.index if n not in SIN_NOMBRE][:cuantos]
+    if elegido in serie.index and elegido not in nombres:
+        nombres = nombres[:cuantos - 1] + [elegido]
+    return [(n, int(serie[n])) for n in nombres], int(serie.sum() - sum(serie[n] for n in nombres))
+
+
+def _colores(nombres: list, base: pd.DataFrame, columna: str, paleta: tuple) -> dict:
+    """El color sigue al nombre y no a su puesto: filtrar no repinta lo que queda. Los más grandes de todo el histórico
+    tienen el suyo fijo; otro que aparezca toma uno de los que estén libres."""
+    fijos = dict(zip([n for n in base[columna].value_counts().index if n not in SIN_NOMBRE], paleta))
+    libres = [c for c in paleta if c not in [fijos.get(n) for n in nombres]]
+    return {n: fijos.get(n) or libres.pop(0) for n in nombres}
+
+
+# ---------------------------------------------------------------------------
+# DIBUJO
+# ---------------------------------------------------------------------------
+COLOR_MAR, COLOR_AIRE, TURQUESA_CLARO, DEMAS = tb.AZUL, tb.NARANJA, "#5BB5C0", "#CBD6E2"
+PALETA_PAIS = (tb.MARINO, tb.AZUL, TURQUESA_CLARO, tb.TURQUESA, tb.INDIGO)
+PALETA_MERCANCIA = (tb.AZUL, TURQUESA_CLARO, tb.TURQUESA, tb.INDIGO)
+MESES_ATRAS = 12           # meses cerrados que muestra la gráfica
+
+CSS = f"""<style>
+.st-key-an_tablero [data-testid="stMarkdownContainer"] {{ margin-bottom:0 !important; }}
+.st-key-an_tablero [data-testid="stHorizontalBlock"] {{ gap:2.4rem; }}
+.st-key-an_tablero [data-testid="stColumn"]:nth-child(3) [data-testid="stVerticalBlock"] {{ gap:0; }}
+@media (min-width:1241px) {{ .st-key-an_tablero [data-testid="stHorizontalBlock"] {{ flex-wrap:nowrap; }} .st-key-an_tablero [data-testid="stColumn"] {{ min-width:0 !important; }} }}
+.an-t {{ text-align:center; font-weight:700; font-size:1.2rem; line-height:1.4; color:{tb.TINTA}; }}
+/* Contenedor de puerto a almacén */
+.an-co {{ height:40.5rem; box-sizing:border-box; padding:1.3rem 1.1rem 1.4rem; border-radius:8px; color:#fff; display:flex; flex-direction:column; text-align:center;
+    background:linear-gradient(180deg,rgba(255,255,255,.12),transparent 40%,rgba(0,0,0,.18)),
+    repeating-linear-gradient(90deg,rgba(255,255,255,.10) 0,rgba(255,255,255,.10) 1px,rgba(255,255,255,.03) 1px,rgba(255,255,255,.03) 7px,rgba(0,0,0,.12) 7px,rgba(0,0,0,.12) 8px,transparent 8px,transparent 15px),
+    linear-gradient(180deg,#0E4A86,#0A2F57); -webkit-print-color-adjust:exact; print-color-adjust:exact; }}
+.an-co > b {{ font-weight:600; font-size:1.06rem; }} .an-co > small {{ font-size:.98rem; line-height:1.45; color:rgba(255,255,255,.84); }}
+.an-co .g {{ font-size:5.2rem; font-weight:700; line-height:1.04; letter-spacing:-.03em; }} .an-co .g span {{ font-size:1.3rem; font-weight:400; letter-spacing:0; margin-left:.4rem; }}
+.an-ru {{ flex:1; min-height:0; display:flex; flex-direction:column; width:14.4rem; margin:1.2rem auto 0; text-align:left; }}
+.an-ru .n {{ flex:none; display:flex; align-items:center; gap:1rem; font-size:1.06rem; height:2.6rem; }}
+.an-ru .n i {{ flex:none; width:2.6rem; height:2.6rem; box-sizing:border-box; border-radius:50%; border:1.3px solid rgba(255,255,255,.55); background:rgba(255,255,255,.10); display:flex; align-items:center; justify-content:center; }}
+.an-ru .n i::before {{ content:""; width:1.3rem; height:1.3rem; background:#fff; -webkit-mask:var(--ic) center/contain no-repeat; mask:var(--ic) center/contain no-repeat; }}
+.an-ru .t {{ flex:var(--d) 1 0; min-height:1.9rem; display:flex; align-items:center; gap:1rem; }}
+.an-ru .t u {{ flex:none; align-self:stretch; width:.28rem; margin:.3rem 1.16rem; border-radius:1rem; background:#7FD4DE; }}
+.an-ru .t.mayor {{ min-height:7rem; }} .an-ru .t.mayor u {{ width:.6rem; margin:.2rem 1rem; background:#F2C230; }}
+.an-ru .t b {{ display:block; font-size:2.6rem; font-weight:700; line-height:1.05; color:#F2C230; }} .an-ru .t small {{ display:block; font-size:.97rem; line-height:1.3; color:rgba(255,255,255,.86); }}
+/* Llegadas por mes */
+.an-le {{ display:flex; justify-content:center; gap:1.8rem; min-height:1.6rem; margin:.2rem 0 0; font-size:.98rem; color:{tb.GRIS}; }}
+.an-le i {{ display:inline-block; width:1.15rem; border-top:3px solid var(--c); vertical-align:middle; margin-right:.5rem; }}
+.st-key-tbcv_an_llegadas {{ --h:25rem; padding:0 !important; }}
+.an-z {{ position:absolute; left:0; right:0; top:0; height:22rem; }}
+.st-key-tbcv_an_llegadas .tb-cv {{ margin-top:0; }} .st-key-tbcv_an_llegadas .tb-cv svg {{ height:22rem; filter:none; }}
+.st-key-tbcv_an_llegadas .tb-cv .e {{ top:22.4rem; font-size:1rem; font-weight:400; color:{tb.GRIS}; }} .st-key-tbcv_an_llegadas .tb-cv .on .e {{ font-weight:700; color:{tb.TINTA}; }}
+.st-key-tbcv_an_llegadas .tb-cv > span.on {{ background:rgba(28,105,190,.07); border-radius:10px; }}
+.st-key-tbcv_an_llegadas .tb-cv .v {{ font-size:1.05rem; }} .st-key-tbcv_an_llegadas .tb-cv .v i {{ background:none !important; color:{tb.TINTA} !important; padding:0 !important; }}
+/* De dónde viene */
+.st-key-anrep_pais, .st-key-anrep_merc {{ position:relative; gap:0 !important; }}
+.st-key-anrep_pais > .st-key-tbtoque_an_pais, .st-key-anrep_merc > .st-key-tbtoque_an_merc {{ position:absolute; left:0; top:0; bottom:0; z-index:3; }}
+.an-seg {{ display:flex; gap:4px; height:1.5rem; margin:.8rem 0 .7rem; }} .an-seg i {{ border-radius:5px; min-width:4px; }}
+.an-pl {{ display:grid; grid-template-columns:repeat(var(--n),minmax(0,1fr)); text-align:center; color:{tb.TINTA}; }}
+.an-pl b {{ display:block; font-size:1.55rem; font-weight:700; line-height:1.2; font-variant-numeric:tabular-nums; }}
+.an-pl span {{ font-size:.95rem; line-height:1.3; color:{tb.GRIS}; }} .an-pl i, .an-ll i {{ display:inline-block; width:.68rem; height:.68rem; border-radius:3px; background:var(--c); }} .an-pl i {{ margin-right:.35rem; }}
+.an-seg .no, .an-pl .no, .an-ll .no {{ opacity:.35; }} .an-pl .on span, .an-ll .on span {{ font-weight:600; color:{tb.TINTA}; }}
+/* Qué traemos */
+.an-do {{ position:relative; width:16.4rem; margin:1rem auto 1rem; }} .an-do svg {{ display:block; width:100%; }}
+.an-do div {{ position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; font-size:.97rem; line-height:1.25; color:{tb.GRIS}; }}
+.an-do b {{ font-size:2.9rem; font-weight:700; line-height:1.05; letter-spacing:-.02em; color:{tb.TINTA}; }}
+.an-ll {{ color:{tb.TINTA}; }} .an-ll > div {{ display:flex; align-items:center; gap:.65rem; height:2.5rem; font-size:1rem; }} .an-ll span {{ flex:1; }} .an-ll b {{ font-weight:600; font-variant-numeric:tabular-nums; }}
+.an-pi {{ display:flex; margin-top:1.2rem; padding-top:1.4rem; border-top:1px solid #E2E8F0; text-align:center; font-size:.95rem; line-height:1.3; color:{tb.GRIS}; }} .an-pi div {{ flex:1; }}
+.an-pi b {{ display:block; font-size:2.3rem; font-weight:700; line-height:1.15; color:{tb.TINTA}; }} .an-pi .rojo {{ color:{tb.ROJO}; }}
+/* Tableta: el contenedor y la mercancía arriba, lado a lado; la gráfica debajo a todo el ancho */
+@media (max-width:1240px) and (min-width:641px) {{
+  .st-key-an_tablero [data-testid="stHorizontalBlock"] {{ flex-wrap:wrap; }}
+  .st-key-an_tablero [data-testid="stColumn"] {{ flex:1 1 calc(50% - 1.2rem) !important; min-width:0 !important; width:auto !important; }}
+  .st-key-an_tablero [data-testid="stColumn"]:nth-child(2) {{ order:3; flex:1 1 100% !important; }}
+}}
+@media (max-width:640px) {{
+  .an-co {{ height:36rem; }}
+  .st-key-tbcv_an_llegadas {{ --h:18rem; }} .an-z, .st-key-tbcv_an_llegadas .tb-cv svg {{ height:15rem; }} .st-key-tbcv_an_llegadas .tb-cv .e {{ top:15.4rem; }}
+  .an-pl {{ grid-template-columns:1fr; text-align:left; }} .an-pl > div {{ display:flex; flex-direction:row-reverse; align-items:center; height:2.75rem; }}
+  .an-pl span {{ flex:1; font-size:1rem; color:{tb.TINTA}; }} .an-pl b {{ font-size:1rem; font-weight:600; }} .an-pl i {{ margin-right:.65rem; }}
+  .an-ll > div {{ height:2.75rem; }}
+}}
+</style>"""
+
+
+def _ventana(meses_con_dato) -> list:
+    """Los meses de la gráfica: hasta el mes en curso, máximo `MESES_ATRAS` cerrados. Vacía con menos de dos."""
+    actual = date(hoy_rd().year, hoy_rd().month, 1)
+    pasados = [m for m in meses_con_dato if m <= actual]
+    meses = _rango_meses(max(min(pasados), _mas_meses(actual, -MESES_ATRAS)), actual) if pasados else []
+    return meses if len(meses) >= 2 else []
+
+
+def _figura_llegadas_via_mes(llegadas: pd.DataFrame):
+    """(meses, {(vía, estado): [embarques por mes]}) de lo que muestra la gráfica, o None con menos de dos meses."""
+    meses = _ventana(llegadas["Mes"]) if not llegadas.empty else []
+    if not meses:
+        return None
+    conteo = llegadas.groupby(["Via", "Estado", "Mes"]).size().to_dict()
+    return meses, {(via, estado): [int(conteo.get((via, estado, m), 0)) for m in meses]
+                   for via in (VIA_MARITIMA, VIA_AEREA) for estado in (LLEGADA_CONFIRMADA, LLEGADA_PROGRAMADA)}
+
+
+_ALTO, _BASE, _TOPE = 100, 97, 11        # % del alto del dibujo: el eje abajo, y aire arriba para el número más alto
+
+
+def _figura_llegadas_mes(llegadas: pd.DataFrame, elegido=None):
+    """(leyenda, dibujo, rótulos, meses): lo que llegó cada mes, por mar y por aire, con su número en cada punto. Los
+    meses que siguen no se dibujan: solo está registrado lo ya embarcado y la línea parecía decir que las importaciones
+    se caían. Lo que falta por llegar en el mes en curso va en el rótulo."""
+    base = _figura_llegadas_via_mes(llegadas)
+    if base is None:
+        return None
+    meses, n = base
+    mar, aire = n[(VIA_MARITIMA, LLEGADA_CONFIRMADA)], n[(VIA_AEREA, LLEGADA_CONFIRMADA)]
+    falta = n[(VIA_MARITIMA, LLEGADA_PROGRAMADA)][-1] + n[(VIA_AEREA, LLEGADA_PROGRAMADA)][-1]
+    series = [(v, c, t) for v, c, t in ((mar, COLOR_MAR, "Por mar"), (aire, COLOR_AIRE, "Por aire")) if any(v)] or [(mar, COLOR_MAR, "Por mar")]
+    tope, total = max([1] + [x for v, _, _ in series for x in v]), len(meses)
+    x = lambda i: (i + .5) / total * 1000                              # noqa: E731
+    y = lambda v: _BASE - v / tope * (_BASE - _TOPE)                   # noqa: E731
+    trazos, columnas = "", [""] * total
+    for k, (valores, color, _) in enumerate(series):
+        linea = tb._suave([(x(i), y(v)) for i, v in enumerate(valores)])
+        if k == 0:
+            trazos += (f'<defs><linearGradient id="anl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{color}" stop-opacity=".30"/>'
+                       f'<stop offset="1" stop-color="{color}" stop-opacity="0"/></linearGradient></defs><path d="{linea}V{_BASE}H{x(0):.1f}Z" fill="url(#anl)"/>')
+        trazos += f'<path d="{linea}" fill="none" stroke="{color}" stroke-width="3" stroke-linecap="round" vector-effect="non-scaling-stroke"/>'
+        for i, v in enumerate(valores):
+            otro = series[1 - k][0][i] if len(series) == 2 else None
+            # El número va encima de su punto; si la otra línea pasa justo por ahí, el de abajo va debajo. Iguales: uno solo.
+            debajo = otro is not None and v < otro and (otro - v) / tope < .14
+            numero = "" if otro == v and k else f'<span class="v" style="top:calc({y(v):.1f}% {"+ .75rem" if debajo else "- 1.75rem"})"><i>{v}</i></span>'
+            columnas[i] += f'{numero}<span class="p" style="top:{y(v):.1f}%;--c:{color}"></span>'
+    cada = 1 if total <= 7 else 2
+    html = "".join(f'<span class="{"on" if i == elegido else ""}" style="left:{i * 100 / total:.3f}%;width:{100 / total:.3f}%">'
+                   f'<span class="an-z">{columnas[i]}</span><span class="e{" im" if (total - 1 - i) % cada else ""}">{MESES_ES_CORTO[m.month]}'
+                   f'<small>{m.year if i == 0 and m.year != meses[-1].year or (m.month == 1 and i) else ""}</small></span></span>' for i, m in enumerate(meses))
+    leyenda = "".join(f'<span><i style="--c:{c}"></i>{t}</span>' for _, c, t in series)
+    rotulos = [f"{_nombre_mes(m)}: {mar[i]} por mar y {aire[i]} por aire"
+               + (f"; faltan {falta} por llegar" if falta and i == total - 1 else "") for i, m in enumerate(meses)]
+    dibujo = (f'<div class="tb-cv"><svg aria-hidden="true" viewBox="0 0 1000 {_ALTO}" preserveAspectRatio="none">{trazos}</svg>{html}</div>')
+    return f'<div class="an-le">{leyenda}</div>', dibujo, rotulos, meses
+
+
+def _html_contenedor(promedio, pie: list, tramos) -> str:
+    """El contenedor con los días de puerto a almacén y la ruta: cada tramo es tan largo como su parte del tiempo."""
+    ruta = ""
+    if tramos:
+        paradas = [("Llegada", "barco"), ("Declaración", "aduana"), ("Pago", "dinero"), ("Almacén", "almacen")]
+        if len(tramos) == 2:
+            del paradas[2]
+        total = sum(d for _, d in tramos)
+        mayor = max(range(len(tramos)), key=lambda i: tramos[i][1])
+        for i, (nombre, icono) in enumerate(paradas):
+            ruta += f"<div class=\"n\"><i style='--ic:{tb.mascara(icono)}'></i>{nombre}</div>"
+            if i < len(tramos):
+                hasta, dias = tramos[i]
+                texto = f"<div><b>{dias / total:.0%}</b><small>del tiempo, hasta {hasta}</small></div>" if i == mayor else ""
+                ruta += (f'<div class="t{" mayor" if texto else ""}" style="--d:{max(dias / total, .01):.3f}" '
+                         f'title="{dias / total:.0%} del tiempo, hasta {hasta}"><u></u>{texto}</div>')
+        ruta = f'<div class="an-ru">{ruta}</div>'
+    grande = f"{promedio:.0f}<span>{'día' if round(promedio) == 1 else 'días'}</span>" if promedio is not None else "—"
+    return f'<div class="an-co"><b>Puerto a almacén</b><div class="g">{grande}</div>' + "".join(f"<small>{escape(t)}</small>" for t in pie) + ruta + "</div>"
+
+
+def _html_dona(partes: list, centro, rotulo: str) -> str:
+    """partes: [(embarques, color, apagada)]. Dibujada con trazos de un círculo de 100 de contorno."""
+    total, radio = sum(p[0] for p in partes), 100 / (2 * math.pi)
+    hueco, arcos, antes = (.9 if len([p for p in partes if p[0]]) > 1 else 0), "", 0.0
+    for n, color, apagada in partes:
+        parte = n / total * 100 if total else 0
+        if parte:
+            arcos += (f'<circle cx="21" cy="21" r="{radio:.4f}" fill="none" stroke="{color}" stroke-width="4.6" stroke-opacity="{.35 if apagada else 1}" '
+                      f'stroke-dasharray="{max(parte - hueco, .4):.2f} {100 - max(parte - hueco, .4):.2f}" stroke-dashoffset="{25 - antes - hueco / 2:.2f}"/>')
+        antes += parte
+    fondo = "" if total else f'<circle cx="21" cy="21" r="{radio:.4f}" fill="none" stroke="#EEF3F9" stroke-width="4.6"/>'
+    return (f'<div class="an-do"><svg viewBox="2.4 2.4 37.2 37.2" aria-hidden="true">{fondo}{arcos}</svg><div><b>{centro}</b>{escape(rotulo)}</div></div>')
+
+
+def _toque(clave: str, filtro: str, partes: list, elegido, total: int):
+    """El control transparente que recibe los toques sobre los renglones o columnas de un reparto."""
+    nombres = [n for n, _ in partes]
+    st.session_state[f"tbtoque_{clave}"] = elegido if elegido in nombres else None   # sigue al filtro de arriba
+    st.segmented_control(clave, nombres, key=f"tbtoque_{clave}", label_visibility="collapsed", width="stretch",
+                         format_func=lambda n: f"{n}: {dict(partes)[n]} de {total}", on_change=_fijar_opcion, args=(filtro, clave))
+
+
+def _estado(nombre, elegido) -> str:
+    return "" if elegido is None else "on" if nombre == elegido else "no"
+
+
+# ---------------------------------------------------------------------------
+# PANEL
+# ---------------------------------------------------------------------------
+def _filtros(base: pd.DataFrame, hoy: date) -> tuple:
+    """Dibuja la barra y devuelve (elegidos, período, comparación). Cada filtro ofrece solo lo que existe con los
+    anteriores ya puestos; si al cambiar uno el siguiente deja de existir, ese vuelve a «Todos» (DECISIONS #76)."""
+    estado = st.session_state
+    elegidos, opciones, resto = {}, {}, base
+    periodos = _periodos(base["Mes"], hoy)
+    for clave in FILTROS:
+        if clave == "an_f_per":
+            opciones[clave] = list(periodos)
+        else:
+            valores = resto[COLUMNA[clave]].unique()
+            opciones[clave] = [FILTROS[clave]] + ([v for v in VIAS if v in valores] if clave == "an_f_via" else sorted(valores))
+        if estado.get(clave) not in opciones[clave]:
+            estado[clave] = FILTROS[clave]
+        if clave == "an_f_per":
+            resto = _filtrar(resto, {}, entre=periodos[estado[clave]][:2])
+        elif estado[clave] != FILTROS[clave]:
+            elegidos[clave] = estado[clave]
+            resto = _filtrar(resto, elegidos)
+    with st.container(key="tbflt_an", horizontal=True):
+        st.selectbox("Empresa", opciones["an_f_emp"], key="an_f_emp")
+        st.selectbox("Recibidos en", opciones["an_f_per"], key="an_f_per")
+        st.selectbox("País de origen", opciones["an_f_pais"], key="an_f_pais")
+        st.selectbox("Mercancía", opciones["an_f_merc"], key="an_f_merc")
+        st.selectbox("Vía", opciones["an_f_via"], key="an_f_via", format_func=lambda v: VIAS.get(v, v))
+        st.button("Limpiar", key="an_limpiar_todo", on_click=_limpiar_filtros)
+        tb.pie_filtros(FILTROS)
+    desde, hasta, atras = periodos[estado["an_f_per"]]
+    anterior = (_mas_meses(desde, -atras), _mas_meses(desde, -1)) if atras else None
+    return elegidos, (desde, hasta), anterior
+
+
+def _emb(n: int) -> str:
+    return f"{n} embarque{'' if n == 1 else 's'}"
 
 
 @st.fragment
 def panel_analitica(datos: dict):
     hoy = hoy_rd()
     st.markdown(encabezado_html("Analítica de Importaciones", "transito", hoy.year), unsafe_allow_html=True)
+    st.markdown(CSS, unsafe_allow_html=True)
 
     datos = lectura_vigente(datos)
-    activos_crudo, historico = datos.get("activos"), datos.get("historico")
-    activos = _enriquecer_cacheado(activos_crudo, hoy)
-    universo = _universo(activos_crudo, historico)
-    dias_df = _ciclo_historico(historico)
-    mensual = _mensual_historico(historico)
-    llegadas = _llegadas_mensuales(activos_crudo, historico, hoy)
-
-    if universo.empty and (historico is None or historico.empty):
-        st.info("Todavía no hay suficientes embarques (activos o recibidos) para armar analítica.")
+    activos, historico, pagos = datos.get("activos"), datos.get("historico"), datos.get("pagos")
+    base = _recibidos(historico, pagos)
+    if base.empty:
+        st.info("Todavía no hay embarques recibidos para armar la analítica.")
         return
 
-    # ---------------- FILTROS ----------------
-    opciones = {
-        "an_f_anio": [TODOS] + sorted({int(a) for a in universo["Anio"].dropna()}, reverse=True),
-        "an_f_pais": [TODOS] + sorted({p for p in universo["Pais"].replace("", NO_ESPECIFICADO).unique() if p}),
-        "an_f_cat": [TODAS] + sorted({c for c in universo["Categoria"].replace("", NO_ESPECIFICADO).unique() if c}),
-    }
-    for clave, lista in opciones.items():   # un valor que ya no existe en la data no debe seguir filtrando en silencio
-        if st.session_state.get(clave) not in lista:
-            st.session_state[clave] = lista[0]
-    with st.container(key="tbflt_an", horizontal=True):
-        st.selectbox("Año", opciones["an_f_anio"], key="an_f_anio")
-        st.selectbox("País de origen", opciones["an_f_pais"], key="an_f_pais")
-        st.selectbox("Categoría", opciones["an_f_cat"], key="an_f_cat")
-        st.button("Limpiar", key="an_limpiar_todo", on_click=_limpiar_filtros)
-        tb.pie_filtros(FILTROS)
-    anio, pais, cat = (None if st.session_state[c] == v else st.session_state[c] for c, v in FILTROS.items())
-    anios_sel, paises_sel, cats_sel = ([v] if v is not None else [] for v in (anio, pais, cat))
+    elegidos, periodo, anterior = _filtros(base, hoy)
+    recibidos = _filtrar(base, elegidos, entre=periodo)
+    en_puerto = len(_filtrar(_en_puerto_ahora(_enriquecer_cacheado(activos, hoy), pagos), elegidos))
+    with st.container(key="an_tablero"):
+        izquierda, centro, derecha = st.columns([30, 84, 30])
+        with izquierda:
+            cerrados = _puerto_a_almacen(base, recibidos, elegidos, anterior)
+        with centro:
+            _llegadas_y_origen(base, _filtrar(_llegadas_mensuales(activos, historico, hoy, pagos), elegidos), elegidos, periodo)
+        with derecha:
+            _que_traemos(base, elegidos, periodo, en_puerto, recibidos)
 
-    universo_f = _aplicar_filtros(universo, anios_sel, paises_sel, cats_sel)
-    dias_f = _aplicar_filtros(dias_df, anios_sel, paises_sel, cats_sel)
-    mensual_f = _aplicar_filtros(mensual, anios_sel, paises_sel, cats_sel)
-    llegadas_f = _aplicar_filtros(llegadas, anios_sel, paises_sel, cats_sel)
-    dias_real = _ciclo_real(dias_f)
-    en_puerto, en_aeropuerto = _en_puerto_ahora(activos, paises_sel, cats_sel)
-    espera, mas_antigua, _ = _espera_actual(activos, paises_sel, cats_sel)
-
-    # ---------------- CONTENEDORES ----------------
-    vacia = pd.Series(dtype=float)
-    ciclo_prom, ciclo_med, ciclo_n = _promedio_n(dias_real["dias_total"] if not dias_real.empty else vacia)
-    por_mar, por_aire = (_promedio_n(dias_real.loc[dias_real["Via"] == v, "dias_total"] if not dias_real.empty else vacia)
-                         for v in (VIA_MARITIMA, VIA_AEREA))
-    prom_mes = _promedio_mensual(mensual_f)
-    mes_actual = date(hoy.year, hoy.month, 1)
-    cerrados = len([m for m in mensual_f["Mes"].unique() if m < mes_actual]) if not mensual_f.empty else 0
-    entero = lambda v: f"{v:.0f}" if v is not None else "—"   # noqa: E731
-    emb = lambda n: f"{n} embarque{'' if n == 1 else 's'}"     # noqa: E731
-    sin_declarar = en_puerto + en_aeropuerto
-    tb.contenedores("an", [
-        dict(id="rec", titulo="Recibidos", valor=len(mensual_f), pie="embarque" if len(mensual_f) == 1 else "embarques", color="teal", fijo=True),
-        dict(id="mes", titulo="Promedio mensual", valor=f"{prom_mes:.1f}" if prom_mes is not None else "—",
-             pie=f"{cerrados} mes{'' if cerrados == 1 else 'es'} cerrado{'' if cerrados == 1 else 's'}" if cerrados else "mes en curso",
-             color="azul", fijo=True),
-        dict(id="alm", titulo="Puerto a almacén", valor=entero(ciclo_prom),
-             pie=f"días, mediana {ciclo_med:.0f}" if ciclo_n else "sin datos", color="indigo", fijo=True),
-        dict(id="mar", titulo="Por mar", valor=entero(por_mar[0]), pie=f"días, {emb(por_mar[2])}" if por_mar[2] else "sin embarques", color="marino", fijo=True),
-        dict(id="aire", titulo="Por aire", valor=entero(por_aire[0]), pie=f"días, {emb(por_aire[2])}" if por_aire[2] else "sin embarques", color="naranja", fijo=True),
-        dict(id="dec", titulo="Sin declarar", valor=sin_declarar,
-             pie=f"esperan {espera:.0f} días" if espera is not None else "al día", color="ambar", fijo=True),
-    ])
-
-    # ---------------- MES A MES ----------------
-    with st.container(key="tbseg_corta_an"):
-        curva = selector_horizontal("Gráfica", list(CURVAS), key="an_curva", formato=CURVAS.get, ancho="content")
-    clave = f"an_{curva}"
-    elegido = st.session_state.get(f"tbtoque_{clave}")
-    figura, titulo = {
-        "llegadas": (lambda: _figura_llegadas_mes(llegadas_f, elegido), "Llegadas a puerto y aeropuerto por mes"),
-        "recibidos": (lambda: _figura_recibidos_mes(mensual_f, elegido), "Recibidos por mes"),
-        "dias": (lambda: _figura_tiempo_mensual(dias_real, elegido), "Días de puerto a almacén, por mes"),
-    }[curva]
-    dibujo = figura()
-    if dibujo is None:
-        st.info("Todavía no hay al menos dos meses con datos para ver una tendencia con estos filtros.")
-    else:
-        html, detalle, rotulos = dibujo
-        if elegido is not None and elegido >= len(rotulos):   # con el filtro nuevo hay menos meses
-            st.session_state[f"tbtoque_{clave}"] = None
-        tb.curva(clave, tb.titulo(titulo, detalle), html, list(range(len(rotulos))), rotulos.__getitem__)
-
-    # ---------------- ORIGEN Y MEZCLA ----------------
-    por_dias = st.session_state.get("an_medida") == "dias"
-    st.markdown(tb.titulo("De dónde viene y qué traemos",
-                          "Promedio de días de la llegada al almacén" if por_dias
-                          else "Recibidos y en camino. Toca un país o una categoría para filtrar todo"), unsafe_allow_html=True)
-    with st.container(key="tbseg_corta_an2"):
-        selector_horizontal("Medida", ["embarques", "dias"], key="an_medida", ancho="content",
-                            formato={"embarques": "Embarques", "dias": "Días de puerto a almacén"}.get)
-    # Cada grupo de barras se dibuja SIN su propio filtro, para que se pueda tocar otra.
-    sin_pais, sin_cat = (anios_sel, [], cats_sel), (anios_sel, paises_sel, [])
-    if por_dias:
-        filas_pais = _dias_por(_ciclo_real(_aplicar_filtros(dias_df, *sin_pais)), "Pais", 2)
-        base_cat = _ciclo_real(_aplicar_filtros(dias_df, *sin_cat))
-        filas_cat = _dias_por(base_cat[base_cat["Categoria"] != CATEGORIA_NO_PRODUCTO] if not base_cat.empty else base_cat, "Categoria", 1)
-    else:
-        filas_pais = _embarques_por(_aplicar_filtros(universo, *sin_pais), "Pais")
-        base_cat = _aplicar_filtros(universo, *sin_cat)
-        filas_cat = _embarques_por(base_cat[base_cat["Categoria"] != CATEGORIA_NO_PRODUCTO] if not base_cat.empty else base_cat, "Categoria")
-    c1, c2 = st.columns(2, gap="large")
-    for columna, clave_b, rotulo, filas, valor, filtro in ((c1, "an_pais", "País de origen", filas_pais, pais, "an_f_pais"),
-                                                          (c2, "an_cat", "Categoría", filas_cat, cat, "an_f_cat")):
-        with columna:
-            if filas:
-                tb.barras(clave_b, rotulo, filas, valor if valor in [f[0] for f in filas] else None,
-                          _fijar_desde_barra, (filtro, clave_b))
-            else:
-                st.caption(f"{rotulo}: sin datos con estos filtros.")
-
-    # ---------------- TIEMPOS ----------------
-    pasos, dias_tramo = [], []
-    transito, declarar = _promedio_n(dias_f["dias_transito"] if not dias_f.empty else vacia)[0], \
-        _promedio_n(dias_real["dias"] if not dias_real.empty else vacia)[0]
-    tramite = _promedio_n(dias_real["dias_tramite"] if not dias_real.empty else vacia)[0]
-    if transito is not None:
-        pasos.append(("Salida", "documento"))
-        dias_tramo.append(entero(transito))
-    pasos.append(("Llegada", "barco"))
-    if declarar is not None and tramite is not None:
-        pasos += [("Declaración", "aduana"), ("Almacén", "almacen")]
-        dias_tramo += [entero(declarar), entero(tramite)]
-    if dias_tramo:
-        st.markdown(tb.titulo("Cuánto tarda cada tramo",
-                              f"{ciclo_prom:.0f} días de la llegada al almacén, promedio de {emb(ciclo_n)}" if ciclo_n else "")
-                    + tb.html_tramos(pasos, dias_tramo), unsafe_allow_html=True)
-
-    # ---------------- DETALLE ----------------
-    with st.container(key="tbmas_an"), st.expander("Ver país por categoría y productos"):
-        base = universo_f[universo_f["Categoria"] != CATEGORIA_NO_PRODUCTO] if not universo_f.empty else universo_f
-        if base.empty:
-            st.caption("Sin suficiente cruce de país y categoría con estos filtros.")
-        else:
-            p_, c_ = base["Pais"].replace("", NO_ESPECIFICADO), base["Categoria"].replace("", NO_ESPECIFICADO)
-            paises, cats = list(p_.value_counts().head(8).index), list(c_.value_counts().head(8).index)
-            cruce = pd.crosstab(c_, p_).reindex(index=cats, columns=paises, fill_value=0)
-            st.markdown(tb.titulo("Qué categoría viene de qué país")
-                        + tb.html_cruce(cats, paises, [[int(v) for v in f] for f in cruce.values]), unsafe_allow_html=True)
-        productos = universo_f["Descripcion"].astype(str).str.strip() if not universo_f.empty else pd.Series(dtype=str)
-        productos = productos[productos != ""].str.upper().map(_familia_producto).value_counts().head(10)
-        if len(productos):
-            tope = int(productos.max())
-            st.markdown(tb.titulo("Los 10 productos más importados") + '<div style="max-width:46rem;margin:.6rem auto 0">' + "".join(
-                f'<div class="tb-ba"><span>{escape(str(k).capitalize())}</span><span class="r"><i style="width:{max(2.5, v / tope * 100):.1f}%">'
-                f"</i></span><span><b>{int(v)}</b></span></div>" for k, v in productos.items()) + "</div>", unsafe_allow_html=True)
-
-    n_aprox = (int((dias_f["dias_total"].notna() & (dias_f["AlmacenAprox"] == True)).sum())  # noqa: E712
-               if not dias_f.empty and "AlmacenAprox" in dias_f.columns else 0)
-    notas = ["Puerto a almacén: de la llegada confirmada a la entrada a almacén, solo con fecha de almacén real"
-             + (f" ({emb(n_aprox)} sin ella quedan fuera)." if n_aprox else "."),
-             "Lo que ya pasó su ETA sin confirmar se cuenta en el mes en curso.",
-             "Aéreos no sale como categoría: es un modo de transporte."]
-    if sin_declarar:
-        notas.append(f"Sin declarar: {en_puerto} en puerto y {en_aeropuerto} en aeropuerto; el más antiguo lleva {mas_antigua:.0f} días."
-                     if mas_antigua is not None else f"Sin declarar: {en_puerto} en puerto y {en_aeropuerto} en aeropuerto.")
+    corte, sin_almacen = _tramos(recibidos), len(recibidos) - cerrados
+    notas = [f"Días en puerto: promedio de {_emb(cerrados)} con las fechas completas"
+             + (f"; {sin_almacen} sin ellas no entra{'' if sin_almacen == 1 else 'n'}." if sin_almacen else ".")] if cerrados else []
+    if corte and corte[2]:
+        notas.append(f"El reparto del tiempo sale de {corte[1]} con fecha de pago.")
     with st.container(key="tbpie_an"):
-        st.caption(" ".join(notas))
+        st.caption(" ".join(notas) or "Sin embarques con las fechas completas en este período.")
+
+
+def _puerto_a_almacen(base, recibidos, elegidos, anterior) -> int:
+    """Columna izquierda. Devuelve de cuántos embarques sale el promedio."""
+    promedio, n = _promedio_n(recibidos["total"])
+    por_via = [(_promedio_n(recibidos.loc[recibidos["Via"] == v, "total"])[0], t) for v, t in ((VIA_MARITIMA, "por mar"), (VIA_AEREA, "por aire"))]
+    pie = [", ".join(f"{d:.0f} {t}" for d, t in por_via if d is not None) or "sin entradas a almacén"]
+    antes = _promedio_n(_filtrar(base, elegidos, entre=anterior)["total"])[0] if anterior else None
+    if antes is not None and promedio is not None:
+        cuando = (f"en {MESES_ES[anterior[0].month].lower()}" if anterior[0] == anterior[1] else f"en {anterior[0].year}"
+                  if anterior[0].month == 1 and anterior[1].month == 12 else "en los tres meses anteriores")
+        pie.append(f"{antes:.0f} {cuando}")
+    corte = _tramos(recibidos)
+    st.markdown(_html_contenedor(promedio, pie, corte[0] if corte else None), unsafe_allow_html=True)
+    return n
+
+
+def _llegadas_y_origen(base, llegadas, elegidos, periodo):
+    """Columna del centro."""
+    dibujo = _figura_llegadas_mes(llegadas)
+    if dibujo is None:
+        st.markdown('<div class="an-t">Llegadas por mes</div><div class="tb-vacio">Hacen falta al menos dos meses con llegadas para dibujar la gráfica.</div>',
+                    unsafe_allow_html=True)
+    else:
+        elegido = dibujo[3].index(periodo[0]) if periodo[0] == periodo[1] and periodo[0] in dibujo[3] else None
+        leyenda, html, rotulos, meses = _figura_llegadas_mes(llegadas, elegido) if elegido is not None else dibujo
+        st.markdown(f'<div class="an-t">Llegadas por mes</div>{leyenda}', unsafe_allow_html=True)
+        st.session_state["tbtoque_an_llegadas"] = elegido   # la gráfica sigue al filtro de arriba
+        tb.curva("an_llegadas", "", html, list(range(len(rotulos))), rotulos.__getitem__, _fijar_mes, (meses,))
+
+    df, pais = _filtrar(base, elegidos, sin=("an_f_pais",), entre=periodo), elegidos.get("an_f_pais")
+    partes, demas = _reparto(df, "Pais", len(PALETA_PAIS), pais)
+    if not partes and not demas:
+        st.markdown('<div class="an-t">De dónde viene</div><div class="tb-vacio">Sin embarques con estos filtros</div>', unsafe_allow_html=True)
+        return
+    colores = _colores([n for n, _ in partes], base, "Pais", PALETA_PAIS)
+    todas = partes + ([("Otros", demas)] if demas else [])
+    color = lambda n: colores.get(n, DEMAS)   # noqa: E731
+    st.markdown('<div class="an-t">De dónde viene</div><div class="an-seg">' + "".join(
+        f'<i class="{_estado(n, pais)}" style="flex:{v} 1 0;background:{color(n)}"></i>' for n, v in todas) + "</div>", unsafe_allow_html=True)
+    with st.container(key="anrep_pais"):
+        st.markdown(f'<div class="an-pl" style="--n:{len(todas)}">' + "".join(
+            f'<div class="{_estado(n, pais)}"><b>{v / len(df):.0%}</b><span><i style="--c:{color(n)}"></i>{escape(n)}</span></div>' for n, v in todas)
+            + f"</div><style>.st-key-anrep_pais > .st-key-tbtoque_an_pais{{width:{100 * len(partes) / len(todas):.2f}% !important}}"
+            f"@media (max-width:640px){{.st-key-anrep_pais > .st-key-tbtoque_an_pais{{width:100% !important;bottom:auto;height:{2.75 * len(partes):.2f}rem}}"
+            ".st-key-anrep_pais > .st-key-tbtoque_an_pais .stButtonGroup > div{flex-direction:column}}</style>", unsafe_allow_html=True)
+        if partes:
+            _toque("an_pais", "an_f_pais", partes, pais, len(df))
+
+
+def _que_traemos(base, elegidos, periodo, en_puerto: int, recibidos):
+    """Columna derecha."""
+    df, merc = _filtrar(base, elegidos, sin=("an_f_merc",), entre=periodo), elegidos.get("an_f_merc")
+    partes, demas = _reparto(df, "Mercancia", len(PALETA_MERCANCIA), merc)
+    colores = _colores([n for n, _ in partes], base, "Mercancia", PALETA_MERCANCIA)
+    dona = [(v, colores[n], _estado(n, merc) == "no") for n, v in partes] + [(demas, DEMAS, merc is not None)]
+    st.markdown('<div class="an-t">Qué traemos</div>' + _html_dona(dona, len(recibidos), "recibido" if len(recibidos) == 1 else "recibidos"),
+                unsafe_allow_html=True)
+    renglon = lambda n, v, c, e: (f'<div class="{e}"><i style="--c:{c}"></i><span>{escape(n)}</span><b>{v / len(df):.0%}</b></div>')   # noqa: E731
+    if partes:
+        with st.container(key="anrep_merc"):
+            st.markdown('<div class="an-ll">' + "".join(renglon(n, v, colores[n], _estado(n, merc)) for n, v in partes)
+                        + "</div><style>.st-key-anrep_merc > .st-key-tbtoque_an_merc{width:100% !important}"
+                        ".st-key-anrep_merc > .st-key-tbtoque_an_merc .stButtonGroup > div{flex-direction:column}</style>", unsafe_allow_html=True)
+            _toque("an_merc", "an_f_merc", partes, merc, len(df))
+    cerrados = int(recibidos["total"].notna().sum())
+    largos = f"{int((recibidos['total'] >= DIAS_ROJO_PUERTO).sum()) / cerrados:.0%}" if cerrados else "—"
+    st.markdown((f'<div class="an-ll">{renglon("Todo lo demás", demas, DEMAS, _estado("", merc))}</div>' if demas else "")
+                + f'<div class="an-pi"><div><b>{en_puerto}</b>en puerto ahora</div><div><b class="rojo">{largos}</b>{DIAS_ROJO_PUERTO} días o más</div></div>',
+                unsafe_allow_html=True)

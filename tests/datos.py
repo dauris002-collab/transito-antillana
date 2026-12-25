@@ -134,6 +134,13 @@ def libro_analitica(semilla: int = 7) -> FakeSpreadsheet:
         eta = rnd.randint(-5, 80)
         gen.append_rows([["TR-%03d" % i, "Repuestos", "1", rnd.choices(paises, p_pesos)[0], d(eta), "", "",
                           rnd.choice(["Marítimo", "Marítimo", "Aéreo"]), "", "2026-11-01 08:00:00", "Dauris"]])
+    # v7.1: dos de cada tres archivados tienen fecha de pago; unos pocos se pagaron después de salir (crédito).
+    pagos, cab = libro.hoja("Pagos"), list(sio.COLUMNAS_RECIBIDO)
+    for i, fila in enumerate(f for f in rec.matriz()[1:] if f[cab.index("BL")].startswith("HA-")):
+        decl, alm = (sio.parsear_fecha(fila[cab.index(c)]) for c in ("Fecha_Declaracion", "Fecha_Almacen"))
+        if i % 3 and alm >= decl:
+            pago = alm + timedelta(days=4) if i % 20 == 1 else decl + (alm - decl) * 2 // 3
+            pagos.append_rows([_pago(fila[cab.index("BL")], ADUANAS="1000", **{"Fecha_PagoRealizado": pago.isoformat()})])
     libro.escrituras = libro.lecturas = 0
     return libro
 

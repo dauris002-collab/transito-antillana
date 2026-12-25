@@ -1,25 +1,24 @@
 """
-analitica.py — Analítica de importaciones para Antillana Comercial (v7.1).
+analitica.py — Analítica de importaciones para Antillana Comercial (v7.2).
 
-Panel de negocio, no operativo, en una sola pantalla: cuánto tarda la carga desde que llega hasta que entra a almacén y
-en qué tramo se va ese tiempo, cuánto llega cada mes, de dónde viene y qué es. Sin escrituras.
+Panel de negocio, no operativo: cuánto tarda una carga desde que sale del origen hasta que entra a almacén, por país, y
+cómo va cada empresa del Grupo. Sin escrituras: todo aquí es de solo lectura.
 
-Todo habla de los mismos embarques, los RECIBIDOS del período elegido, así que las cifras cuadran entre sí. Las dos
-excepciones son «En puerto ahora» (foto de hoy) y «Llegadas por mes» (mes en que llegó, no en que se recibió).
+Todo habla de los RECIBIDOS del período elegido. Excepciones: «en puerto ahora» (foto de hoy) y la curva de cada empresa,
+que siempre muestra los últimos meses. La gráfica por país es solo marítima.
 
-- Los días son PROMEDIO, solo con fecha de almacén real (DECISIONS #12): los archivados sin Fecha_Almacen cuentan como
-  recibidos, pero no entran en los promedios.
+- Los días son PROMEDIO, solo con fecha de almacén real (DECISIONS #12). El viaje sale de los que traen fecha de salida,
+  que son menos: por eso cada país dice de cuántos embarques sale su cifra.
 - De Pagos sale una sola cosa: la FECHA en que se pagó el expediente. Ningún monto (DECISIONS #81).
-- Cinco filtros mandan sobre todo el panel. Tocar un mes, un país o una mercancía fija el mismo filtro de arriba; cada
-  dibujo se arma sin su propio filtro, para que se pueda elegir otro.
+- Cinco filtros mandan sobre todo el panel. Tocar un país o una empresa fija el mismo filtro de arriba; cada dibujo se
+  arma sin su propio filtro, para que se pueda elegir otro.
 
 Dibujo: HTML y SVG propios, sin Plotly ni JavaScript. Los toques los recibe un segmented_control transparente puesto
-encima, igual que en ui_tablero. Por mar azul y por aire naranja.
+encima, igual que en ui_tablero.
 """
 
 from __future__ import annotations
 
-import math
 import re
 from datetime import date
 from html import escape
@@ -28,17 +27,17 @@ import pandas as pd
 import streamlit as st
 
 from sheets_io import (
-    COL_BL, COL_DESC, COL_EMPRESA, COL_EMPRESA_EMBARQUE, COL_ETA, COL_FECHA_ALMACEN, COL_FECHA_DECLARACION,
-    COL_FECHA_LLEGADA_PUERTO, COL_FECHA_PAGO_REAL, COL_LLEGO, COL_PAIS, COL_VIA,
-    MESES_ES, MESES_ES_CORTO, NO_ESPECIFICADO, TTL_CALCULO, VIA_AEREA, VIA_MARITIMA, _norm,
-    es_llego_si, hoy_rd, parsear_fecha, unificar_paises,
+    COL_BL, COL_DESC, COL_EMPRESA, COL_EMPRESA_EMBARQUE, COL_FECHA_ALMACEN, COL_FECHA_DECLARACION,
+    COL_FECHA_LLEGADA_PUERTO, COL_FECHA_PAGO_REAL, COL_FECHA_SALIDA, COL_PAIS, COL_VIA,
+    EMPRESA_ANTILLANA, EMPRESA_MOTOR_IBERICO, EMPRESA_TECNICARIBE, MESES_ES, MESES_ES_CORTO, NO_ESPECIFICADO, TTL_CALCULO, VIA_AEREA, VIA_MARITIMA, _norm,
+    hoy_rd, parsear_fecha, unificar_paises,
 )
 from logica import (
     EMPRESA_SIN_ASIGNAR, ETAPAS_PUERTO, _columna_o_vacia, _en_proceso, canonizar_empresa, clave_bl,
     empresa_de_embarque, es_aereo,
 )
 from ui_componentes import DIAS_ROJO_PUERTO, _enriquecer_cacheado, lectura_vigente
-from ui_encabezado import encabezado_html
+from ui_encabezado import _uri, encabezado_html
 import ui_tablero as tb
 
 
@@ -132,6 +131,7 @@ def _empresa(categoria, valor_fila, de_pagos) -> str:
 @st.cache_data(ttl=TTL_CALCULO, max_entries=4, show_spinner=False)
 def _recibidos(historico: pd.DataFrame, pagos: pd.DataFrame | None = None) -> pd.DataFrame:
     """Un renglón por embarque del histórico con mes de recibido legible.
+      viaje      salida -> llegada (muchas filas no traen la salida)
       total      llegada -> almacén, solo con fecha de almacén REAL (sin ella queda vacío: Fecha_Recibido suele ser
                  igual a la llegada y daba 9 días donde eran 25)
       declarar   llegada -> declaración, solo si hay `total`
@@ -139,7 +139,7 @@ def _recibidos(historico: pd.DataFrame, pagos: pd.DataFrame | None = None) -> pd
       pago       declaración -> pago del expediente  }  los dos o ninguno: solo si el pago cae entre la declaración y
       retiro     pago -> almacén                     }  la entrada a almacén
       antes_de_pagar  True si salió del puerto sin haberse pagado (Entrega Provisional o crédito)"""
-    columnas = ["BL", "Mes", "Empresa", "Pais", "Mercancia", "Via", "total", "declarar", "resto", "pago", "retiro",
+    columnas = ["BL", "Mes", "Empresa", "Pais", "Mercancia", "Via", "viaje", "total", "declarar", "resto", "pago", "retiro",
                 "antes_de_pagar"]
     if historico is None or historico.empty:
         return pd.DataFrame(columns=columnas)
@@ -149,15 +149,17 @@ def _recibidos(historico: pd.DataFrame, pagos: pd.DataFrame | None = None) -> pd
     filas = []
     for bl, desc, pais, cat, emp, via, rec, *fechas in zip(
             col(COL_BL), col(COL_DESC), paises, col("Categoria_Origen"), col(COL_EMPRESA_EMBARQUE), col(COL_VIA),
-            col("Fecha_Recibido"), col(COL_FECHA_LLEGADA_PUERTO), col(COL_FECHA_DECLARACION), col(COL_FECHA_ALMACEN)):
+            col("Fecha_Recibido"), col(COL_FECHA_SALIDA), col(COL_FECHA_LLEGADA_PUERTO), col(COL_FECHA_DECLARACION), col(COL_FECHA_ALMACEN)):
         mes = _mes_de(rec)
         if not mes:
             continue
-        llegada, declaracion, almacen = (parsear_fecha(f) for f in fechas)
+        salida, llegada, declaracion, almacen = (parsear_fecha(f) for f in fechas)
         expediente = expedientes.get(clave_bl(bl))
         fila = dict.fromkeys(columnas)
         fila.update(BL=str(bl or "").strip(), Mes=mes, Pais=pais or NO_ESPECIFICADO, Empresa=_empresa(cat, emp, expediente),
                     Mercancia=_mercancia(cat, desc), Via=_via(via, cat), antes_de_pagar=False)
+        if salida and llegada and salida <= llegada:
+            fila["viaje"] = (llegada - salida).days
         if llegada and declaracion and almacen and llegada <= declaracion <= almacen:
             fila.update(total=(almacen - llegada).days, declarar=(declaracion - llegada).days, resto=(almacen - declaracion).days)
             pago = expediente[1] if expediente else None
@@ -166,45 +168,9 @@ def _recibidos(historico: pd.DataFrame, pagos: pd.DataFrame | None = None) -> pd
             fila["antes_de_pagar"] = bool(pago and pago > almacen)
         filas.append(fila)
     df = pd.DataFrame(filas, columns=columnas)
-    for c in ("total", "declarar", "resto", "pago", "retiro"):
+    for c in ("viaje", "total", "declarar", "resto", "pago", "retiro"):
         df[c] = pd.to_numeric(df[c], errors="coerce").astype(float)
     return df
-
-
-LLEGADA_CONFIRMADA = "Confirmada"
-LLEGADA_PROGRAMADA = "Por llegar"
-
-
-@st.cache_data(ttl=TTL_CALCULO, max_entries=4, show_spinner=False)
-def _llegadas_mensuales(activos: pd.DataFrame, historico: pd.DataFrame, hoy=None, pagos: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Un renglón por embarque con el MES en que llegó (o llegará) a puerto/aeropuerto.
-
-    - Histórico: siempre llegada confirmada; mes de Fecha_Llegada_Puerto (o el ETA si esa columna está vacía).
-    - Activos con '¿Llegó?' = SI: confirmada, en el mes del ETA (que ya es la llegada real, decisión #4).
-    - Activos sin confirmar: «Por llegar», en el mes del ETA. Si el ETA ya pasó sin confirmación, se cuenta en el mes
-      en curso: sigue esperándose ahora, no en un mes que ya cerró.
-    Sin fecha legible, el embarque no entra (no se inventa un mes). `hoy` solo entra en la llave de la caché."""
-    columnas = ["Mes", "Estado", "Via", "Mercancia", "Empresa", "Pais"]
-    mes_actual = date(hoy_rd().year, hoy_rd().month, 1)
-    expedientes = _de_pagos(pagos)
-    filas = []
-    for df, col_cat, col_fecha, cerrado in ((historico, "Categoria_Origen", COL_FECHA_LLEGADA_PUERTO, True),
-                                            (activos, "Categoria", COL_ETA, False)):
-        if df is None or df.empty:
-            continue
-        col = lambda c, _df=df: _columna_o_vacia(_df, c)   # noqa: E731
-        paises = unificar_paises(df[COL_PAIS]) if COL_PAIS in df.columns else [NO_ESPECIFICADO] * len(df)
-        for bl, desc, pais, cat, emp, via, fecha, eta, llego in zip(
-                col(COL_BL), col(COL_DESC), paises, col(col_cat), col(COL_EMPRESA_EMBARQUE), col(COL_VIA), col(col_fecha),
-                col(COL_ETA), col(COL_LLEGO)):
-            mes = _mes_de(fecha) or _mes_de(eta)
-            if not mes:
-                continue
-            confirmada = cerrado or es_llego_si(llego)
-            filas.append((mes if confirmada else max(mes, mes_actual), LLEGADA_CONFIRMADA if confirmada else LLEGADA_PROGRAMADA,
-                          _via(via, cat), _mercancia(cat, desc), _empresa(cat, emp, expedientes.get(clave_bl(bl))),
-                          pais or NO_ESPECIFICADO))
-    return pd.DataFrame(filas, columns=columnas)
 
 
 def _en_puerto_ahora(activos: pd.DataFrame, pagos: pd.DataFrame | None) -> pd.DataFrame:
@@ -263,14 +229,8 @@ def _limpiar_filtros():
 
 
 def _fijar_opcion(clave_filtro: str, clave_toque: str):
-    """Tocar un país o una mercancía la elige en el filtro de arriba; tocar la elegida la quita."""
+    """Tocar un país o una empresa la elige en el filtro de arriba; tocar la elegida la quita."""
     st.session_state[clave_filtro] = st.session_state.get(f"tbtoque_{clave_toque}") or FILTROS[clave_filtro]
-
-
-def _fijar_mes(meses: list):
-    """Lo mismo con un mes de la gráfica."""
-    i = st.session_state.get("tbtoque_an_llegadas")
-    st.session_state["an_f_per"] = FILTROS["an_f_per"] if i is None or i >= len(meses) else _nombre_mes(meses[i])
 
 
 # ---------------------------------------------------------------------------
@@ -297,92 +257,84 @@ def _tramos(df: pd.DataFrame):
     return None
 
 
-SIN_NOMBRE = (OTROS, NO_ESPECIFICADO, EMPRESA_SIN_ASIGNAR, "VARIOS")
+SIN_NOMBRE = (OTROS, NO_ESPECIFICADO, "VARIOS")
+MAX_PAISES = 8
 
 
-def _reparto(df: pd.DataFrame, columna: str, cuantos: int, elegido=None) -> tuple:
-    """([(nombre, embarques)], los demás): los `cuantos` más grandes con nombre propio. El elegido en el filtro sale
-    siempre, aunque sea pequeño. Lo que no dice nada (Otros, Sin especificar) va con los demás."""
-    serie = df[columna].value_counts()
-    nombres = [n for n in serie.index if n not in SIN_NOMBRE][:cuantos]
-    if elegido in serie.index and elegido not in nombres:
-        nombres = nombres[:cuantos - 1] + [elegido]
-    return [(n, int(serie[n])) for n in nombres], int(serie.sum() - sum(serie[n] for n in nombres))
-
-
-def _colores(nombres: list, base: pd.DataFrame, columna: str, paleta: tuple) -> dict:
-    """El color sigue al nombre y no a su puesto: filtrar no repinta lo que queda. Los más grandes de todo el histórico
-    tienen el suyo fijo; otro que aparezca toma uno de los que estén libres."""
-    fijos = dict(zip([n for n in base[columna].value_counts().index if n not in SIN_NOMBRE], paleta))
-    libres = [c for c in paleta if c not in [fijos.get(n) for n in nombres]]
-    return {n: fijos.get(n) or libres.pop(0) for n in nombres}
+def _viajes(df: pd.DataFrame) -> list:
+    """[(país, días de viaje, días en puerto, embarques con salida, embarques con almacén)], solo marítimos, del más
+    largo al más corto. Hacen falta al menos `MINIMO` embarques en cada tramo: uno solo no es un promedio."""
+    mar = df[(df["Via"] == VIA_MARITIMA) & ~df["Pais"].isin(SIN_NOMBRE)]
+    filas = []
+    for pais, g in mar.groupby("Pais"):
+        (viaje, nv), (puerto, np) = _promedio_n(g["viaje"]), _promedio_n(g["total"])
+        if min(nv, np) >= MINIMO:
+            filas.append((pais, viaje, puerto, nv, np))
+    return sorted(filas, key=lambda f: (-(f[1] + f[2]), f[0]))[:MAX_PAISES]
 
 
 # ---------------------------------------------------------------------------
 # DIBUJO
 # ---------------------------------------------------------------------------
-COLOR_MAR, COLOR_AIRE, TURQUESA_CLARO, DEMAS = tb.AZUL, tb.NARANJA, "#5BB5C0", "#CBD6E2"
-PALETA_PAIS = (tb.MARINO, tb.AZUL, TURQUESA_CLARO, tb.TURQUESA, tb.INDIGO)
-PALETA_MERCANCIA = (tb.AZUL, TURQUESA_CLARO, tb.TURQUESA, tb.INDIGO)
-MESES_ATRAS = 12           # meses cerrados que muestra la gráfica
+AMARILLO, TURQUESA_CLARO = "#F2C230", "#5BB5C0"
+MESES_ATRAS = 12           # meses cerrados que muestra la curva de cada empresa
+ALTO_FILA, ALTO_ABIERTA = 4.75, 10.25     # rem; el control de los toques usa las mismas medidas
+EMPRESAS = ((EMPRESA_ANTILLANA, "#D5202E", "emblema_antillana.png"), (EMPRESA_TECNICARIBE, "#E8781E", "login_tecnicaribe.png"),
+            (EMPRESA_MOTOR_IBERICO, "#2B2F6B", "motor_iberico.png"))
 
 CSS = f"""<style>
-.st-key-an_tablero [data-testid="stMarkdownContainer"] {{ margin-bottom:0 !important; }}
-.st-key-an_tablero [data-testid="stHorizontalBlock"] {{ gap:2.4rem; }}
-.st-key-an_tablero [data-testid="stColumn"]:nth-child(3) [data-testid="stVerticalBlock"] {{ gap:0; }}
-@media (min-width:1241px) {{ .st-key-an_tablero [data-testid="stHorizontalBlock"] {{ flex-wrap:nowrap; }} .st-key-an_tablero [data-testid="stColumn"] {{ min-width:0 !important; }} }}
-.an-t {{ text-align:center; font-weight:700; font-size:1.2rem; line-height:1.4; color:{tb.TINTA}; }}
-/* Contenedor de puerto a almacén */
-.an-co {{ height:40.5rem; box-sizing:border-box; padding:1.3rem 1.1rem 1.4rem; border-radius:8px; color:#fff; display:flex; flex-direction:column; text-align:center;
-    background:linear-gradient(180deg,rgba(255,255,255,.12),transparent 40%,rgba(0,0,0,.18)),
-    repeating-linear-gradient(90deg,rgba(255,255,255,.10) 0,rgba(255,255,255,.10) 1px,rgba(255,255,255,.03) 1px,rgba(255,255,255,.03) 7px,rgba(0,0,0,.12) 7px,rgba(0,0,0,.12) 8px,transparent 8px,transparent 15px),
-    linear-gradient(180deg,#0E4A86,#0A2F57); -webkit-print-color-adjust:exact; print-color-adjust:exact; }}
-.an-co > b {{ font-weight:600; font-size:1.06rem; }} .an-co > small {{ font-size:.98rem; line-height:1.45; color:rgba(255,255,255,.84); }}
-.an-co .g {{ font-size:5.2rem; font-weight:700; line-height:1.04; letter-spacing:-.03em; }} .an-co .g span {{ font-size:1.3rem; font-weight:400; letter-spacing:0; margin-left:.4rem; }}
-.an-ru {{ flex:1; min-height:0; display:flex; flex-direction:column; width:14.4rem; margin:1.2rem auto 0; text-align:left; }}
-.an-ru .n {{ flex:none; display:flex; align-items:center; gap:1rem; font-size:1.06rem; height:2.6rem; }}
-.an-ru .n i {{ flex:none; width:2.6rem; height:2.6rem; box-sizing:border-box; border-radius:50%; border:1.3px solid rgba(255,255,255,.55); background:rgba(255,255,255,.10); display:flex; align-items:center; justify-content:center; }}
-.an-ru .n i::before {{ content:""; width:1.3rem; height:1.3rem; background:#fff; -webkit-mask:var(--ic) center/contain no-repeat; mask:var(--ic) center/contain no-repeat; }}
-.an-ru .t {{ flex:var(--d) 1 0; min-height:1.9rem; display:flex; align-items:center; gap:1rem; }}
-.an-ru .t u {{ flex:none; align-self:stretch; width:.28rem; margin:.3rem 1.16rem; border-radius:1rem; background:#7FD4DE; }}
-.an-ru .t.mayor {{ min-height:7rem; }} .an-ru .t.mayor u {{ width:.6rem; margin:.2rem 1rem; background:#F2C230; }}
-.an-ru .t b {{ display:block; font-size:2.6rem; font-weight:700; line-height:1.05; color:#F2C230; }} .an-ru .t small {{ display:block; font-size:.97rem; line-height:1.3; color:rgba(255,255,255,.86); }}
-/* Llegadas por mes */
-.an-le {{ display:flex; justify-content:center; gap:1.8rem; min-height:1.6rem; margin:.2rem 0 0; font-size:.98rem; color:{tb.GRIS}; }}
-.an-le i {{ display:inline-block; width:1.15rem; border-top:3px solid var(--c); vertical-align:middle; margin-right:.5rem; }}
-.st-key-tbcv_an_llegadas {{ --h:25rem; padding:0 !important; }}
-.an-z {{ position:absolute; left:0; right:0; top:0; height:22rem; }}
-.st-key-tbcv_an_llegadas .tb-cv {{ margin-top:0; }} .st-key-tbcv_an_llegadas .tb-cv svg {{ height:22rem; filter:none; }}
-.st-key-tbcv_an_llegadas .tb-cv .e {{ top:22.4rem; font-size:1rem; font-weight:400; color:{tb.GRIS}; }} .st-key-tbcv_an_llegadas .tb-cv .on .e {{ font-weight:700; color:{tb.TINTA}; }}
-.st-key-tbcv_an_llegadas .tb-cv > span.on {{ background:rgba(28,105,190,.07); border-radius:10px; }}
-.st-key-tbcv_an_llegadas .tb-cv .v {{ font-size:1.05rem; }} .st-key-tbcv_an_llegadas .tb-cv .v i {{ background:none !important; color:{tb.TINTA} !important; padding:0 !important; }}
-/* De dónde viene */
-.st-key-anrep_pais, .st-key-anrep_merc {{ position:relative; gap:0 !important; }}
-.st-key-anrep_pais > .st-key-tbtoque_an_pais, .st-key-anrep_merc > .st-key-tbtoque_an_merc {{ position:absolute; left:0; top:0; bottom:0; z-index:3; }}
-.an-seg {{ display:flex; gap:4px; height:1.5rem; margin:.8rem 0 .7rem; }} .an-seg i {{ border-radius:5px; min-width:4px; }}
-.an-pl {{ display:grid; grid-template-columns:repeat(var(--n),minmax(0,1fr)); text-align:center; color:{tb.TINTA}; }}
-.an-pl b {{ display:block; font-size:1.55rem; font-weight:700; line-height:1.2; font-variant-numeric:tabular-nums; }}
-.an-pl span {{ font-size:.95rem; line-height:1.3; color:{tb.GRIS}; }} .an-pl i, .an-ll i {{ display:inline-block; width:.68rem; height:.68rem; border-radius:3px; background:var(--c); }} .an-pl i {{ margin-right:.35rem; }}
-.an-seg .no, .an-pl .no, .an-ll .no {{ opacity:.35; }} .an-pl .on span, .an-ll .on span {{ font-weight:600; color:{tb.TINTA}; }}
-/* Qué traemos */
-.an-do {{ position:relative; width:16.4rem; margin:1rem auto 1rem; }} .an-do svg {{ display:block; width:100%; }}
-.an-do div {{ position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; font-size:.97rem; line-height:1.25; color:{tb.GRIS}; }}
-.an-do b {{ font-size:2.9rem; font-weight:700; line-height:1.05; letter-spacing:-.02em; color:{tb.TINTA}; }}
-.an-ll {{ color:{tb.TINTA}; }} .an-ll > div {{ display:flex; align-items:center; gap:.65rem; height:2.5rem; font-size:1rem; }} .an-ll span {{ flex:1; }} .an-ll b {{ font-weight:600; font-variant-numeric:tabular-nums; }}
-.an-pi {{ display:flex; margin-top:1.2rem; padding-top:1.4rem; border-top:1px solid #E2E8F0; text-align:center; font-size:.95rem; line-height:1.3; color:{tb.GRIS}; }} .an-pi div {{ flex:1; }}
-.an-pi b {{ display:block; font-size:2.3rem; font-weight:700; line-height:1.15; color:{tb.TINTA}; }} .an-pi .rojo {{ color:{tb.ROJO}; }}
-/* Tableta: el contenedor y la mercancía arriba, lado a lado; la gráfica debajo a todo el ancho */
-@media (max-width:1240px) and (min-width:641px) {{
-  .st-key-an_tablero [data-testid="stHorizontalBlock"] {{ flex-wrap:wrap; }}
-  .st-key-an_tablero [data-testid="stColumn"] {{ flex:1 1 calc(50% - 1.2rem) !important; min-width:0 !important; width:auto !important; }}
-  .st-key-an_tablero [data-testid="stColumn"]:nth-child(2) {{ order:3; flex:1 1 100% !important; }}
-}}
-@media (max-width:640px) {{
-  .an-co {{ height:36rem; }}
-  .st-key-tbcv_an_llegadas {{ --h:18rem; }} .an-z, .st-key-tbcv_an_llegadas .tb-cv svg {{ height:15rem; }} .st-key-tbcv_an_llegadas .tb-cv .e {{ top:15.4rem; }}
-  .an-pl {{ grid-template-columns:1fr; text-align:left; }} .an-pl > div {{ display:flex; flex-direction:row-reverse; align-items:center; height:2.75rem; }}
-  .an-pl span {{ flex:1; font-size:1rem; color:{tb.TINTA}; }} .an-pl b {{ font-size:1rem; font-weight:600; }} .an-pl i {{ margin-right:.65rem; }}
-  .an-ll > div {{ height:2.75rem; }}
+.an-nu {{ display:flex; max-width:74rem; margin:.7rem auto 0; text-align:center; color:{tb.GRIS}; line-height:1.35; }}
+.an-nu div {{ flex:1 1 0; }} .an-nu b {{ display:block; font-size:2.7rem; font-weight:700; line-height:1.15; letter-spacing:-.02em; color:{tb.TINTA}; }}
+.an-nu small {{ display:block; font-size:.9rem; color:{tb.AZUL_TEXTO}; }}
+.an-t {{ text-align:center; font-weight:700; font-size:1.25rem; line-height:1.4; color:{tb.TINTA}; margin-top:1.1rem; }}
+.an-le {{ display:flex; flex-wrap:wrap; justify-content:center; gap:.1rem 1.8rem; color:{tb.GRIS}; }}
+.an-le i {{ display:inline-block; width:1.5rem; height:.6rem; border-radius:1rem; background:var(--c); margin-right:.5rem; }}
+.st-key-an_paises {{ margin-top:.4rem; }}
+.st-key-an_paises, .st-key-an_empresas {{ position:relative; gap:0 !important; }}
+.st-key-an_paises [data-testid="stMarkdownContainer"], .st-key-an_empresas [data-testid="stMarkdownContainer"] {{ margin-bottom:0 !important; }}
+.st-key-an_paises > .st-key-tbtoque_an_pais, .st-key-an_empresas > .st-key-tbtoque_an_emp {{ position:absolute; left:0; right:0; top:0; bottom:0; width:100% !important; z-index:3; }}
+.st-key-an_paises > .st-key-tbtoque_an_pais .stButtonGroup > div {{ flex-direction:column; }}
+.st-key-an_empresas > .st-key-tbtoque_an_emp .stButtonGroup > div {{ gap:1.5rem !important; }}
+/* Viaje por país */
+.an-f {{ height:{ALTO_FILA}rem; box-sizing:border-box; padding:0 1rem; border-radius:14px; color:{tb.TINTA}; }}
+.an-f.on {{ height:{ALTO_ABIERTA}rem; background:#F3F8FE; }} .an-f.no {{ opacity:.35; }}
+.an-f .l {{ display:grid; grid-template-columns:11rem minmax(0,1fr); gap:1.6rem; align-items:center; height:{ALTO_FILA}rem; }}
+.an-f .n {{ text-align:right; font-size:1.2rem; font-weight:600; line-height:1.25; }} .an-f .n small {{ display:block; font-size:.875rem; font-weight:400; color:{tb.GRIS}; }}
+.an-v {{ display:flex; align-items:center; --a:calc(100% - 11.2rem); }}
+.an-v u {{ position:relative; flex:none; height:.62rem; border-radius:1rem; text-decoration:none; }} .an-v u b {{ position:absolute; left:0; right:0; bottom:.75rem; text-align:center; font-size:1.1rem; line-height:1; }}
+.an-v u.v {{ background:linear-gradient(90deg,#9CC8EE,{tb.AZUL}); }} .an-v u.p {{ background:{AMARILLO}; }} .an-v u.p b {{ color:#7A5A00; }}
+.an-v i {{ flex:none; width:2.3rem; height:2.3rem; margin:0 .2rem; box-sizing:border-box; border-radius:50%; border:2px solid {tb.AZUL}; background:#fff; display:flex; align-items:center; justify-content:center; }}
+.an-v i::before {{ content:""; width:1.2rem; height:1.2rem; background:{tb.AZUL}; -webkit-mask:var(--ic) center/contain no-repeat; mask:var(--ic) center/contain no-repeat; }}
+.an-v i.fin {{ background:{tb.MARINO}; border-color:{tb.MARINO}; }} .an-v i.fin::before {{ background:#fff; }}
+.an-v > span {{ flex:none; margin-left:.4rem; font-size:1.3rem; font-weight:700; white-space:nowrap; }}
+.an-d {{ margin:.2rem auto 0; max-width:70rem; padding:0 1rem; }} .an-d > div {{ display:flex; gap:3px; }}
+.an-d i {{ height:1.5rem; border-radius:5px; background:var(--c); min-width:4px; }}
+.an-d p {{ display:flex; flex-wrap:wrap; justify-content:center; gap:0 1.6rem; margin:.5rem 0 0 !important; font-size:1rem !important; color:{tb.GRIS}; }}
+.an-d p i {{ display:inline-block; width:.75rem; height:.75rem; border-radius:3px; margin-right:.4rem; }} .an-d p b {{ color:{tb.TINTA}; }}
+/* Empresas */
+.an-es {{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1.5rem; margin-top:1rem; }}
+.an-e {{ height:21rem; box-sizing:border-box; border-top:5px solid var(--c); border-radius:16px; box-shadow:0 0 0 1px #E6ECF2,0 18px 40px -26px rgba(12,63,114,.45); padding:1rem 1.3rem 0; color:{tb.TINTA}; }}
+.an-e.no {{ opacity:.45; }} .an-e.on {{ box-shadow:0 0 0 2px #fff,0 0 0 4px {tb.BORDE_PUESTO}; }}
+.an-e .m {{ height:3.2rem; display:flex; align-items:center; justify-content:center; gap:.7rem; font-weight:700; letter-spacing:.1em; font-size:.95rem; text-transform:uppercase; }}
+.an-e .m img {{ max-height:2.2rem; max-width:12.5rem; }} .an-e .m img.em {{ max-height:2.9rem; }}
+.an-e .c {{ display:flex; margin-top:.7rem; text-align:center; font-size:.92rem; line-height:1.3; color:{tb.GRIS}; }} .an-e .c div {{ flex:1; }}
+.an-e .c b {{ display:block; font-size:1.8rem; line-height:1.2; color:{tb.TINTA}; }}
+.an-e .tb-cv {{ margin-top:1.1rem; height:9rem; }} .an-e .tb-cv svg {{ height:7rem; filter:none; }}
+.an-e .z {{ position:absolute; left:0; right:0; top:0; height:7rem; }}
+.an-e .tb-cv .v {{ font-size:.98rem; }} .an-e .tb-cv .v i {{ background:none; padding:0; }} .an-e .tb-cv .on .v i {{ color:{tb.TINTA}; }}
+.an-e .tb-cv .e {{ top:7.4rem; font-weight:400; color:{tb.GRIS}; }} .an-e .tb-cv .on .e {{ font-weight:700; color:{tb.TINTA}; }}
+.an-e .tb-cv > span.on {{ background:rgba(28,105,190,.08); border-radius:8px; }}
+.an-e .sin {{ text-align:center; color:{tb.GRIS}; padding-top:3rem; }}
+@media (max-width:1100px) {{ .an-e .im {{ visibility:hidden; }} }}
+@media (max-width:780px) {{
+  .an-nu {{ flex-wrap:wrap; gap:.8rem 0; }} .an-nu div {{ flex:1 1 50%; }} .an-nu b {{ font-size:2.2rem; }}
+  .an-f {{ height:6.5rem; padding:0 .3rem; }} .an-f.on {{ height:13.5rem; }}
+  .an-f .l {{ grid-template-columns:minmax(0,1fr); gap:0; align-content:center; height:6.5rem; }}
+  .an-f .n {{ text-align:left; font-size:1.06rem; margin-bottom:1.35rem; }} .an-f .n small {{ display:inline; margin-left:.5rem; }}
+  .an-v {{ --a:calc(100% - 8.8rem); }} .an-v i {{ width:1.7rem; height:1.7rem; margin:0 .12rem; }} .an-v i::before {{ width:.95rem; height:.95rem; }}
+  .an-v u b {{ font-size:1rem; }} .an-v > span {{ font-size:1.06rem; margin-left:.25rem; }} .an-d {{ padding:0 .3rem; }}
+  .an-es {{ grid-template-columns:minmax(0,1fr); gap:1.2rem; }}
+  .st-key-an_empresas > .st-key-tbtoque_an_emp .stButtonGroup > div {{ flex-direction:column; gap:1.2rem !important; }}
 }}
 </style>"""
 
@@ -395,102 +347,77 @@ def _ventana(meses_con_dato) -> list:
     return meses if len(meses) >= 2 else []
 
 
-def _figura_llegadas_via_mes(llegadas: pd.DataFrame):
-    """(meses, {(vía, estado): [embarques por mes]}) de lo que muestra la gráfica, o None con menos de dos meses."""
-    meses = _ventana(llegadas["Mes"]) if not llegadas.empty else []
-    if not meses:
-        return None
-    conteo = llegadas.groupby(["Via", "Estado", "Mes"]).size().to_dict()
-    return meses, {(via, estado): [int(conteo.get((via, estado, m), 0)) for m in meses]
-                   for via in (VIA_MARITIMA, VIA_AEREA) for estado in (LLEGADA_CONFIRMADA, LLEGADA_PROGRAMADA)}
+def _html_viajes(filas: list, elegido, tramos) -> str:
+    """Un renglón por país. Con uno elegido, debajo del suyo se abre en qué se va el tiempo en puerto."""
+    tope = max(f[1] + f[2] for f in filas)
+    html = ""
+    for pais, viaje, puerto, nv, np in filas:
+        # el total es la suma de lo que se lee, no un tercer redondeo
+        v, d = round(viaje), round(puerto)
+        n = f"{nv} emb." if nv == np else f"{min(nv, np)} a {max(nv, np)} emb."
+        abierto = ""
+        if pais == elegido and tramos:
+            colores = {"la declaración": ("Declarar", TURQUESA_CLARO), "el pago": ("Hasta el pago", AMARILLO),
+                       "el almacén": ("Retirar" if len(tramos) == 3 else "Hasta el almacén", tb.MARINO)}
+            total = sum(x for _, x in tramos)
+            partes = [(*colores[hasta], x / total) for hasta, x in tramos]
+            abierto = ('<div class="an-d"><div>' + "".join(f'<i style="--c:{c};flex:{x:.4f} 1 0"></i>' for _, c, x in partes) + "</div><p>"
+                       + "".join(f'<span><i style="--c:{c}"></i>{t} <b>{x:.0%}</b></span>' for t, c, x in partes) + "</p></div>")
+        html += (f'<div class="an-f {_estado(pais, elegido)}"><div class="l"><div class="n">{escape(pais)}<small>{n}</small></div><div class="an-v">'
+                 f'<u class="v" style="width:calc(var(--a) * {viaje / (tope or 1):.4f})"><b>{v}</b></u><i style=\'--ic:{tb.mascara("barco")}\'></i>'
+                 f'<u class="p" style="width:calc(var(--a) * {puerto / (tope or 1):.4f})"><b>{d}</b></u><i class="fin" style=\'--ic:{tb.mascara("almacen")}\'></i>'
+                 f"<span>{v + d} días</span></div></div>{abierto}</div>")
+    return html
 
 
-_ALTO, _BASE, _TOPE = 100, 97, 11        # % del alto del dibujo: el eje abajo, y aire arriba para el número más alto
+def _html_curva_empresa(meses: list, valores: list, color: str, ident: str, elegido) -> str:
+    n, tope = len(meses), max(valores + [1])
+    x = lambda i: (i + .5) / n * 1000                 # noqa: E731
+    y = lambda v: 97 - v / tope * 72                  # noqa: E731  (% del alto; arriba queda aire para el número)
+    linea = tb._suave([(x(i), y(v)) for i, v in enumerate(valores)])
+    svg = (f'<defs><linearGradient id="{ident}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{color}" stop-opacity=".30"/><stop offset="1" '
+           f'stop-color="{color}" stop-opacity="0"/></linearGradient></defs><path d="{linea}V97H{x(0):.1f}Z" fill="url(#{ident})"/><path d="{linea}" '
+           f'fill="none" stroke="{color}" stroke-width="2.6" stroke-linecap="round" vector-effect="non-scaling-stroke"/>')
+    puntos = "".join(
+        f'<span class="{"on" if m == elegido else ""}" style="left:{i * 100 / n:.3f}%;width:{100 / n:.3f}%"><span class="z">'
+        f'<span class="v" style="top:calc({y(v):.1f}% - 1.65rem)"><i>{v}</i></span><span class="p" style="top:{y(v):.1f}%;--c:{color}"></span></span>'
+        f'<span class="e{" im" if n > 7 and (n - 1 - i) % 2 else ""}">{MESES_ES_CORTO[m.month]}</span></span>' for i, (m, v) in enumerate(zip(meses, valores)))
+    return f'<div class="tb-cv"><svg aria-hidden="true" viewBox="0 0 1000 100" preserveAspectRatio="none">{svg}</svg>{puntos}</div>'
 
 
-def _figura_llegadas_mes(llegadas: pd.DataFrame, elegido=None):
-    """(leyenda, dibujo, rótulos, meses): lo que llegó cada mes, por mar y por aire, con su número en cada punto. Los
-    meses que siguen no se dibujan: solo está registrado lo ya embarcado y la línea parecía decir que las importaciones
-    se caían. Lo que falta por llegar en el mes en curso va en el rótulo."""
-    base = _figura_llegadas_via_mes(llegadas)
-    if base is None:
-        return None
-    meses, n = base
-    mar, aire = n[(VIA_MARITIMA, LLEGADA_CONFIRMADA)], n[(VIA_AEREA, LLEGADA_CONFIRMADA)]
-    falta = n[(VIA_MARITIMA, LLEGADA_PROGRAMADA)][-1] + n[(VIA_AEREA, LLEGADA_PROGRAMADA)][-1]
-    series = [(v, c, t) for v, c, t in ((mar, COLOR_MAR, "Por mar"), (aire, COLOR_AIRE, "Por aire")) if any(v)] or [(mar, COLOR_MAR, "Por mar")]
-    tope, total = max([1] + [x for v, _, _ in series for x in v]), len(meses)
-    x = lambda i: (i + .5) / total * 1000                              # noqa: E731
-    y = lambda v: _BASE - v / tope * (_BASE - _TOPE)                   # noqa: E731
-    trazos, columnas = "", [""] * total
-    for k, (valores, color, _) in enumerate(series):
-        linea = tb._suave([(x(i), y(v)) for i, v in enumerate(valores)])
-        if k == 0:
-            trazos += (f'<defs><linearGradient id="anl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{color}" stop-opacity=".30"/>'
-                       f'<stop offset="1" stop-color="{color}" stop-opacity="0"/></linearGradient></defs><path d="{linea}V{_BASE}H{x(0):.1f}Z" fill="url(#anl)"/>')
-        trazos += f'<path d="{linea}" fill="none" stroke="{color}" stroke-width="3" stroke-linecap="round" vector-effect="non-scaling-stroke"/>'
-        for i, v in enumerate(valores):
-            otro = series[1 - k][0][i] if len(series) == 2 else None
-            # El número va encima de su punto; si la otra línea pasa justo por ahí, el de abajo va debajo. Iguales: uno solo.
-            debajo = otro is not None and v < otro and (otro - v) / tope < .14
-            numero = "" if otro == v and k else f'<span class="v" style="top:calc({y(v):.1f}% {"+ .75rem" if debajo else "- 1.75rem"})"><i>{v}</i></span>'
-            columnas[i] += f'{numero}<span class="p" style="top:{y(v):.1f}%;--c:{color}"></span>'
-    cada = 1 if total <= 7 else 2
-    html = "".join(f'<span class="{"on" if i == elegido else ""}" style="left:{i * 100 / total:.3f}%;width:{100 / total:.3f}%">'
-                   f'<span class="an-z">{columnas[i]}</span><span class="e{" im" if (total - 1 - i) % cada else ""}">{MESES_ES_CORTO[m.month]}'
-                   f'<small>{m.year if i == 0 and m.year != meses[-1].year or (m.month == 1 and i) else ""}</small></span></span>' for i, m in enumerate(meses))
-    leyenda = "".join(f'<span><i style="--c:{c}"></i>{t}</span>' for _, c, t in series)
-    rotulos = [f"{_nombre_mes(m)}: {mar[i]} por mar y {aire[i]} por aire"
-               + (f"; faltan {falta} por llegar" if falta and i == total - 1 else "") for i, m in enumerate(meses)]
-    dibujo = (f'<div class="tb-cv"><svg aria-hidden="true" viewBox="0 0 1000 {_ALTO}" preserveAspectRatio="none">{trazos}</svg>{html}</div>')
-    return f'<div class="an-le">{leyenda}</div>', dibujo, rotulos, meses
+def _html_empresas(df: pd.DataFrame, todos: pd.DataFrame, elegida, del_mes) -> str:
+    """Una ficha por empresa. `df`: recibidos del período; `todos`: los mismos filtros sin el período, para la curva."""
+    meses, html = _ventana(todos["Mes"]) if not todos.empty else [], ""
+    for k, (nombre, color, logo) in enumerate(EMPRESAS):
+        suyos, uri = df[df["Empresa"] == nombre], _uri(logo)
+        marca = f'<img src="{uri}" alt="{nombre}" class="{"em" if k == 0 else ""}">' if uri else ""
+        marca += nombre if k == 0 or not uri else ""     # el emblema de Antillana no trae el nombre
+        promedio, n = _promedio_n(suyos["total"])
+        cifras = ((len(suyos), "recibido" if len(suyos) == 1 else "recibidos"), (f"{promedio:.0f}" if n else "—", "días en puerto"),
+                  (_largos(suyos), f"{DIAS_ROJO_PUERTO} días o más"))
+        conteo = todos.loc[todos["Empresa"] == nombre, "Mes"].value_counts()
+        valores = [int(conteo.get(m, 0)) for m in meses]
+        curva = (_html_curva_empresa(meses, valores, color, f"ane{k}", del_mes) if any(valores)
+                 else '<div class="sin">Sin embarques con estos filtros</div>')
+        html += (f'<div class="an-e {_estado(nombre, elegida)}" style="--c:{color}"><div class="m">{marca}</div><div class="c">'
+                 + "".join(f"<div><b>{a}</b>{b}</div>" for a, b in cifras) + f"</div>{curva}</div>")
+    return f'<div class="an-es">{html}</div>'
 
 
-def _html_contenedor(promedio, pie: list, tramos) -> str:
-    """El contenedor con los días de puerto a almacén y la ruta: cada tramo es tan largo como su parte del tiempo."""
-    ruta = ""
-    if tramos:
-        paradas = [("Llegada", "barco"), ("Declaración", "aduana"), ("Pago", "dinero"), ("Almacén", "almacen")]
-        if len(tramos) == 2:
-            del paradas[2]
-        total = sum(d for _, d in tramos)
-        mayor = max(range(len(tramos)), key=lambda i: tramos[i][1])
-        for i, (nombre, icono) in enumerate(paradas):
-            ruta += f"<div class=\"n\"><i style='--ic:{tb.mascara(icono)}'></i>{nombre}</div>"
-            if i < len(tramos):
-                hasta, dias = tramos[i]
-                texto = f"<div><b>{dias / total:.0%}</b><small>del tiempo, hasta {hasta}</small></div>" if i == mayor else ""
-                ruta += (f'<div class="t{" mayor" if texto else ""}" style="--d:{max(dias / total, .01):.3f}" '
-                         f'title="{dias / total:.0%} del tiempo, hasta {hasta}"><u></u>{texto}</div>')
-        ruta = f'<div class="an-ru">{ruta}</div>'
-    grande = f"{promedio:.0f}<span>{'día' if round(promedio) == 1 else 'días'}</span>" if promedio is not None else "—"
-    return f'<div class="an-co"><b>Puerto a almacén</b><div class="g">{grande}</div>' + "".join(f"<small>{escape(t)}</small>" for t in pie) + ruta + "</div>"
-
-
-def _html_dona(partes: list, centro, rotulo: str) -> str:
-    """partes: [(embarques, color, apagada)]. Dibujada con trazos de un círculo de 100 de contorno."""
-    total, radio = sum(p[0] for p in partes), 100 / (2 * math.pi)
-    hueco, arcos, antes = (.9 if len([p for p in partes if p[0]]) > 1 else 0), "", 0.0
-    for n, color, apagada in partes:
-        parte = n / total * 100 if total else 0
-        if parte:
-            arcos += (f'<circle cx="21" cy="21" r="{radio:.4f}" fill="none" stroke="{color}" stroke-width="4.6" stroke-opacity="{.35 if apagada else 1}" '
-                      f'stroke-dasharray="{max(parte - hueco, .4):.2f} {100 - max(parte - hueco, .4):.2f}" stroke-dashoffset="{25 - antes - hueco / 2:.2f}"/>')
-        antes += parte
-    fondo = "" if total else f'<circle cx="21" cy="21" r="{radio:.4f}" fill="none" stroke="#EEF3F9" stroke-width="4.6"/>'
-    return (f'<div class="an-do"><svg viewBox="2.4 2.4 37.2 37.2" aria-hidden="true">{fondo}{arcos}</svg><div><b>{centro}</b>{escape(rotulo)}</div></div>')
-
-
-def _toque(clave: str, filtro: str, partes: list, elegido, total: int):
-    """El control transparente que recibe los toques sobre los renglones o columnas de un reparto."""
-    nombres = [n for n, _ in partes]
+def _toque(clave: str, filtro: str, nombres: list, elegido, rotulo):
+    """El control transparente que recibe los toques sobre los renglones o las fichas."""
     st.session_state[f"tbtoque_{clave}"] = elegido if elegido in nombres else None   # sigue al filtro de arriba
     st.segmented_control(clave, nombres, key=f"tbtoque_{clave}", label_visibility="collapsed", width="stretch",
-                         format_func=lambda n: f"{n}: {dict(partes)[n]} de {total}", on_change=_fijar_opcion, args=(filtro, clave))
+                         format_func=rotulo, on_change=_fijar_opcion, args=(filtro, clave))
 
 
 def _estado(nombre, elegido) -> str:
     return "" if elegido is None else "on" if nombre == elegido else "no"
+
+
+def _largos(df: pd.DataFrame) -> str:
+    dias = df["total"].dropna()
+    return f"{(dias >= DIAS_ROJO_PUERTO).mean():.0%}" if len(dias) else "—"
 
 
 # ---------------------------------------------------------------------------
@@ -548,89 +475,57 @@ def panel_analitica(datos: dict):
     elegidos, periodo, anterior = _filtros(base, hoy)
     recibidos = _filtrar(base, elegidos, entre=periodo)
     en_puerto = len(_filtrar(_en_puerto_ahora(_enriquecer_cacheado(activos, hoy), pagos), elegidos))
-    with st.container(key="an_tablero"):
-        izquierda, centro, derecha = st.columns([30, 84, 30])
-        with izquierda:
-            cerrados = _puerto_a_almacen(base, recibidos, elegidos, anterior)
-        with centro:
-            _llegadas_y_origen(base, _filtrar(_llegadas_mensuales(activos, historico, hoy, pagos), elegidos), elegidos, periodo)
-        with derecha:
-            _que_traemos(base, elegidos, periodo, en_puerto, recibidos)
 
-    corte, sin_almacen = _tramos(recibidos), len(recibidos) - cerrados
-    notas = [f"Días en puerto: promedio de {_emb(cerrados)} con las fechas completas"
-             + (f"; {sin_almacen} sin ellas no entra{'' if sin_almacen == 1 else 'n'}." if sin_almacen else ".")] if cerrados else []
-    if corte and corte[2]:
-        notas.append(f"El reparto del tiempo sale de {corte[1]} con fecha de pago.")
-    with st.container(key="tbpie_an"):
-        st.caption(" ".join(notas) or "Sin embarques con las fechas completas en este período.")
-
-
-def _puerto_a_almacen(base, recibidos, elegidos, anterior) -> int:
-    """Columna izquierda. Devuelve de cuántos embarques sale el promedio."""
-    promedio, n = _promedio_n(recibidos["total"])
-    por_via = [(_promedio_n(recibidos.loc[recibidos["Via"] == v, "total"])[0], t) for v, t in ((VIA_MARITIMA, "por mar"), (VIA_AEREA, "por aire"))]
-    pie = [", ".join(f"{d:.0f} {t}" for d, t in por_via if d is not None) or "sin entradas a almacén"]
+    # ---------------- CIFRAS ----------------
+    promedio, cerrados = _promedio_n(recibidos["total"])
     antes = _promedio_n(_filtrar(base, elegidos, entre=anterior)["total"])[0] if anterior else None
+    compara = ""
     if antes is not None and promedio is not None:
         cuando = (f"en {MESES_ES[anterior[0].month].lower()}" if anterior[0] == anterior[1] else f"en {anterior[0].year}"
                   if anterior[0].month == 1 and anterior[1].month == 12 else "en los tres meses anteriores")
-        pie.append(f"{antes:.0f} {cuando}")
-    corte = _tramos(recibidos)
-    st.markdown(_html_contenedor(promedio, pie, corte[0] if corte else None), unsafe_allow_html=True)
-    return n
+        compara = f"<small>{antes:.0f} {cuando}</small>"
+    dias = f"{promedio:.0f} {'día' if round(promedio) == 1 else 'días'}" if promedio is not None else "—"
+    st.markdown(f'<div class="an-nu"><div><b>{len(recibidos)}</b>recibido{"" if len(recibidos) == 1 else "s"}</div>'
+                f"<div><b>{dias}</b>de puerto a almacén{compara}</div><div><b>{_largos(recibidos)}</b>{DIAS_ROJO_PUERTO} días o más en puerto</div>"
+                f"<div><b>{en_puerto}</b>en puerto ahora</div></div>", unsafe_allow_html=True)
 
-
-def _llegadas_y_origen(base, llegadas, elegidos, periodo):
-    """Columna del centro."""
-    dibujo = _figura_llegadas_mes(llegadas)
-    if dibujo is None:
-        st.markdown('<div class="an-t">Llegadas por mes</div><div class="tb-vacio">Hacen falta al menos dos meses con llegadas para dibujar la gráfica.</div>',
-                    unsafe_allow_html=True)
+    # ---------------- VIAJE POR PAÍS ----------------
+    por_pais, pais = _filtrar(base, elegidos, sin=("an_f_pais",), entre=periodo), elegidos.get("an_f_pais")
+    filas = _viajes(por_pais)
+    elegido = pais if pais in [f[0] for f in filas] else None
+    corte = _tramos(por_pais[(por_pais["Pais"] == elegido) & (por_pais["Via"] == VIA_MARITIMA)]) if elegido else None
+    st.markdown('<div class="an-t">Cuánto tarda una carga, del origen a nuestro almacén</div><div class="an-le"><span>Por mar, promedio en días</span>'
+                f'<span><i style="--c:{tb.AZUL}"></i>Viaje</span><span><i style="--c:{AMARILLO}"></i>En puerto</span></div>', unsafe_allow_html=True)
+    if filas:
+        nombres = [f[0] for f in filas]
+        abierta = nombres.index(elegido) + 1 if corte else 0
+        alto = lambda fila, abre: (f".st-key-tbtoque_an_pais div[data-testid=stButtonGroup] button[aria-checked]{{flex:0 0 {fila}rem !important;height:{fila}rem !important}}"   # noqa: E731
+                                   + (f".st-key-tbtoque_an_pais div[data-testid=stButtonGroup] button[aria-checked]:nth-of-type({abierta})"
+                                      f"{{flex-basis:{abre}rem !important;height:{abre}rem !important}}" if abierta else ".an-f.on{height:auto}"))
+        with st.container(key="an_paises"):
+            st.markdown(_html_viajes(filas, elegido, corte[0] if corte else None)
+                        + f"<style>{alto(ALTO_FILA, ALTO_ABIERTA)}@media (max-width:780px){{{alto(6.5, 13.5)}}}</style>", unsafe_allow_html=True)
+            _toque("an_pais", "an_f_pais", nombres, elegido, lambda n: next(f"{n}: {round(f[1]) + round(f[2])} días" for f in filas if f[0] == n))
     else:
-        elegido = dibujo[3].index(periodo[0]) if periodo[0] == periodo[1] and periodo[0] in dibujo[3] else None
-        leyenda, html, rotulos, meses = _figura_llegadas_mes(llegadas, elegido) if elegido is not None else dibujo
-        st.markdown(f'<div class="an-t">Llegadas por mes</div>{leyenda}', unsafe_allow_html=True)
-        st.session_state["tbtoque_an_llegadas"] = elegido   # la gráfica sigue al filtro de arriba
-        tb.curva("an_llegadas", "", html, list(range(len(rotulos))), rotulos.__getitem__, _fijar_mes, (meses,))
+        st.markdown('<div class="tb-vacio">Hacen falta al menos dos embarques marítimos de un país con fecha de salida y de almacén.</div>',
+                    unsafe_allow_html=True)
 
-    df, pais = _filtrar(base, elegidos, sin=("an_f_pais",), entre=periodo), elegidos.get("an_f_pais")
-    partes, demas = _reparto(df, "Pais", len(PALETA_PAIS), pais)
-    if not partes and not demas:
-        st.markdown('<div class="an-t">De dónde viene</div><div class="tb-vacio">Sin embarques con estos filtros</div>', unsafe_allow_html=True)
-        return
-    colores = _colores([n for n, _ in partes], base, "Pais", PALETA_PAIS)
-    todas = partes + ([("Otros", demas)] if demas else [])
-    color = lambda n: colores.get(n, DEMAS)   # noqa: E731
-    st.markdown('<div class="an-t">De dónde viene</div><div class="an-seg">' + "".join(
-        f'<i class="{_estado(n, pais)}" style="flex:{v} 1 0;background:{color(n)}"></i>' for n, v in todas) + "</div>", unsafe_allow_html=True)
-    with st.container(key="anrep_pais"):
-        st.markdown(f'<div class="an-pl" style="--n:{len(todas)}">' + "".join(
-            f'<div class="{_estado(n, pais)}"><b>{v / len(df):.0%}</b><span><i style="--c:{color(n)}"></i>{escape(n)}</span></div>' for n, v in todas)
-            + f"</div><style>.st-key-anrep_pais > .st-key-tbtoque_an_pais{{width:{100 * len(partes) / len(todas):.2f}% !important}}"
-            f"@media (max-width:640px){{.st-key-anrep_pais > .st-key-tbtoque_an_pais{{width:100% !important;bottom:auto;height:{2.75 * len(partes):.2f}rem}}"
-            ".st-key-anrep_pais > .st-key-tbtoque_an_pais .stButtonGroup > div{flex-direction:column}}</style>", unsafe_allow_html=True)
-        if partes:
-            _toque("an_pais", "an_f_pais", partes, pais, len(df))
+    # ---------------- EMPRESAS ----------------
+    por_empresa, empresa = _filtrar(base, elegidos, sin=("an_f_emp",), entre=periodo), elegidos.get("an_f_emp")
+    del_mes = periodo[0] if periodo[0] == periodo[1] else None
+    with st.container(key="an_empresas"):
+        st.markdown(_html_empresas(por_empresa, _filtrar(base, elegidos, sin=("an_f_emp",)), empresa, del_mes), unsafe_allow_html=True)
+        _toque("an_emp", "an_f_emp", [e[0] for e in EMPRESAS], empresa, lambda n: f"{n}: {int((por_empresa['Empresa'] == n).sum())} recibidos")
 
-
-def _que_traemos(base, elegidos, periodo, en_puerto: int, recibidos):
-    """Columna derecha."""
-    df, merc = _filtrar(base, elegidos, sin=("an_f_merc",), entre=periodo), elegidos.get("an_f_merc")
-    partes, demas = _reparto(df, "Mercancia", len(PALETA_MERCANCIA), merc)
-    colores = _colores([n for n, _ in partes], base, "Mercancia", PALETA_MERCANCIA)
-    dona = [(v, colores[n], _estado(n, merc) == "no") for n, v in partes] + [(demas, DEMAS, merc is not None)]
-    st.markdown('<div class="an-t">Qué traemos</div>' + _html_dona(dona, len(recibidos), "recibido" if len(recibidos) == 1 else "recibidos"),
-                unsafe_allow_html=True)
-    renglon = lambda n, v, c, e: (f'<div class="{e}"><i style="--c:{c}"></i><span>{escape(n)}</span><b>{v / len(df):.0%}</b></div>')   # noqa: E731
-    if partes:
-        with st.container(key="anrep_merc"):
-            st.markdown('<div class="an-ll">' + "".join(renglon(n, v, colores[n], _estado(n, merc)) for n, v in partes)
-                        + "</div><style>.st-key-anrep_merc > .st-key-tbtoque_an_merc{width:100% !important}"
-                        ".st-key-anrep_merc > .st-key-tbtoque_an_merc .stButtonGroup > div{flex-direction:column}</style>", unsafe_allow_html=True)
-            _toque("an_merc", "an_f_merc", partes, merc, len(df))
-    cerrados = int(recibidos["total"].notna().sum())
-    largos = f"{int((recibidos['total'] >= DIAS_ROJO_PUERTO).sum()) / cerrados:.0%}" if cerrados else "—"
-    st.markdown((f'<div class="an-ll">{renglon("Todo lo demás", demas, DEMAS, _estado("", merc))}</div>' if demas else "")
-                + f'<div class="an-pi"><div><b>{en_puerto}</b>en puerto ahora</div><div><b class="rojo">{largos}</b>{DIAS_ROJO_PUERTO} días o más</div></div>',
-                unsafe_allow_html=True)
+    # ---------------- NOTA ----------------
+    fuera, sin_empresa = len(recibidos) - cerrados, int((~por_empresa["Empresa"].isin([e[0] for e in EMPRESAS])).sum())
+    notas = [f"Días en puerto: promedio de {_emb(cerrados)} con las fechas completas"
+             + (f"; {fuera} sin ellas no entra{'' if fuera == 1 else 'n'}." if fuera else ".")] if cerrados else []
+    if filas:
+        notas.append("Por país, el viaje sale solo de los que traen fecha de salida: el total es una estimación.")
+    if corte and corte[2]:
+        notas.append(f"El reparto de {elegido} sale de {corte[1]} con fecha de pago.")
+    if sin_empresa and not empresa:
+        notas.append(f"{_emb(sin_empresa)} sin empresa.".capitalize())
+    with st.container(key="tbpie_an"):
+        st.caption(" ".join(notas) or "Sin embarques con las fechas completas en este período.")

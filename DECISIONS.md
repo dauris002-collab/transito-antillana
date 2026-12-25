@@ -634,3 +634,13 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **`verificar.sh`, paso 5:** fallan a propósito `test_analitica_con_historia_dibuja_lineas_y_barras` y `test_analitica_tocar_una_categoria_filtra_todo` de la base, que describen la pantalla anterior. Al entrar a `main` vuelve a verde.
 - **Al publicar:** no usa nombres nuevos de otros módulos; el Reboot no debería hacer falta.
 - **Sin verificar:** Community Cloud y un iPhone de verdad (se probó con Chrome a 390, 1000, 1280 y 1600 px).
+
+82. **v7.2 (25 dic 2026): la Analítica gira en torno al viaje de la carga por país y a las tres empresas.** Dauris descartó la pantalla de #81 y eligió esta entre cinco maquetas. Sustituye la presentación de #81; siguen vigentes su conjunto de datos, Mercancía, los cinco filtros y la regla de Pagos (solo la fecha, ningún monto).
+- **Arriba:** recibidos, días de puerto a almacén (con un mes elegido, cuánto fue el anterior), 15 días o más y en puerto ahora.
+- **Viaje por país, solo marítimo:** salida → llegada (azul) y llegada → almacén (amarillo). Cada tramo promedia los embarques que traen sus fechas; como pocos traen la salida, no son los mismos y el total es una estimación. Cada país dice de cuántos sale. Mínimo dos por tramo; hasta ocho países.
+- **Tocar un país** filtra todo y abre su tiempo en puerto: declarar, hasta el pago y retirar. «Hasta el pago» junta lo que tarda Logística en solicitar y Finanzas en pagar (#81).
+- **Empresas:** recibidos, días, 15 días o más y curva por mes; tocarla filtra. La curva no sigue el período, para que no quede en un punto. Los que no tienen empresa salen en la nota.
+- **Sale:** el contenedor con la ruta, «Llegadas por mes», «De dónde viene» y «Qué traemos» con sus funciones y su prueba.
+- **`verificar.sh`, paso 5:** fallan a propósito las pruebas de la base que describen la pantalla de #81: ver el PR. Al entrar a `main` vuelve a verde.
+- **Al publicar:** no usa nombres nuevos de otros módulos; el Reboot no debería hacer falta.
+- **Sin verificar:** Community Cloud y un iPhone de verdad.

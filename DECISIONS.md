@@ -644,3 +644,14 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **`verificar.sh`, paso 5:** fallan a propósito las pruebas de la base que describen la pantalla de #81: ver el PR. Al entrar a `main` vuelve a verde.
 - **Al publicar:** no usa nombres nuevos de otros módulos; el Reboot no debería hacer falta.
 - **Sin verificar:** Community Cloud y un iPhone de verdad.
+
+83. **v7.3 (26 dic 2026): revisión con una copia de los datos reales.** Pedido de Dauris («evalúa todo, corrige bugs, mejora el rendimiento, elimina el código muerto, sin borrar datos»). Sin columnas, pestañas ni permisos nuevos, y sin cambios de diseño.
+- **«Editar» respetaba mal la vía:** un `AEREO` escrito a mano, o la vía vacía en Aéreos, salía como Marítimo, y guardar cualquier otro campo lo escribía así. Ahora usa `es_aereo`, como el resto de la app.
+- **Corregir un BL se lleva su expediente de Pagos (`renombrar_bl_pagos`):** antes los montos quedaban con el BL viejo, sin llegada ni días sin pagar, y aparecía otra fila vacía con el nuevo. No actúa si otro embarque (un parcial) sigue usando el BL viejo, ni si Pagos ya tiene el nuevo: ahí avisa. Entrega Provisional no se toca.
+- **ETA vacío:** el aviso de Tránsito decía «no se puede interpretar» y mandaba a Normalizar fechas, que salía en blanco. Vacío e ilegible son ahora dos avisos distintos, también en Salud de los datos.
+- **Fecha de salida futura:** la fila abierta y la ficha ya no dicen «En tránsito: -1 día».
+- **Pagos, «Datos por revisar» (solo administrador):** avisa de montos que no son números o llevan coma decimal, fechas ilegibles, mal formadas o futuras, un BL en más de una fila y filas cuyo BL ya no está en Tránsito ni en el Histórico. No cambia cómo se leen ni se suman: solo lo dice. Se calcula una vez por lectura.
+- **Código sin uso, borrado:** `ui_tablero.barras`, `html_lineas`, `html_tramos`, `html_cruce`, `_escala` y su CSS (pendiente de #81).
+- **Rendimiento, medido con los datos reales:** cada sección se arma en 15 a 160 ms, y con 12 veces más historial Pagos sube a unos 185 ms. No quedaba un cuello de botella en el código: lo que se nota al entrar es Google y Community Cloud (#48).
+- **Al publicar:** Reboot en Community Cloud. Sin él, todo funciona menos el traslado del BL en Pagos.
+- **Sin verificar:** Community Cloud y la escritura en el Sheet real.

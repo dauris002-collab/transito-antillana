@@ -25,9 +25,9 @@ from urllib.parse import quote
 
 import streamlit as st
 
-TINTA, GRIS, LINEA, PUNTEADO = "#0F1B2D", "#5B6675", "#E8EDF3", "#C7CDD6"
+TINTA, GRIS, LINEA = "#0F1B2D", "#5B6675", "#E8EDF3"
 AZUL, TURQUESA, AZUL_TEXTO, MARINO = "#1C69BE", "#0F7F91", "#1F5FA8", "#0C3F72"
-VERDE, ROJO, AMBAR, INDIGO, NARANJA = "#1F7A4D", "#B4233A", "#8A5A00", "#4C5AAF", "#C2560C"
+VERDE, ROJO, AMBAR, INDIGO = "#1F7A4D", "#B4233A", "#8A5A00", "#4C5AAF"
 BORDE_PUESTO = "#7FAEE0"   # borde de un filtro que está recortando la vista
 DEGRADADO = f"linear-gradient(90deg,{AZUL},{TURQUESA})"
 
@@ -437,15 +437,6 @@ button[kind="primary"]:hover, button[kind="primaryFormSubmit"]:hover {{ backgrou
 .tb-cv .p.on {{ width:1rem; height:1rem; background:var(--c); border:3px solid #fff; }}
 .tb-cv .e {{ position:absolute; left:-.6rem; right:-.6rem; top:12.65rem; text-align:center; font-size:.94rem; line-height:1.15; white-space:nowrap; font-weight:600; }}
 .tb-cv .e small {{ display:block; font-size:.875rem; font-weight:400; color:{GRIS}; min-height:1.1em; }}
-.tb-leyenda {{ display:flex; flex-wrap:wrap; justify-content:center; gap:.2rem 1.4rem; margin-top:.5rem; font-size:.94rem; color:{GRIS}; }}
-.tb-leyenda i {{ display:inline-block; width:1.15rem; height:0; border-top:3px solid var(--c); vertical-align:middle; margin-right:.5rem; }}
-.tb-leyenda i.pt {{ border-top-style:dashed; border-top-width:2px; }}
-.tb-cv.eje > span.y {{ left:0; right:0; bottom:auto; height:0; border-top:1px solid {LINEA}; }}
-.tb-cv.eje > span.y i {{ position:absolute; left:0; bottom:.15rem; font-style:normal; font-size:.875rem; color:{GRIS}; line-height:1; }}
-.tb-cv.eje svg {{ filter:none; }}
-.tb-cv .p.vs {{ width:.62rem; height:.62rem; border-width:2.2px; box-shadow:none; }} .tb-cv .p.vs.luz {{ opacity:.55; }}
-.tb-cv.eje > span.on {{ background:rgba(28,105,190,.07); border-radius:10px; }}
-.tb-cv.eje .e {{ font-weight:400; }} .tb-cv.eje .on .e {{ font-weight:700; }}
 [class*="st-key-tbcv_"] > [class*="st-key-tbtoque_"] {{ position:absolute; left:0; right:0; bottom:0; width:100% !important; height:var(--h, 15rem); z-index:3; }}
 [class*="st-key-tbtoque_"] .stButtonGroup, [class*="st-key-tbtoque_"] .stButtonGroup > div {{ height:100%; width:100%; gap:0 !important; display:flex;
     flex-wrap:nowrap !important; }}
@@ -454,30 +445,6 @@ button[kind="primary"]:hover, button[kind="primaryFormSubmit"]:hover {{ backgrou
 [class*="st-key-tbtoque_"] div[data-testid="stButtonGroup"] button:hover {{ background:rgba(28,105,190,.05) !important; }}
 [class*="st-key-tbtoque_"] button p {{ font-size:0 !important; }}
 @media (max-width:780px) {{ .tb-cv .im {{ visibility:hidden; }} }}
-/* ---------- Barras finas ---------- */
-[class*="st-key-tbba_"] {{ position:relative; gap:0 !important; }}
-[class*="st-key-tbba_"] [data-testid="stMarkdownContainer"] {{ margin:0 !important; }}
-.tb-ba {{ display:grid; grid-template-columns:minmax(0,11rem) minmax(0,1fr) 6.6rem; gap:0 .875rem; align-items:center; height:2.5rem; color:{TINTA}; font-size:1rem; }}
-.tb-ba > span:first-child {{ text-align:right; line-height:1.15; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }}
-.tb-ba .r {{ height:.62rem; border-radius:1rem; background:#EEF3F9; overflow:hidden; }}
-.tb-ba .r i {{ display:block; height:100%; border-radius:1rem; background:{DEGRADADO}; }}
-.tb-ba b {{ font-weight:600; font-variant-numeric:tabular-nums; }} .tb-ba small {{ font-size:.875rem; color:{GRIS}; }}
-.tb-ba.no {{ opacity:.4; }} .tb-ba.on > span:first-child {{ font-weight:600; }}
-.tb-bat {{ text-align:center; font-size:1.06rem; font-weight:600; color:{TINTA}; height:2.4rem; }}
-[class*="st-key-tbba_"] > [class*="st-key-tbtoque_"] {{ position:absolute; left:0; right:0; bottom:0; top:2.4rem; width:100% !important; z-index:3; }}
-[class*="st-key-tbba_"] > [class*="st-key-tbtoque_"] .stButtonGroup > div {{ flex-direction:column; }}
-@media (max-width:780px) {{ .tb-ba {{ grid-template-columns:minmax(0,7.4rem) minmax(0,1fr) 5.4rem; gap:0 .6rem; font-size:.94rem; }} }}
-/* ---------- Tramos del ciclo y cruce ---------- */
-.tb-tr {{ display:flex; align-items:flex-start; justify-content:center; max-width:52rem; margin:1.1rem auto .4rem; }}
-.tb-tr > .n {{ flex:none; width:5.6rem; text-align:center; font-size:.94rem; font-weight:600; color:{TINTA}; padding-top:3.4rem; }}
-.tb-tr > .n i {{ display:flex; width:2.9rem; height:2.9rem; margin:0 auto .45rem; border-radius:50%; border:1.5px solid #BFD3EA; box-sizing:border-box; align-items:center; justify-content:center; }}
-.tb-tr > .n i::before {{ content:""; width:1.35rem; height:1.35rem; background:{AZUL_TEXTO}; -webkit-mask:var(--ic) center/contain no-repeat; mask:var(--ic) center/contain no-repeat; }}
-.tb-tr > .t {{ flex:1 1 0; min-width:0; text-align:center; position:relative; height:6.4rem; margin:0 -1.2rem; }}
-.tb-tr > .t b {{ display:block; font-size:1.9rem; font-weight:600; line-height:1.1; font-variant-numeric:tabular-nums; }} .tb-tr > .t small {{ font-size:.94rem; color:{GRIS}; }}
-.tb-tr > .t svg {{ position:absolute; left:0; bottom:0; width:100%; height:1.5rem; overflow:visible; }}
-.tb-cz {{ overflow-x:auto; }} .tb-cz table {{ border-collapse:separate; border-spacing:3px; margin:0 auto; font-size:.94rem; }}
-.tb-cz th {{ font-weight:400; color:{GRIS}; padding:.35rem .5rem; border:0; text-align:center; font-size:.875rem; }} .tb-cz th[scope="row"] {{ text-align:right; color:{TINTA}; font-size:.94rem; white-space:nowrap; }}
-.tb-cz td {{ border:0; min-width:4.2rem; height:2.5rem; text-align:center; border-radius:6px; font-variant-numeric:tabular-nums; font-weight:600; }}
 @media (prefers-reduced-motion:reduce) {{ .tb-f > summary, .tb-ch, [class*="st-key-tbk_"] button {{ transition:none; }} }}
 @media print {{
   [class*="st-key-tbk_"] .stButton {{ display:block !important; }} [class*="st-key-tbk_"] button {{ -webkit-print-color-adjust:exact; print-color-adjust:exact; }}
@@ -701,85 +668,3 @@ def curva(clave: str, encabezado: str, html: str, opciones: list, rotulo, al_toc
         st.markdown(encabezado + html, unsafe_allow_html=True)
         return st.segmented_control("Elegir en la gráfica", opciones, key=f"tbtoque_{clave}", format_func=rotulo,
                                     label_visibility="collapsed", width="stretch", on_change=al_tocar, args=args)
-
-
-def _escala(tope: float) -> tuple:
-    """(máximo, paso) redondos para un eje de unas cuatro líneas."""
-    for paso in (1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000):
-        if tope <= paso * 4:
-            break
-    return max(paso * -(-tope // paso), paso * 2), paso
-
-
-def html_lineas(ejes: list, series: list, elegido=None, leyenda: list = ()) -> str:
-    """Varias líneas sobre el mismo eje. ejes: [(rótulo, sub)] por mes. series: [dict(valores, color,
-    punteada=False, relleno=False)], con None donde no hay dato: la línea une los meses que sí lo tienen.
-    leyenda: [(texto, color, punteada)]."""
-    n = len(ejes)
-    maximo, paso = _escala(max([1] + [v for s in series for v in s["valores"] if v is not None]))
-    x = lambda i: (i + .5) / n * 1000                              # noqa: E731
-    y = lambda v: _BASE - v / maximo * (_BASE - 24)                # noqa: E731
-    rejilla = "".join(f'<span class="y" style="top:{y(v) / 16:.2f}rem"><i>{v:g}</i></span>'
-                      for v in range(0, int(maximo) + 1, paso))
-    trazos, puntos = "", [""] * n
-    for s in series:
-        con_dato = [(x(i), y(v)) for i, v in enumerate(s["valores"]) if v is not None]
-        if not con_dato:
-            continue
-        linea = _suave(con_dato)
-        if s.get("relleno") and len(con_dato) > 1:
-            trazos += f'<path d="{linea}V{_BASE}H{con_dato[0][0]:.1f}Z" fill="{s["color"]}" fill-opacity=".13"/>'
-        trazos += (f'<path d="{linea}" fill="none" stroke="{s["color"]}" stroke-width="{2 if s.get("punteada") else 2.8}" '
-                   f'stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"'
-                   + (' stroke-dasharray="5 5" stroke-opacity=".8"' if s.get("punteada") else "") + "/>")
-        for i, v in enumerate(s["valores"]):
-            if v is not None and i >= s.get("puntos_desde", 0):
-                puntos[i] += (f'<span class="p vs{" luz" if s.get("punteada") else ""}" '
-                              f'style="top:{y(v) / 16:.2f}rem;--c:{s["color"]}"></span>')
-    columnas = "".join(
-        f'<span class="{"on" if i == elegido else ""}" style="left:{i * 100 / n:.3f}%;width:{100 / n:.3f}%">{puntos[i]}'
-        f'<span class="e{" im" if n > 13 and i % 2 else ""}">{escape(str(a))}<small>{escape(str(b))}</small></span></span>'
-        for i, (a, b) in enumerate(ejes))
-    pie = "".join(f'<span><i class="{"pt" if punteada else ""}" style="--c:{color}"></i>{escape(texto)}</span>'
-                  for texto, color, punteada in leyenda)
-    return ((f'<div class="tb-leyenda">{pie}</div>' if pie else "")
-            + f'<div class="tb-cv eje" style="--h:15.2rem">{rejilla}<svg aria-hidden="true" viewBox="0 0 1000 {_ALTO}" '
-              f'preserveAspectRatio="none">{trazos}</svg>{columnas}</div>')
-
-
-def barras(clave: str, encabezado: str, filas: list, elegido=None, al_tocar=None, args=()) -> None:
-    """Barras finas horizontales; tocar una llama a `al_tocar(*args)` con la opción nueva en
-    st.session_state[f"tbtoque_{clave}"]. filas: [(nombre, valor, texto del valor, texto chico)]."""
-    tope = max([f[1] for f in filas] + [0]) or 1
-    cuerpo = "".join(
-        f'<div class="tb-ba{"" if elegido is None else " on" if nombre == elegido else " no"}"><span>{escape(str(nombre))}</span>'
-        f'<span class="r"><i style="width:{max(2.5, valor / tope * 100):.1f}%"></i></span><span><b>{escape(texto)}</b> '
-        f'<small>{escape(chico)}</small></span></div>' for nombre, valor, texto, chico in filas)
-    with st.container(key=f"tbba_{clave}", gap=None):
-        st.markdown(f'<div class="tb-bat">{escape(encabezado)}</div>{cuerpo}', unsafe_allow_html=True)
-        nombres = [f[0] for f in filas]
-        st.session_state[f"tbtoque_{clave}"] = elegido if elegido in nombres else None   # sigue al filtro de arriba
-        st.segmented_control(encabezado, nombres, key=f"tbtoque_{clave}", label_visibility="collapsed", width="stretch",
-                             format_func=lambda n: f"{n}: {next(f[2] for f in filas if f[0] == n)}", on_change=al_tocar, args=args)
-
-
-def html_tramos(pasos: list, tramos: list) -> str:
-    """pasos: [(nombre, ícono)]; tramos: días entre cada dos pasos (uno menos que pasos)."""
-    curva_ = ('<svg viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><path d="M12 21C36 21 40 5 50 5S64 21 88 21" '
-              f'fill="none" stroke="{PUNTEADO}" stroke-width="2" stroke-dasharray="7 6" vector-effect="non-scaling-stroke"/></svg>')
-    html = ""
-    for i, (nombre, icono) in enumerate(pasos):
-        html += f"<div class=\"n\"><i style='--ic:{mascara(icono)}'></i>{escape(nombre)}</div>"
-        if i < len(tramos):
-            html += f'<div class="t"><b>{tramos[i]}</b><small>{"día" if str(tramos[i]) == "1" else "días"}</small>{curva_}</div>'
-    return f'<div class="tb-tr">{html}</div>'
-
-
-def html_cruce(filas: list, columnas: list, valores: list) -> str:
-    """Tabla de doble entrada; el azul de cada celda crece con su valor. Un cero queda vacío."""
-    tope = max([v for f in valores for v in f] + [1])
-    celda = lambda v: (f'<td style="background:rgba(28,105,190,{.08 + .82 * v / tope:.2f});color:{"#fff" if v / tope > .5 else TINTA}">{v}</td>'   # noqa: E731
-                       if v else '<td style="background:#F6F9FC"></td>')
-    return ('<div class="tb-cz"><table><thead><tr><th></th>' + "".join(f'<th scope="col">{escape(str(c))}</th>' for c in columnas)
-            + "</tr></thead><tbody>" + "".join(f'<tr><th scope="row">{escape(str(f))}</th>{"".join(celda(v) for v in vs)}</tr>'
-                                               for f, vs in zip(filas, valores)) + "</tbody></table></div>")

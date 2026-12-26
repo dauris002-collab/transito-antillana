@@ -35,7 +35,7 @@ from logica import (
     CATEGORIAS_CON_CLIENTE_STOCK, CATEGORIAS_CON_MODELO, CATEGORIAS_CON_OC_EE,
     EMPRESA_POR_CATEGORIA, EMPRESAS_POR_CATEGORIA_FILA,
     EST_SIN_FECHA, ETIQUETA_CORTA_ETAPA, _columna_fechas, _etiquetas_desambiguadas,
-    analizar_eta, canonizar_empresa, clave_bl, clave_fila, empresa_de_embarque, esc,
+    analizar_eta, canonizar_empresa, clave_bl, clave_fila, empresa_de_embarque, es_aereo, esc,
 )
 from ui_componentes import (
     VERSION_APP, _al_dia, _df_a_excel, _enriquecer_cacheado, paises_legibles, selector_horizontal,
@@ -174,6 +174,23 @@ def form_alta_manual(datos: dict):
 # ---------------------------------------------------------------------------
 # EDICIÓN
 # ---------------------------------------------------------------------------
+def _pagos_sigue_al_bl(datos: dict, viejo: str, nuevo: str) -> str:
+    """Al corregir un BL, su expediente de Pagos cambia con él. Antes se quedaba con el BL viejo: los montos perdían
+    la llegada y los días sin pagar, y la sincronización creaba otra fila vacía con el BL nuevo (v7.3).
+    Devuelve un aviso si no se pudo, o "". No toca nada si otro embarque (un parcial) sigue usando el BL viejo."""
+    clave = clave_bl(viejo)
+    if clave_bl(nuevo) == clave:
+        return ""
+    usos = sum(clave_bl(b) == clave for d in (datos["activos"], datos["historico"]) if not d.empty for b in d[COL_BL])
+    renombrar = getattr(_sio, "renombrar_bl_pagos", None)   # tras un push, Cloud puede tener la versión anterior de sheets_io
+    if usos > 1 or renombrar is None:
+        return ""
+    ok, mensaje = renombrar(viejo, nuevo)
+    if ok and mensaje:
+        registrar_log("BL corregido en Pagos", nuevo, "", mensaje)
+    return "" if ok else f"El BL cambió en Tránsito, pero no en Pagos: {mensaje}"
+
+
 def form_editar(datos: dict):
     _titulo("Editar Embarque")
     df = datos["activos"]
@@ -216,7 +233,10 @@ def form_editar(datos: dict):
     con_modelo = categoria in CATEGORIAS_CON_MODELO
     con_cliente = categoria in CATEGORIAS_CON_CLIENTE_STOCK
     opciones_empresa = EMPRESAS_POR_CATEGORIA_FILA.get(categoria)
-    via_actual = str(fila.get(COL_VIA, "") or "").strip() or VIA_MARITIMA
+    # Con el mismo criterio que el resto de la app. Comparar el texto exacto hacía que un «AEREO» escrito a mano, o una
+    # vía vacía en Aéreos, saliera como Marítimo, y guardar cualquier otro campo lo escribía así en el Sheet (v7.3).
+    via_cruda = str(fila.get(COL_VIA, "") or "").strip()
+    via_actual = VIA_AEREA if es_aereo(via_cruda) or (not via_cruda and categoria == "Aéreos") else VIA_MARITIMA
     # "Sin especificar" es la etiqueta que la app le pone a un país vacío, no un
     # dato: si se dejaba en el campo, guardar cualquier otro cambio escribía ese
     # texto en la celda del Sheet.
@@ -249,8 +269,7 @@ def form_editar(datos: dict):
         c4, c5 = st.columns(2)
         pais = c4.text_input("País de origen", value=pais_actual, key=k("pais"))
         via = c5.selectbox("Vía", [VIA_MARITIMA, VIA_AEREA],
-                           index=([VIA_MARITIMA, VIA_AEREA].index(via_actual)
-                                  if via_actual in (VIA_MARITIMA, VIA_AEREA) else 0), key=k("via"),
+                           index=[VIA_MARITIMA, VIA_AEREA].index(via_actual), key=k("via"),
                            help="Decide si el flujo dice 'Llegada a Puerto' o 'Llegada al Aeropuerto'.")
         eta = st.date_input("Llegada (ETA)", value=eta_actual, format="DD/MM/YYYY", key=k("eta"))
         if eta_actual is None:
@@ -337,6 +356,7 @@ def form_editar(datos: dict):
         if bl_nuevo.strip() != bl_original:
             detalles.append(f"BL {bl_original} → {bl_nuevo.strip()}")
         registrar_log("Edición", bl_nuevo.strip(), categoria, "; ".join(detalles) or "campos varios")
+        aviso_pago = _pagos_sigue_al_bl(datos, bl_original, bl_nuevo.strip())
         invalidar_caches()
         # Seguir en el MISMO embarque. El selector recuerda la opción por su texto
         # («BL · descripción · categoría»); si cambió la descripción o el BL, ese texto
@@ -345,6 +365,8 @@ def form_editar(datos: dict):
         st.session_state["editar_bl"] = bl_nuevo.strip()
         st.session_state["editar_fila"] = n_fila
         st.session_state.pop("sel_editar", None)
+        if aviso_pago:
+            avisar_tras_recarga(aviso_pago, "aviso")
         avisar_tras_recarga(f"Embarque {bl_nuevo.strip()} actualizado.")
         st.rerun()
     else:
@@ -1111,10 +1133,13 @@ def _herramienta_fechas(df: pd.DataFrame):
         "problema de raíz — y aquí importa el doble, porque en los embarques confirmados el ETA ES "
         "la fecha de llegada a puerto."
     )
-    pendientes = []
+    pendientes, sin_eta = [], []
     for _, r in df.iterrows():
         diag = analizar_eta(r[COL_ETA])
         if diag["tipo"] == "iso":
+            continue
+        if diag["tipo"] == "vacia":   # no hay nada que convertir: antes la herramienta salía en blanco, sin decir nada (v7.3)
+            sin_eta.append(f"{str(r[COL_BL]).strip() or '(sin BL)'} ({r['Categoria']} fila {int(r['FilaSheet'])})")
             continue
         pendientes.append({
             "categoria": r["Categoria"], "fila": int(r["FilaSheet"]),
@@ -1122,8 +1147,11 @@ def _herramienta_fechas(df: pd.DataFrame):
             "descripcion": str(r[COL_DESC])[:40], **diag,
         })
 
+    if sin_eta:
+        st.info(f"{len(sin_eta)} embarque(s) no tienen ETA; complétalo en «Editar» o en el Sheet: " + ", ".join(sin_eta))
     if not pendientes:
-        st.success("Todos los ETA ya están en formato AAAA-MM-DD. No hay nada que normalizar.")
+        st.success("Todos los ETA escritos ya están en formato AAAA-MM-DD. No hay nada que normalizar." if sin_eta else
+                   "Todos los ETA ya están en formato AAAA-MM-DD. No hay nada que normalizar.")
         return
 
     ambiguas = [p for p in pendientes if p["tipo"] == "ambigua"]
@@ -1204,12 +1232,15 @@ def _herramienta_salud(df: pd.DataFrame, historico: pd.DataFrame):
              "(sufijo -1, -2) para que nadie los confunda al editar.")
         )
 
-    sin_eta = df[df["EstadoTexto"] == EST_SIN_FECHA]
-    if not sin_eta.empty:
-        problemas.append((f"{len(sin_eta)} embarque(s) con ETA ilegible",
-                          ", ".join(f"{r[COL_BL]} ({r['Categoria']} fila {r['FilaSheet']})"
-                                    for _, r in sin_eta.head(10).iterrows()),
-                          "Quedan fuera de todos los conteos por fecha. Arriba tienes el normalizador."))
+    sin_fecha = df[df["EstadoTexto"] == EST_SIN_FECHA]
+    escrito = sin_fecha[COL_ETA].fillna("").astype(str).str.strip() != ""
+    for grupo, que, nota in ((sin_fecha[escrito], "con ETA ilegible", "Arriba tienes el normalizador."),
+                             (sin_fecha[~escrito], "sin ETA", "Complétalo en «Editar» o en el Sheet.")):
+        if not grupo.empty:
+            problemas.append((f"{len(grupo)} embarque(s) {que}",
+                              ", ".join(f"{r[COL_BL] or '(sin BL)'} ({r['Categoria']} fila {r['FilaSheet']})"
+                                        for _, r in grupo.head(10).iterrows()),
+                              f"Quedan fuera de todos los conteos por fecha. {nota}"))
 
     # Un embarque confirmado con ETA futuro es una contradicción: dice que llegó
     # en una fecha que aún no ocurre, y los días en puerto salen negativos.

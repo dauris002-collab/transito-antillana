@@ -1911,3 +1911,99 @@ def test_buscar_en_transito_sin_nada_recibido_este_mes(libros):
     at.text_input(key="busca_Todos").set_value("yale").run()
     sin_errores(at)
     assert any("Yale" in m.value for m in at.markdown)
+
+
+# ------------------------------------------------------------------ v7.3
+def _editar(at, bl, fila):
+    at.session_state["editar_bl"], at.session_state["editar_fila"] = bl, fila
+    return ir(at, "Editar")
+
+
+@pytest.mark.parametrize("bl,hoja,escrita,queda", [
+    ("GRL-2", "General", "AEREO", "Aéreo"), ("AIR-1", "Aéreos", "", "Aéreo"), ("GRL-1", "General", "MARITIMO", "Marítimo")])
+def test_editar_no_cambia_la_via_escrita_a_mano(libros, bl, hoja, escrita, queda):
+    """«AEREO» (así está en el Sheet real), o la vía vacía en Aéreos, salía como Marítimo y guardar otro campo lo escribía."""
+    h = libros.LIBRO.hoja(hoja)
+    f = fila_de(h, bl)
+    h._poner(f, h.columna("Via_Transporte"), escrita)
+    at = _editar(abrir_app("1111"), bl, f)
+    next(t for t in at.text_input if t.label == "Descripción").set_value("Otra descripción")
+    boton(at, "Guardar cambios").click().run()
+    sin_errores(at)
+    assert h.valor(f, "Descripcion") == "Otra descripción" and h.valor(f, "Via_Transporte") == queda
+
+
+def _corregir_bl(libros, viejo, nuevo, hoja="Montacargas"):
+    at = _editar(abrir_app("1111"), viejo, fila_de(libros.LIBRO.hoja(hoja), viejo))
+    next(t for t in at.text_input if t.label == "BL").set_value(nuevo)
+    boton(at, "Guardar cambios").click().run()
+    sin_errores(at)
+    ir(at, "Estatus de Pago")
+    return at
+
+
+def test_corregir_un_bl_se_lleva_su_expediente_de_pagos(libros):
+    """Los montos se quedaban con el BL viejo y aparecía otra fila, vacía, con el nuevo."""
+    p = libros.LIBRO.hoja("Pagos")
+    f = fila_de(p, "MON-PUERTO")
+    antes = dict(p.celdas)
+    _corregir_bl(libros, "MON-PUERTO", "MON-PUERTO-OK")
+    assert not filas_con(p, "MON-PUERTO") and filas_con(p, "MON-PUERTO-OK") == [f]
+    distintas = {c for (r, c) in antes if r == f and p.real(r, c) != antes[(r, c)]}
+    assert distintas <= {p.columna(n) for n in ("BL", "Fecha_Actualizacion", "Actualizado_Por", "Llegada", "Empresa")}
+
+
+def test_corregir_un_bl_no_pisa_otro_expediente(libros):
+    p = libros.LIBRO.hoja("Pagos")
+    p.append_rows([["", "MON-NUEVO"]])
+    f = fila_de(p, "MON-PUERTO")
+    _corregir_bl(libros, "MON-PUERTO", "MON-NUEVO")
+    assert filas_con(p, "MON-PUERTO") == [f] and len(filas_con(p, "MON-NUEVO")) == 1
+
+
+def test_corregir_un_parcial_no_mueve_el_expediente_que_comparten(libros):
+    h, p = libros.LIBRO.hoja("Montacargas"), libros.LIBRO.hoja("Pagos")
+    p.append_rows([["", "MON-DUP"]])
+    f = fila_de(p, "MON-DUP")
+    at = _editar(abrir_app("1111"), "MON-DUP", fila_de(h, "MON-DUP"))
+    next(t for t in at.text_input if t.label == "BL").set_value("MON-DUP-2")
+    boton(at, "Guardar cambios").click().run()
+    assert filas_con(p, "MON-DUP") == [f]
+
+
+def test_eta_vacio_no_manda_a_normalizar(libros):
+    """El aviso mandaba a Normalizar fechas, que con un ETA vacío salía en blanco."""
+    h = libros.LIBRO.hoja("Agrícola")
+    h._poner(2, h.columna("Llegada a Puerto (ETA)"), "")
+    at = abrir_app("1111")
+    assert any("no tienen ETA" in w.value for w in at.warning) and not any("Normalizar" in w.value for w in at.warning)
+    ir(at, "Herramientas")
+    sin_errores(at)
+    assert any("no tienen ETA" in i.value and "AGR-1" in i.value for i in at.info)
+    assert any("sin ETA" in e.label for e in at.expander) and not any("ilegible" in e.label for e in at.expander)
+
+
+def test_salida_futura_no_muestra_dias_negativos(libros):
+    h = libros.LIBRO.hoja("Montacargas")
+    h._poner(fila_de(h, "MON-TRANSITO"), h.columna("Fecha_Salida"), (HOY() + timedelta(days=3)).isoformat())
+    at = abrir_app("1111")
+    assert not any("-3 días" in m.value for m in at.markdown)
+
+
+def test_pagos_avisa_de_celdas_que_lee_mal_y_de_lo_que_quedo_suelto(libros):
+    p = libros.LIBRO.hoja("Pagos")
+    f = fila_de(p, "MON-PUERTO")
+    p._poner(f, p.columna("HIT"), "aws")
+    p._poner(f, p.columna("TRANSPORTE"), "55,00")
+    g = fila_de(p, "HIS-2")
+    p._poner(g, p.columna("Fecha_PagoRealizado"), "2026-11-2025")
+    p.append_rows([["", "HIS-5"], ["", "his-5"], ["", "BL-VIEJO"]])
+    at = ir(abrir_app("1111"), "Estatus de Pago")
+    sin_errores(at)
+    dicho = "\n".join(m.value for m in at.markdown)
+    for texto in ("«aws» en HIT no es un número", "«55,00» en TRANSPORTE se está leyendo como 55.00",
+                  "«2026-11-2025» en Fecha_PagoRealizado se está leyendo como 20 nov 2026", "HIS-5: está en las filas",
+                  "SIN-TRANSITO: tiene montos pendientes", "1 fila(s) sin montos cuyo BL ya no está"):
+        assert texto in dicho, texto
+    otro = ir(abrir_app("2222"), "Estatus de Pago")
+    assert not any("«aws»" in m.value for m in otro.markdown), "solo el administrador"

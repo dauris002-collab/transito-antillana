@@ -7,7 +7,7 @@ Repo PÚBLICO: aquí no van credenciales, PINs, correos de cuentas de servicio n
 
 ## Qué es
 
-App Streamlit (v7.2 [L]) sobre un Google Sheet vía gspread. Secciones: Tránsito (clave interna "Dashboard"; rótulo desde v5.57), Analítica (solo lectura), Histórico, Estatus de Pago y, solo para admin, Agregar, Editar, Carga masiva y Herramientas.
+App Streamlit (v7.3 [L]) sobre un Google Sheet vía gspread. Secciones: Tránsito (clave interna "Dashboard"; rótulo desde v5.57), Analítica (solo lectura), Histórico, Estatus de Pago y, solo para admin, Agregar, Editar, Carga masiva y Herramientas.
 Despliegue: Streamlit Community Cloud, gratis, rama `main` [D]. No hay README.
 - OJO (17 nov 2026): al subir a `main`, Community Cloud recarga los módulos cambiados en caliente y puede quedarse con la versión VIEJA de `sheets_io.py` en memoria. Si un módulo nuevo importa nombres nuevos de `sheets_io`, la app cae con ImportError hasta reiniciarla: después de un push así, Reboot desde share.streamlit.io (pasó con la v5.15, ~4 min caída).
 
@@ -35,7 +35,6 @@ Pestañas que usa la app [L]:
 - `Log AAAA` (v5.42): bitácora de años cerrados, movida desde `Log` con «Archivar años anteriores» (Herramientas). Se consulta en Herramientas → Bitácora → Año y sale en el respaldo.
 - `Recibido (Mes)` (histórico), `Entrega Provisional` (decisión #29; se crea sola, antes de Pagos, cuando un admin abre esa pestaña de Estatus de Pago), `Pagos` y `Log` (bitácora). Pagos y Log se crean solas si no existen.
 - Aéreo vs. marítimo es un dato de la FILA (`Via_Transporte`), no de la pestaña; vacío se trata como marítimo.
-- Existe una pestaña vacía "En Puerto" en el Sheet que el código no usa [D]. [?] ¿se borra?
 
 Columnas: la fuente de verdad son las constantes de `sheets_io.py` (`REQUIRED_COLUMNS`, `ALL_COLUMNS`, `OPCIONALES_CATEGORIA`, `COLUMNAS_RECIBIDO`, `COLUMNAS_PAGOS`, `COLUMNAS_LOG`, `CONCEPTOS_PAGO`, `MONEDA_CONCEPTO`). Los encabezados se comparan sin distinguir acentos, mayúsculas, espacios, guion bajo ni barra.
 - Obligatorias en cada categoría: `BL`, `Descripcion`, `Cantidad`, `Pais_Origen`, `Llegada a Puerto (ETA)`.
@@ -71,7 +70,7 @@ El código de la vista (`declaraciones.py` y la lectura en `sheets_io.py`) se bo
 - Escrituras (v5.63, DECISIONS #69): un borrado o un alta NO se repite a ciegas ante 500/502/503 o corte de red, porque Google puede haberlo aplicado; antes de repetir se mira la hoja (`_borrar_fila_bl`, `_agregar_filas`). Un candado por servidor (`_escritura`) evita que dos guardados se crucen y `_sin_repetir` ignora el doble clic. Tope de espera por llamada: `ESPERA_GOOGLE` (10 s para conectar, 30 s para responder).
 - Tras guardar solo se releen las pestañas escritas; el resto sale de la última lectura (hasta 90 s de edad). `↻ Actualizar` relee el libro entero. Taller, Entrega Provisional y Órdenes no se releen al guardar en el libro principal: se renuevan con el calentador o con `↻ Actualizar`.
 - La línea de `Log` se escribe en un hilo aparte; si falla, el aviso al admin sale en su siguiente clic.
-- Escritura: por número de fila del Sheet, verificado contra el BL (`_localizar_fila`), y SOLO las celdas que cambian (`_peticiones_celdas`, v5.11): nunca se reescribe la fila entera. Si el BL está repetido y la pantalla quedó desactualizada, se niega a escribir. Después de escribir se invalidan las cachés. Encabezados: caché de 120 s.
+- Escritura: por número de fila del Sheet, verificado contra el BL (`_localizar_fila`), y SOLO las celdas que cambian (`_peticiones_celdas`, v5.11): nunca se reescribe la fila entera. Si el BL está repetido y la pantalla quedó desactualizada, se niega a escribir. Corregir un BL desde «Editar» cambia también el de su fila de Pagos (`renombrar_bl_pagos`, v7.3); si se corrige directo en el Sheet, no. Después de escribir se invalidan las cachés. Encabezados: caché de 120 s.
 - Estado en memoria del servidor (`st.cache_resource`): cliente gspread, índice de hojas y sesiones activas. Se pierde al reiniciar o redesplegar.
 - [?] Cuotas de la API de Sheets: no están en el código. Verificar los valores vigentes en la documentación de Google.
 
@@ -109,7 +108,7 @@ Todo corre sin red y sin credenciales, contra un Google Sheet falso en memoria (
 
 Verificado en la cuenta dueña del Sheet el 6 dic 2026 (solo lectura): «Mis activadores» mostraba **0** y el único proyecto era «Limpieza tránsito» (2 oct 2026, ligado al Sheet principal; menú manual, sin activadores; sus copias RESPALDO solo se hacen al ejecutarlo). **No había respaldo automático instalado.**
 
-- `apps_script/respaldo.gs` (DECISIONS #49): copia diaria del Sheet a la carpeta «Respaldos Tránsito Antillana» de Drive, conserva 14, correo si falla. **INSTALADO el 6 dic 2026 (22:17 RD)** como archivo `respaldo.gs` del proyecto «Limpieza tránsito» y verificado: primera ejecución real OK (copia en la carpeta de Drive) y «Mis activadores» muestra 1 activador por tiempo para `resp_ahora`. Estar en el repo NO garantiza que siga corriendo: revisar con `resp_estado()` (último respaldo bueno, activador, copias). [?] Aún no se ha visto una corrida automática de madrugada ni el correo de fallo.
+- `apps_script/respaldo.gs` (DECISIONS #49): copia diaria del Sheet a la carpeta «Respaldos Tránsito Antillana» de Drive, conserva 14, correo si falla. **INSTALADO el 6 dic 2026 (22:17 RD)** como archivo `respaldo.gs` del proyecto «Limpieza tránsito» y verificado: primera ejecución real OK (copia en la carpeta de Drive) y «Mis activadores» muestra 1 activador por tiempo para `resp_ahora`. Estar en el repo NO garantiza que siga corriendo: revisar con `resp_estado()` (último respaldo bueno, activador, copias). El 26 dic 2026 se vieron en Drive las copias automáticas de 14 madrugadas seguidas (12 al 25 dic, 1:01 a. m.). [?] Falta ver el correo de fallo. Solo cubre el Sheet principal: Órdenes de compra y Repuesto y Taller no tienen copia automática.
 - `apps_script/ordenes_onedit.gs`: CONTEXT dice que su activador «Al editar» está instalado, pero el 6 dic 2026 ese script no aparecía ni como proyecto ni como activador en la cuenta dueña. [?] Confirmar dónde está instalado, o si falta.
 
 ## Riesgos conocidos (no son bugs) [D]
@@ -121,4 +120,3 @@ Google Sheets como base de datos (sin escrituras concurrentes reales); Community
 1. Fila 1 real de cada pestaña del Sheet.
 2. Qué Apps Script está instalado y con qué frecuencia respalda.
 3. Cuotas vigentes de la API de Sheets.
-4. Pestaña "En Puerto": ¿se borra?

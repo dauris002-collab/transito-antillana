@@ -42,7 +42,7 @@ from logica import (
 # ---------------------------------------------------------------------------
 # CONFIGURACIÓN GENERAL
 # ---------------------------------------------------------------------------
-VERSION_APP = "7.2"
+VERSION_APP = "7.3"
 
 
 VISTA_EN_PROCESO_PUERTO = "Puerto/Aeropuerto · Estatus"
@@ -333,7 +333,7 @@ def _html_ficha(fila, extras: list) -> str:
         campos.append(("Cliente", fila[COL_CLIENTE_STOCK]))
     if fila.get("F_Salida"):
         campos.append(("Fecha de salida", formato_eta(fila["F_Salida"])))
-    if es_numero(fila.get("DiasTransito")):
+    if es_numero(fila.get("DiasTransito")) and fila["DiasTransito"] >= 0:   # negativo: salida aún futura o mal escrita
         campos.append(("En tránsito", texto_dias(fila["DiasTransito"])))
     campos.append(("¿Llegó?", str(fila.get(COL_LLEGO, "") or "").strip() or "Sin revisar"))
     if str(fila.get("Alerta", "") or "").strip():
@@ -385,7 +385,7 @@ def _html_fila_transito(fila, extras: list, abierta: bool = False) -> str:
         ("OC", _dato(fila, COL_OC)), ("EE", _dato(fila, COL_EE)),
         ("Modelo", modelo, True), ("Cliente", cliente), ("Cantidad", cantidad, True),
         ("Fecha de salida", formato_eta(fila["F_Salida"]) if fila.get("F_Salida") else ""),
-        ("En tránsito", texto_dias(dias_transito) if es_numero(dias_transito) else ""),
+        ("En tránsito", texto_dias(dias_transito) if es_numero(dias_transito) and dias_transito >= 0 else ""),
     ])
     aviso = str(fila.get("Alerta", "") or "").strip()
     return tb.html_fila("tb-gT", celdas, movil,
@@ -1119,11 +1119,15 @@ def _render_categoria(df: pd.DataFrame, rol: str, tab_key: str, recibidas: pd.Da
 
         if es_admin:
             _franja_llegadas(df, tab_key)
-            if conteo_estado.get(EST_SIN_FECHA):
-                st.warning(
-                    f"{conteo_estado[EST_SIN_FECHA]} embarque(s) tienen un ETA que la app no puede interpretar y quedan fuera de "
-                    "los conteos por fecha. Revísalos en Herramientas → Normalizar fechas."
-                )
+            # Vacío e ilegible se arreglan en sitios distintos: Normalizar fechas no puede hacer nada con un ETA vacío (v7.3).
+            escritos = df.loc[df["EstadoTexto"] == EST_SIN_FECHA, COL_ETA].fillna("").astype(str).str.strip() != ""
+            ilegibles, vacios = int(escritos.sum()), int((~escritos).sum())
+            if ilegibles:
+                st.warning(f"{ilegibles} embarque(s) tienen un ETA que la app no puede interpretar y quedan fuera de "
+                           "los conteos por fecha. Revísalos en Herramientas → Normalizar fechas.")
+            if vacios:
+                st.warning(f"{vacios} embarque(s) no tienen ETA y quedan fuera de los conteos por fecha. "
+                           "Complétalo en «Editar» o en el Sheet.")
 
     # -------------------- LO QUE VIENE --------------------
     filtrado = ordenar_vista(del_estado(df), "ETA más próximo")

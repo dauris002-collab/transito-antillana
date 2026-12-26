@@ -2954,6 +2954,30 @@ def guardar_pago(bl: str, conceptos: dict, estado: str = None, empresa: str = No
 
 
 @_con_manejo_apierror
+@_sin_repetir
+@_escritura
+def renombrar_bl_pagos(viejo: str, nuevo: str):
+    """Cambia el BL de un expediente de Pagos cuando se corrige en Tránsito (v7.3). Solo escribe el BL y los dos sellos,
+    y solo si el BL viejo está en UNA fila y el nuevo en ninguna. (True, "") = Pagos no tenía ese BL."""
+    ws = get_worksheet(PAGOS_SHEET)
+    if ws is None:
+        return True, ""
+    ocupada, varias = _buscar_fila_pago(ws, nuevo)
+    fila, ambiguo = _buscar_fila_pago(ws, viejo)
+    if ambiguo:
+        return False, f"hay más de una fila con el BL '{viejo}' en '{PAGOS_SHEET}'. Corrígelo a mano en el Sheet."
+    if fila is None:
+        return True, ""
+    if ocupada or varias:
+        return False, (f"'{PAGOS_SHEET}' ya tiene un expediente con el BL '{nuevo}'. Revisa las dos filas en el Sheet "
+                       "y deja una sola.")
+    headers = _asegurar_columnas(ws, [COL_ACTUALIZACION, COL_ACTUALIZADO_POR])
+    cambios = {COL_BL: str(nuevo).strip(), COL_ACTUALIZACION: marca_ahora(), COL_ACTUALIZADO_POR: usuario_actual()}
+    _con_reintento(lambda: ws.batch_update(_peticiones_celdas(fila, headers, cambios), value_input_option="RAW"))
+    return True, f"{str(viejo).strip()} → {str(nuevo).strip()}"
+
+
+@_con_manejo_apierror
 @_escritura
 def igualar_llegadas_pagos(cambios: list):
     """Escribe en la columna Llegada de Pagos las fechas de Tránsito que

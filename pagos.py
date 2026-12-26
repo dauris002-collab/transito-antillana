@@ -19,6 +19,7 @@ Usa Streamlit e importa de sheets_io.py, logica.py y ui_componentes.py.
 from __future__ import annotations
 
 import hashlib
+import re
 import time
 from datetime import timedelta
 
@@ -727,9 +728,48 @@ def mostrar_dashboard_pagos(enriquecido: pd.DataFrame, es_admin: bool = False):
         _plan_captura(enriquecido)
 
 
-def _por_revisar(enriquecido: pd.DataFrame) -> list:
-    """Lo que hay que corregir en la pestaña Pagos. Solo para el administrador: el viewer no puede actuar sobre ello."""
-    avisos = []
+def _celdas_por_revisar(r: dict) -> list:
+    """Montos y fechas de un expediente que la app no puede leer, o lee distinto de lo que parece (v7.3). Entrega
+    Provisional y Taller ya lo avisaban; aquí un monto escrito como texto dejaba de sumar en silencio."""
+    bl, avisos = str(r.get(COL_BL, "")).strip(), []
+    for concepto in CONCEPTOS_PAGO:
+        texto = str(r.get(concepto, "") or "").strip()
+        valor = a_numero(texto)
+        if texto and valor is None:
+            avisos.append(f"{bl}: «{texto}» en {concepto} no es un número y no se suma.")
+        elif re.fullmatch(r"\d+,\d{1,2}", texto):
+            avisos.append(f"{bl}: «{texto}» en {concepto} se está leyendo como {valor:,.2f}. Si son miles, corrígelo.")
+    for columna, efecto in ((COL_FECHA_PAGO_REAL, " y el expediente sigue Pendiente"), (COL_FECHA_SIN_MORA, "")):
+        texto = str(r.get(columna, "") or "").strip()
+        fecha = parsear_fecha(texto)
+        if texto and fecha is None:
+            avisos.append(f"{bl}: «{texto}» en {columna} no es una fecha{efecto}.")
+        elif re.match(r"\d{4}-\d{2}-\d{3}", texto):
+            avisos.append(f"{bl}: «{texto}» en {columna} se está leyendo como {formato_eta(fecha)}. Corrige la celda.")
+        elif fecha and columna == COL_FECHA_PAGO_REAL and fecha > hoy_rd():
+            avisos.append(f"{bl}: la fecha de pago ({formato_eta(fecha)}) es futura.")
+    return avisos
+
+
+def _por_revisar(enriquecido: pd.DataFrame, bls_transito: set = frozenset()) -> list:
+    """Lo que hay que corregir en la pestaña Pagos. Solo para el administrador: el viewer no puede actuar sobre ello.
+    `bls_transito`: llaves de todo lo activo y lo archivado; vacío = no se busca lo que quedó suelto."""
+    avisos, filas_de, sueltas = [], {}, []
+    for r in enriquecido.to_dict("records"):
+        avisos += _celdas_por_revisar(r)
+        clave, bl = clave_bl(r.get(COL_BL, "")), str(r.get(COL_BL, "")).strip()
+        filas_de.setdefault(clave, (bl, []))[1].append(str(r.get("FilaSheet", "?")))
+        if bls_transito and clave not in bls_transito and r["EstadoEfectivo"] != ESTADO_PAGO_PAGADO:
+            if r["TieneMontos"]:
+                avisos.append(f"{bl}: tiene montos pendientes, pero ese BL ya no está en Tránsito ni en el Histórico. "
+                              "Si el BL se corrigió allá, corrígelo también aquí.")
+            else:
+                sueltas.append(f"{bl} (fila {r.get('FilaSheet', '?')})")
+    avisos += [f"{bl}: está en las filas {', '.join(filas)}. La app no puede registrar nada en ese BL hasta que quede "
+               "en una sola." for bl, filas in filas_de.values() if len(filas) > 1]
+    if sueltas:
+        avisos.append(f"{len(sueltas)} fila(s) sin montos cuyo BL ya no está en Tránsito ni en el Histórico: "
+                      + ", ".join(sueltas) + ".")
     cerrables = enriquecido[enriquecido["TodoCotejado"].astype(bool) & (enriquecido["EstadoEfectivo"] != ESTADO_PAGO_PAGADO)]
     for bl in cerrables[COL_BL]:
         avisos.append(f"{bl}: todos sus conceptos están cotejados pero no tiene fecha de pago. Sigue Pendiente y ya no "
@@ -741,6 +781,13 @@ def _por_revisar(enriquecido: pd.DataFrame) -> list:
         if empresa not in EMPRESAS_PAGO:
             avisos.append(f"{bl}: la empresa «{empresa}» no se reconoce; solo se ve con «Todas».")
     return avisos
+
+
+@st.cache_data(max_entries=4, show_spinner=False)
+def _por_revisar_leido(llave: str, hoy, _enriquecido: pd.DataFrame, _activos: pd.DataFrame, _historico: pd.DataFrame) -> list:
+    """_por_revisar una vez por lectura (`llave` la identifica) y no en cada clic: recorre celda por celda todo Pagos."""
+    bls = {clave_bl(b) for d in (_activos, _historico) if not d.empty for b in d[COL_BL]} - {""}
+    return _por_revisar(_enriquecido, bls)
 
 
 # ---------------------------------------------------------------------------
@@ -1135,7 +1182,7 @@ def _panel_embarques(datos: dict, es_admin: bool):
                     st.download_button("Descargar CSV", lambda: sin_emp.to_csv(index=False).encode("utf-8-sig"), on_click="ignore",
                                        file_name="pagos_sin_empresa.csv", mime="text/csv", key="dl_pagos_sin_empresa")
     if not enriquecido.empty:
-        tb.datos_por_revisar("pagos_datos", _por_revisar(enriquecido))
+        tb.datos_por_revisar("pagos_datos", _por_revisar_leido(datos["hora"].isoformat(), hoy_rd(), enriquecido, activos, historico))
 
 
 @st.fragment

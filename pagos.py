@@ -498,7 +498,7 @@ def _cerrar_expedientes(llave: str, enriquecido: pd.DataFrame, activos: pd.DataF
     pagados = sum(m == CIERRE_PAGADO for _, m in listos)
     partes = [t for n, t in ((pagados, f"{pagados} pagados hace {DIAS_CIERRE_PAGADO} días o más"),
                              (len(listos) - pagados, f"{len(listos) - pagados} recibidos hace {DIAS_CIERRE_SIN_CARGOS} días o más, sin cargos")) if n]
-    with st.container(key="tbpie_cierre", border=True):
+    with st.container(key="cierre_pagos", border=True):
         with st.container(horizontal=True, horizontal_alignment="center", vertical_alignment="center"):
             st.markdown(f"**{len(listos)} {'expediente listo' if len(listos) == 1 else 'expedientes listos'} para cerrar:** "
                         + " y ".join(partes) + ".", width="content")
@@ -510,8 +510,8 @@ def _cerrar_expedientes(llave: str, enriquecido: pd.DataFrame, activos: pd.DataF
             "BL": filas[COL_BL].tolist(), "Empresa": filas["EmpresaEfectiva"].tolist(), "Descripción": filas[COL_DESC].tolist(),
             "Pagado el": [formato_eta(f) if f is not None and not pd.isna(f) else "" for f in filas["FechaPagoRealParsed"]],
             "Motivo": [m for _, m in listos]}), hide_index=True, width="stretch", height=280)
-        st.caption("Pasan a la pestaña «Pagos cerrados» del Sheet. La app los sigue leyendo y se pueden reabrir.")
-        with st.container(horizontal=True, horizontal_alignment="center"):
+        with st.container(horizontal_alignment="center"):
+            st.caption("Pasan a la pestaña «Pagos cerrados» del Sheet. La app los sigue leyendo y se pueden reabrir.", width="content")
             confirmar = st.button(f"Pasar {len(listos)} a «Pagos cerrados»", type="primary", key="btn_cerrar_pagos")
     if confirmar:
         elegidos = [(int(r["FilaSheet"]), _sio.huella_pago(r), m) for r, (_, m) in zip(filas.to_dict("records"), listos)]

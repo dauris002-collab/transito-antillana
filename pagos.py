@@ -26,6 +26,7 @@ from datetime import timedelta
 import pandas as pd
 import streamlit as st
 
+import sheets_io as _sio
 from sheets_io import (
     CATEGORIAS, COL_ACTUALIZACION, COL_BL, COL_CANT,
     COL_DESC, COL_EMPRESA, COL_ESTADO_PAGO, COL_ETA, COL_FECHA_LLEGADA_PUERTO,
@@ -41,8 +42,9 @@ from sheets_io import (
     igualar_llegadas_pagos, registrar_pago_realizado, registrar_sin_mora, sincronizar_pagos_con_transito,
     token_lectura,
 )
-from logica import (clave_bl, clave_fila, enriquecer_pagos, esc, llegadas_desfasadas,
-                    pagos_sin_empresa, resumen_pagos, texto_dias, totales_conceptos)
+from logica import (CERRADO, CIERRE_PAGADO, DIAS_CIERRE_PAGADO, DIAS_CIERRE_SIN_CARGOS,
+                    clave_bl, clave_fila, enriquecer_pagos, esc, listos_para_cerrar, llegadas_desfasadas,
+                    pagos_abiertos, pagos_sin_empresa, resumen_pagos, texto_dias, totales_conceptos)
 from ui_componentes import lectura_vigente, rerun_fragmento
 from ui_encabezado import (avisar_tras_recarga, encabezado_html, recordar_filtro, restaurar_filtro,
                            selectbox_sincronizado)
@@ -419,10 +421,13 @@ def _tabla_antiguedad_pendientes(con_montos: pd.DataFrame, enriquecido: pd.DataF
         else:
             for i, r in enumerate(filas[:n]):
                 bl = str(r.get(COL_BL, "") or "").strip()
-                clave = clave_fila("pago", bl or "sin_bl", r.get("FilaSheet", i))
+                cerrado = bool(r.get(CERRADO))      # su número de fila es de otra pestaña: la clave lo dice
+                clave = clave_fila("cerrado" if cerrado else "pago", bl or "sin_bl", r.get("FilaSheet", i))
                 with tb.fila_con_acciones(clave, _html_expediente(r, filtro), horizontal=False):
-                    if bl:
-                        _acciones_expediente(enriquecido, bl, clave)
+                    if bl and cerrado:
+                        _accion_reabrir(r, clave)
+                    elif bl:
+                        _acciones_expediente(pagos_abiertos(enriquecido), bl, clave)
                     else:
                         st.caption("Sin BL: no se puede gestionar desde aquí.")
 
@@ -443,6 +448,82 @@ def _acciones_expediente(enriquecido: pd.DataFrame, bl: str, clave: str):
     if actual:
         with st.container(key=f"tbform_{clave}", border=True):
             formularios[actual][1](enriquecido, bl)
+
+
+def _accion_reabrir(r: dict, clave: str):
+    """Lo único que se puede hacer con un expediente cerrado: devolverlo a Pagos (v7.4)."""
+    with st.container(horizontal=True, horizontal_alignment="center"):
+        st.button("Reabrir expediente", key=f"pago_ab_reab_{clave}", on_click=_alternar_accion, args=(clave, "reab"))
+    if st.session_state.get("pago_accion") == (clave, "reab"):
+        with st.container(key=f"tbform_{clave}", border=True):
+            _form_reabrir(r, clave)
+
+
+def _form_reabrir(r: dict, clave: str):
+    bl, pago = str(r.get(COL_BL, "")).strip(), str(r.get(COL_FECHA_PAGO_REAL, "") or "").strip()
+    st.markdown(tb.titulo(f"Reabrir {esc(bl)}"), unsafe_allow_html=True)
+    quitar = False
+    if r.get("EstadoEfectivo") == ESTADO_PAGO_PAGADO:
+        quitar = st.checkbox(f"Quitar la fecha de pago ({formato_eta(pago)}) para que vuelva a Pendiente" if pago else
+                             "Quitar «Pagado» para que vuelva a Pendiente", value=True, key=f"reab_quitar_{clave}")
+        if not quitar:
+            st.caption("Vuelve a Pagos como Pagado y saldrá otra vez entre los listos para cerrar.")
+    else:
+        st.caption("Vuelve a Pagos con lo que tenía. Escríbele sus montos: sin ellos saldrá otra vez entre los listos para cerrar.")
+    if st.button("Devolver a Pagos", type="primary", key=f"reab_ok_{clave}"):
+        ok, mensaje = _sio.reabrir_pago(bl, fila_sugerida=r.get("FilaSheet"), quitar_pago=quitar)
+        if ok:
+            registrar_log("Expediente reabierto", bl, "", f"se quitó la fecha de pago {pago}" if quitar and pago else "")
+            st.session_state["pago_accion"] = None
+            invalidar_caches()
+            avisar_tras_recarga(f"El BL {bl} volvió a Pagos" + (" como Pendiente." if quitar else "."))
+            st.rerun()
+        else:
+            st.error(mensaje)
+
+
+@st.cache_data(max_entries=4, show_spinner=False)
+def _listos_leido(llave: str, hoy, _enriquecido: pd.DataFrame, _activos: pd.DataFrame, _historico: pd.DataFrame) -> list:
+    """listos_para_cerrar una vez por lectura (`llave` la identifica) y no en cada clic."""
+    return listos_para_cerrar(_enriquecido, _activos, _historico, hoy)
+
+
+def _cerrar_expedientes(llave: str, enriquecido: pd.DataFrame, activos: pd.DataFrame, historico: pd.DataFrame):
+    """Franja «N expedientes listos para cerrar» (v7.4). Mueve filas solo cuando el administrador lo confirma."""
+    if not hasattr(_sio, "cerrar_pagos"):      # tras un push, Cloud puede tener la versión anterior de sheets_io
+        return
+    listos = _listos_leido(llave, hoy_rd(), enriquecido, activos, historico)
+    if not listos:
+        return
+    pagados = sum(m == CIERRE_PAGADO for _, m in listos)
+    partes = [t for n, t in ((pagados, f"{pagados} pagados hace {DIAS_CIERRE_PAGADO} días o más"),
+                             (len(listos) - pagados, f"{len(listos) - pagados} recibidos hace {DIAS_CIERRE_SIN_CARGOS} días o más, sin cargos")) if n]
+    with st.container(key="tbpie_cierre", border=True):
+        with st.container(horizontal=True, horizontal_alignment="center", vertical_alignment="center"):
+            st.markdown(f"**{len(listos)} {'expediente listo' if len(listos) == 1 else 'expedientes listos'} para cerrar:** "
+                        + " y ".join(partes) + ".", width="content")
+            abierto = st.toggle("Revisar", key="cierre_abierto")
+        if not abierto:
+            return
+        filas = enriquecido.iloc[[i for i, _ in listos]]
+        st.dataframe(pd.DataFrame({
+            "BL": filas[COL_BL].tolist(), "Empresa": filas["EmpresaEfectiva"].tolist(), "Descripción": filas[COL_DESC].tolist(),
+            "Pagado el": [formato_eta(f) if f is not None and not pd.isna(f) else "" for f in filas["FechaPagoRealParsed"]],
+            "Motivo": [m for _, m in listos]}), hide_index=True, width="stretch", height=280)
+        st.caption("Pasan a la pestaña «Pagos cerrados» del Sheet. La app los sigue leyendo y se pueden reabrir.")
+        with st.container(horizontal=True, horizontal_alignment="center"):
+            confirmar = st.button(f"Pasar {len(listos)} a «Pagos cerrados»", type="primary", key="btn_cerrar_pagos")
+    if confirmar:
+        elegidos = [(int(r["FilaSheet"]), _sio.huella_pago(r), m) for r, (_, m) in zip(filas.to_dict("records"), listos)]
+        ok, mensaje = _sio.cerrar_pagos(elegidos)
+        if ok:
+            bls = ", ".join(str(b).strip() for b in filas[COL_BL])
+            registrar_log("Expedientes cerrados", "", "", f"{mensaje} Elegidos: {bls}")
+            invalidar_caches()
+            avisar_tras_recarga(mensaje)
+            st.rerun()
+        else:
+            st.error(mensaje)
 
 
 def _alternar_accion(clave: str, tipo: str):
@@ -725,7 +806,7 @@ def mostrar_dashboard_pagos(enriquecido: pd.DataFrame, es_admin: bool = False):
         return
     _tabla_antiguedad_pendientes(con_montos, enriquecido, filtro, (empresa_sel, mes_sel, filtro), es_admin)
     if es_admin:
-        _plan_captura(enriquecido)
+        _plan_captura(pagos_abiertos(enriquecido))
 
 
 def _celdas_por_revisar(r: dict) -> list:
@@ -756,17 +837,25 @@ def _por_revisar(enriquecido: pd.DataFrame, bls_transito: set = frozenset()) -> 
     `bls_transito`: llaves de todo lo activo y lo archivado; vacío = no se busca lo que quedó suelto."""
     avisos, filas_de, sueltas = [], {}, []
     for r in enriquecido.to_dict("records"):
-        avisos += _celdas_por_revisar(r)
+        cerrado = bool(r.get(CERRADO))
+        avisos += [f"{a} (en «Pagos cerrados»)" if cerrado else a for a in _celdas_por_revisar(r)]
         clave, bl = clave_bl(r.get(COL_BL, "")), str(r.get(COL_BL, "")).strip()
-        filas_de.setdefault(clave, (bl, []))[1].append(str(r.get("FilaSheet", "?")))
+        filas_de.setdefault(clave, (bl, []))[1].append((cerrado, r.get("FilaSheet", "?")))
+        if cerrado:
+            continue
         if bls_transito and clave not in bls_transito and r["EstadoEfectivo"] != ESTADO_PAGO_PAGADO:
             if r["TieneMontos"]:
                 avisos.append(f"{bl}: tiene montos pendientes, pero ese BL ya no está en Tránsito ni en el Histórico. "
                               "Si el BL se corrigió allá, corrígelo también aquí.")
             else:
                 sueltas.append(f"{bl} (fila {r.get('FilaSheet', '?')})")
-    avisos += [f"{bl}: está en las filas {', '.join(filas)}. La app no puede registrar nada en ese BL hasta que quede "
-               "en una sola." for bl, filas in filas_de.values() if len(filas) > 1]
+    for bl, filas in filas_de.values():
+        vivas = [str(n) for cerrado, n in filas if not cerrado]
+        if len(vivas) > 1:
+            avisos.append(f"{bl}: está en las filas {', '.join(vivas)}. La app no puede registrar nada en ese BL hasta "
+                          "que quede en una sola.")
+        elif vivas and len(filas) > 1:
+            avisos.append(f"{bl}: está en Pagos (fila {vivas[0]}) y también en «Pagos cerrados». Deja uno solo.")
     if sueltas:
         avisos.append(f"{len(sueltas)} fila(s) sin montos cuyo BL ya no está en Tránsito ni en el Histórico: "
                       + ", ".join(sueltas) + ".")
@@ -827,6 +916,10 @@ def form_registrar_conceptos(enriquecido: pd.DataFrame, activos: pd.DataFrame, h
         coincidencias = enriquecido[enriquecido[COL_BL].map(clave_bl) == clave_bl(bl)]
         if not coincidencias.empty:
             fila_existente = coincidencias.iloc[0]
+            if fila_existente.get(CERRADO):
+                st.info("Este expediente está en «Pagos cerrados». Reábrelo para registrarle cargos.")
+                _form_reabrir(fila_existente.to_dict(), clave_fila("reab_lista", bl, fila_existente.get("FilaSheet")))
+                return
     if fila_existente is None:
         st.caption("Expediente nuevo en Pagos — todavía sin conceptos registrados.")
     else:
@@ -1138,7 +1231,7 @@ def _panel_embarques(datos: dict, es_admin: bool):
     # conjunto de diferencias se intenta UNA vez por sesión: si la lectura
     # posterior no las refleja (formato de celda raro), no entra en bucle.
     if escribe:
-        cambios = llegadas_desfasadas(df_pagos, activos, historico)
+        cambios = llegadas_desfasadas(pagos_abiertos(df_pagos), activos, historico)
         firma = tuple(sorted((bl, f.isoformat()) for bl, f in cambios))
         if cambios and st.session_state.get("pagos_llegada_intentada") != firma:
             st.session_state["pagos_llegada_intentada"] = firma
@@ -1156,20 +1249,25 @@ def _panel_embarques(datos: dict, es_admin: bool):
     if not es_admin:
         return
 
-    # Los registros por lista, al pie: los tres más usados también están dentro de cada fila.
+    if escribe:
+        _cerrar_expedientes(datos["hora"].isoformat(), enriquecido, activos, historico)
+
+    # Los registros por lista, al pie: los tres más usados también están dentro de cada fila. Un expediente cerrado se
+    # reabre antes de cambiarlo, así que no sale en esas listas.
+    abiertos = pagos_abiertos(enriquecido)
     with st.container(key="tbmas_pagos"):
         with st.expander("Registrar y corregir expedientes"):
             with st.expander("Registrar / editar conceptos de un expediente"):
                 form_registrar_conceptos(enriquecido, activos, historico)
             with st.expander("Registrar fecha saludable (SIN MORA)"):
-                form_sin_mora(enriquecido)
+                form_sin_mora(abiertos)
             with st.expander("Registrar Pago Realizado"):
-                form_pago_realizado(enriquecido)
+                form_pago_realizado(abiertos)
             with st.expander("Marcar estado (Pendiente/Pagado)"):
-                form_estado_pago(enriquecido)
+                form_estado_pago(abiertos)
             with st.expander("Fijar prioridad de pago"):
-                form_prioridad_pago(enriquecido)
-            sin_emp = pagos_sin_empresa(df_pagos, activos, historico)
+                form_prioridad_pago(abiertos)
+            sin_emp = pagos_sin_empresa(pagos_abiertos(df_pagos), activos, historico)
             with st.expander(f"Revisión: expedientes sin Empresa ({len(sin_emp)})"):
                 if sin_emp.empty:
                     st.caption("Todos los expedientes de Pagos tienen Empresa.")

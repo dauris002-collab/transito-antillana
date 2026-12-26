@@ -744,6 +744,46 @@ def pagos_sin_empresa(df_pagos: pd.DataFrame, activos: pd.DataFrame,
     return pd.DataFrame(filas, columns=cols)
 
 
+# Mismo valor que sheets_io.COL_CERRADO (una prueba lo comprueba). No se importa a propósito: tras un push, Cloud puede
+# conservar el sheets_io anterior y un nombre nuevo importado aquí tumbaría la app (CONTEXT.md, 17 nov).
+CERRADO = "Cerrado"
+CIERRE_PAGADO, CIERRE_SIN_CARGOS = "Pagado", "Sin cargos"
+DIAS_CIERRE_PAGADO = 7        # días desde el pago para pasar a «Pagos cerrados» (v7.4)
+DIAS_CIERRE_SIN_CARGOS = 30   # días desde que se recibió, si nunca tuvo un monto
+
+
+def pagos_abiertos(pagos: pd.DataFrame) -> pd.DataFrame:
+    """Lo que sigue en la pestaña Pagos, sin lo que ya pasó a «Pagos cerrados»."""
+    return pagos[~pagos[CERRADO].astype(bool)] if CERRADO in pagos.columns else pagos
+
+
+def listos_para_cerrar(enriquecido: pd.DataFrame, activos: pd.DataFrame, historico: pd.DataFrame, hoy: date) -> list:
+    """[(posición, motivo)] de los expedientes de Pagos que ya no se trabajan:
+    - «Pagado»: con fecha de pago de hace DIAS_CIERRE_PAGADO días o más;
+    - «Sin cargos»: recibido hace DIAS_CIERRE_SIN_CARGOS días o más, sin nada escrito en conceptos ni en el extra.
+    Nunca uno cuyo BL siga activo (en tránsito o en puerto): todavía le pueden llegar cargos."""
+    vivos = {clave_bl(b) for b in _columna_o_vacia(activos, COL_BL)} if activos is not None and not activos.empty else set()
+    recibido = {}
+    if historico is not None and not historico.empty:
+        for b, f in zip(_columna_o_vacia(historico, COL_BL), _columna_o_vacia(historico, "Fecha_Recibido")):
+            clave, fecha = clave_bl(b), parsear_fecha(f)
+            if clave and fecha:
+                recibido[clave] = max(fecha, recibido.get(clave, fecha))
+    dinero = [*CONCEPTOS_PAGO, COL_PAGOREAL_USD, COL_PAGOREAL_DOP]
+    out = []
+    for i, r in enumerate(enriquecido.to_dict("records")):
+        clave, pago = clave_bl(r.get(COL_BL, "")), r.get("FechaPagoRealParsed")
+        if not clave or clave in vivos or r.get(CERRADO):
+            continue
+        if r.get("EstadoEfectivo") == ESTADO_PAGO_PAGADO:
+            if pago is not None and not pd.isna(pago) and (hoy - pago).days >= DIAS_CIERRE_PAGADO:
+                out.append((i, CIERRE_PAGADO))
+        elif clave in recibido and (hoy - recibido[clave]).days >= DIAS_CIERRE_SIN_CARGOS \
+                and not any(str(r.get(c, "") or "").strip() for c in dinero):
+            out.append((i, CIERRE_SIN_CARGOS))
+    return out
+
+
 def enriquecer_pagos(df_pagos: pd.DataFrame, activos: pd.DataFrame,
                      historico: pd.DataFrame) -> pd.DataFrame:
     """Agrega al DataFrame de Pagos lo que no vive directamente en sus celdas:

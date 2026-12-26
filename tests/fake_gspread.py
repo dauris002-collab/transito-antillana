@@ -233,6 +233,46 @@ class FakeSpreadsheet:
         real = (params or {}).get("valueRenderOption") == "UNFORMATTED_VALUE"
         return {"range": rango, "values": self._valores(rango, real)}
 
+    def fetch_sheet_metadata(self, params=None):
+        """spreadsheets.get con celdas: valor con su tipo, texto de pantalla y formato (este, solo si se copió)."""
+        self._lectura()
+        ws = self._hoja_de_rango(params["ranges"])
+        n = max((r for r, _ in ws.celdas), default=0)
+        m = max((c for _, c in ws.celdas), default=0)
+
+        def celda(r, c):
+            v = ws.real(r, c)
+            if v == "":
+                return {}
+            tipo = "boolValue" if isinstance(v, bool) else "numberValue" if isinstance(v, (int, float)) else "stringValue"
+            d = {"userEnteredValue": {tipo: v}, "effectiveValue": {tipo: v}, "formattedValue": ws._ver(r, c)}
+            if (r, c) in ws.pantalla:      # el falso guarda la pantalla, no el patrón: viaja como «formato»
+                d["userEnteredFormat"] = {"numberFormat": {"type": "NUMBER", "pattern": ws.pantalla[(r, c)]}}
+            return d
+        return {"sheets": [{"data": [{"rowData": [{"values": [celda(r, c) for c in range(1, m + 1)]} for r in range(1, n + 1)]}]}]}
+
     def batch_update(self, body):
+        """Todo o nada, como la API: `fallar_en` falla antes de aplicar y `fallar_despues`, con todo ya aplicado."""
         self._revisar_fallo()
+        por_id = {h.id: h for h in self.hojas}
+        for p in body.get("requests", []):
+            if "appendCells" in p:
+                ws = por_id[p["appendCells"]["sheetId"]]
+                n = max((r for r, _ in ws.celdas), default=0)
+                for i, fila in enumerate(p["appendCells"]["rows"], start=n + 1):
+                    ws.row_count = max(ws.row_count, i)
+                    for j, c in enumerate(fila["values"], start=1):
+                        v = next(iter(c.get("userEnteredValue", {}).values()), "")
+                        ws._poner(i, j, v)
+                        f = c.get("userEnteredFormat", {}).get("numberFormat")
+                        if f and v != "":
+                            ws.formato(i, j, f["pattern"])
+            elif "deleteDimension" in p:
+                r = p["deleteDimension"]["range"]
+                fallos, self.fallar_en = self.fallar_en, {}
+                por_id[r["sheetId"]].delete_rows(r["startIndex"] + 1, r["endIndex"])
+                self.fallar_en = fallos
+        codigo, self.fallar_despues = getattr(self, "fallar_despues", None), None
+        if codigo:
+            raise api_error(codigo)
         return {}

@@ -2007,3 +2007,141 @@ def test_pagos_avisa_de_celdas_que_lee_mal_y_de_lo_que_quedo_suelto(libros):
         assert texto in dicho, texto
     otro = ir(abrir_app("2222"), "Estatus de Pago")
     assert not any("«aws»" in m.value for m in otro.markdown), "solo el administrador"
+
+
+# ------------------------------------------------------------------ v7.4: Pagos cerrados
+def _preparar_cierre(libros):
+    """Pagos con los casos que deciden si un expediente se cierra. Devuelve la pestaña."""
+    p = libros.LIBRO.hoja("Pagos")
+    cols = list(sio.COLUMNAS_PAGOS)
+
+    def agrega(bl, **kw):
+        base = {"BL": bl, "Fecha_Actualizacion": "2026-11-01 08:00:00", **kw}
+        p.append_rows([[base.get(c, "") for c in cols]])
+    agrega("HIS-5")                                                        # recibido hace 60 días, sin cargos
+    agrega("HIS-3", PagoRealizado_DOP="40000")                             # sin conceptos, pero con dinero anotado
+    agrega("HIS-4", ADUANAS=1000, Fecha_PagoRealizado=(HOY() - timedelta(days=3)).isoformat())   # pagado hace 3 días
+    agrega("GRL-2", ADUANAS=1000, Fecha_PagoRealizado=(HOY() - timedelta(days=30)).isoformat())  # pagado, sigue activo
+    return p
+
+
+def _hoja_o_nada(libro, titulo):
+    return next((h for h in libro.hojas if h.title == titulo), None)
+
+
+def _bls(hoja):
+    return [str(hoja.real(r, hoja.columna("BL"))) for r in range(2, 200) if hoja.real(r, hoja.columna("BL")) != ""]
+
+
+def _cerrar(at):
+    ir(at, "Estatus de Pago")
+    at.toggle(key="cierre_abierto").set_value(True).run()
+    at.button(key="btn_cerrar_pagos").click().run()
+    sin_errores(at)
+    return at
+
+
+def test_cerrar_mueve_solo_lo_que_ya_no_se_trabaja_y_no_pierde_nada(libros):
+    import logica
+    assert logica.CERRADO == sio.COL_CERRADO
+    p = _preparar_cierre(libros)
+    f = fila_de(p, "HIS-1")
+    p._poner(f, p.columna("ADUANAS"), 500000)
+    p.formato(f, p.columna("ADUANAS"), "500,000.00")
+    at = ir(abrir_app("1111"), "Estatus de Pago")
+    antes = _bls(p)
+    contenedores = [b.label for b in at.button if str(b.key).startswith("tbk_pagos")]
+    _cerrar(at)
+    c = libros.LIBRO.hoja("Pagos cerrados")
+    assert sorted(_bls(c)) == ["HIS-1", "HIS-2", "HIS-5"]
+    assert sorted(_bls(p) + _bls(c)) == sorted(antes), "nada se pierde ni se repite, tampoco al sincronizar"
+    g = fila_de(c, "HIS-1")
+    assert c.valor(g, "ADUANAS") == 500000 and c._ver(g, c.columna("ADUANAS")) == "500,000.00", "número y formato"
+    assert c.valor(g, "Motivo") == "Pagado" and c.valor(fila_de(c, "HIS-5"), "Motivo") == "Sin cargos"
+    assert c.valor(g, "Fecha_Cierre") == HOY().isoformat()
+    assert [b.label for b in at.button if str(b.key).startswith("tbk_pagos")] == contenedores, "las cifras no cambian"
+    for pin in ("1111", "2222"):
+        for s in ("Estatus de Pago", "Histórico", "Analítica", "Dashboard"):
+            sin_errores(ir(abrir_app(pin), s))
+    assert sorted(_bls(p) + _bls(c)) == sorted(antes), "entrar de nuevo no recrea los cerrados"
+
+
+def test_cerrar_deja_en_pagos_lo_que_cambio_en_el_sheet(libros):
+    p = _preparar_cierre(libros)
+    at = ir(abrir_app("1111"), "Estatus de Pago")
+    at.toggle(key="cierre_abierto").set_value(True).run()
+    p.celdas[(fila_de(p, "HIS-5"), p.columna("FLETE"))] = 900      # alguien le escribe un cargo directo en el Sheet
+    at.button(key="btn_cerrar_pagos").click().run()
+    sin_errores(at)
+    assert "HIS-5" in _bls(p) and "HIS-5" not in _bls(libros.LIBRO.hoja("Pagos cerrados"))
+
+
+@pytest.mark.parametrize("codigo,despues", [(400, False), (503, False), (503, True), (429, False)])
+def test_cerrar_con_google_fallando_no_pierde_ni_duplica(libros, codigo, despues):
+    p = _preparar_cierre(libros)
+    at = ir(abrir_app("1111"), "Estatus de Pago")
+    at.toggle(key="cierre_abierto").set_value(True).run()
+    antes, original, veces = sorted(_bls(p)), libros.LIBRO.batch_update, []
+
+    def falla_una_vez(body):
+        veces.append(1)
+        if len(veces) == 1:
+            if despues:
+                original(body)
+            from fake_gspread import api_error
+            raise api_error(codigo)
+        return original(body)
+    libros.LIBRO.batch_update = falla_una_vez
+    at.button(key="btn_cerrar_pagos").click().run()
+    assert not at.exception
+    c = _hoja_o_nada(libros.LIBRO, "Pagos cerrados")
+    assert sorted(_bls(p) + (_bls(c) if c else [])) == antes
+    assert (len(_bls(c)) == 3) == (despues or codigo == 429)
+
+
+@pytest.mark.parametrize("quitar", [True, False])
+def test_reabrir_devuelve_el_expediente_entero(libros, quitar):
+    p = _preparar_cierre(libros)
+    at = ir(abrir_app("1111"), "Estatus de Pago")      # al entrar, la app iguala la Llegada con Tránsito
+    f = fila_de(p, "HIS-1")
+    antes = {c: p.valor(f, c) for c in sio.COLUMNAS_PAGOS}
+    _cerrar(at)
+    at.session_state["pago_filtro_estado"] = "cerrados"
+    at.run()
+    clave = next(b.key for b in at.button if str(b.key).startswith("pago_ab_reab_") and "his_1" in b.key)
+    at.button(key=clave).click().run()
+    if not quitar:
+        next(c for c in at.checkbox if str(c.key).startswith("reab_quitar_")).set_value(False).run()
+    next(b for b in at.button if str(b.key).startswith("reab_ok_")).click().run()
+    sin_errores(at)
+    c = libros.LIBRO.hoja("Pagos cerrados")
+    assert "HIS-1" not in _bls(c) and _bls(p).count("HIS-1") == 1
+    g = fila_de(p, "HIS-1")
+    for col in sio.COLUMNAS_PAGOS:
+        if col in ("Fecha_Actualizacion", "Actualizado_Por"):
+            continue
+        esperado = "" if quitar and col in ("Fecha_PagoRealizado", "Estado_Pago") else antes[col]
+        assert p.valor(g, col) == esperado, col
+    pagos = sio.cargar_todo()["pagos"]
+    import logica
+    e = logica.enriquecer_pagos(pagos, sio.cargar_todo()["activos"], sio.cargar_todo()["historico"])
+    assert list(e.loc[e["BL"] == "HIS-1", "EstadoEfectivo"]) == ["Pendiente" if quitar else "Pagado"]
+
+
+def test_un_cargo_tarde_a_un_cerrado_obliga_a_reabrir(libros):
+    p = _preparar_cierre(libros)
+    at = _cerrar(abrir_app("1111"))
+    assert sio.guardar_pago("HIS-5", {"FLETE": 900})[0] is False, "no crea una segunda fila en Pagos"
+    at.selectbox(key="pago_categoria_sel").set_value("Recibidos (histórico)").run()
+    sel = at.selectbox(key="pago_expediente_sel")
+    sel.select_index(next(i for i, o in enumerate(sel.options) if o.startswith("HIS-5"))).run()
+    assert any("Pagos cerrados" in i.value for i in at.info)
+    next(b for b in at.button if str(b.key).startswith("reab_ok_")).click().run()
+    sin_errores(at)
+    assert _bls(p).count("HIS-5") == 1 and "HIS-5" not in _bls(libros.LIBRO.hoja("Pagos cerrados"))
+
+
+def test_solo_el_administrador_ve_el_cierre(libros):
+    _preparar_cierre(libros)
+    at = ir(abrir_app("2222"), "Estatus de Pago")
+    assert not [t for t in at.toggle if t.key == "cierre_abierto"]

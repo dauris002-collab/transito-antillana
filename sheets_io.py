@@ -393,6 +393,14 @@ COLUMNAS_PAGOS = [
 ]
 
 
+# Expedientes que ya no se trabajan (v7.4, DECISIONS #84): se mueven aquí para que «Pagos» quede corta. La app lee las
+# dos pestañas como una sola. Mismas columnas que Pagos, más estas dos.
+PAGOS_CERRADOS_SHEET = "Pagos cerrados"
+COL_MOTIVO_CIERRE = "Motivo"
+COL_FECHA_CIERRE = "Fecha_Cierre"
+COL_CERRADO = "Cerrado"          # interna: solo existe en memoria, y solo si hay algo cerrado (logica.CERRADO)
+
+
 CACHE_TTL = 45              # segundos de caché de lectura
 TTL_CALCULO = 3600          # cálculos en memoria: su llave son los propios datos y el día, así que no envejecen
 
@@ -1321,6 +1329,9 @@ def _cargar_todo_remoto() -> dict:
         ws_pagos = indice.get(_norm(PAGOS_SHEET))
         if ws_pagos is not None:
             objetivos.append((PAGOS_SHEET, ws_pagos.title))
+        ws_cerrados = indice.get(_norm(PAGOS_CERRADOS_SHEET))
+        if ws_cerrados is not None:
+            objetivos.append((PAGOS_CERRADOS_SHEET, ws_cerrados.title))
 
         if not objetivos:
             raise RuntimeError("El Google Sheet no tiene ninguna de las pestañas esperadas.")
@@ -1343,7 +1354,7 @@ def _cargar_todo_remoto() -> dict:
                                "igual, pulsa ↻ Actualizar.") from e
 
     frames, historico, avisos = [], pd.DataFrame(columns=COLUMNAS_RECIBIDO), []
-    pagos = pd.DataFrame(columns=COLUMNAS_PAGOS)
+    pagos, cerrados = pd.DataFrame(columns=COLUMNAS_PAGOS), None
 
     for (etiqueta, _titulo), valores in zip(objetivos, matrices):
         if len(valores) >= MAX_FILAS_LECTURA:
@@ -1359,6 +1370,10 @@ def _cargar_todo_remoto() -> dict:
         if etiqueta == PAGOS_SHEET:
             pagos = _df_desde_valores(valores, COLUMNAS_PAGOS)
             pagos["FilaSheet"] = range(2, len(pagos) + 2)
+            continue
+        if etiqueta == PAGOS_CERRADOS_SHEET:
+            cerrados = _df_desde_valores(valores, COLUMNAS_PAGOS)
+            cerrados["FilaSheet"] = range(2, len(cerrados) + 2)     # fila de SU pestaña
             continue
         df_cat = _df_desde_valores(valores, ALL_COLUMNS)
         df_cat["Categoria"] = etiqueta
@@ -1382,6 +1397,12 @@ def _cargar_todo_remoto() -> dict:
 
     if not pagos.empty:
         pagos = pagos[pagos[COL_BL].astype(str).str.strip() != ""].reset_index(drop=True)
+    if cerrados is not None:
+        cerrados = cerrados[cerrados[COL_BL].astype(str).str.strip() != ""]
+        if not cerrados.empty:
+            pagos = pd.concat([pagos.assign(**{COL_CERRADO: False}), cerrados.assign(**{COL_CERRADO: True})], ignore_index=True)
+            pagos[COL_CERRADO] = pagos[COL_CERRADO].astype(bool)
+            pagos = pagos.fillna("")
 
     return recordar_lectura("principal", {
         "activos": activos, "historico": historico, "pagos": pagos, "hora": ahora_rd(), "avisos": avisos})
@@ -2925,6 +2946,9 @@ def guardar_pago(bl: str, conceptos: dict, estado: str = None, empresa: str = No
         return False, (f"Hay más de un registro de pago para el BL '{bl}'. Corrígelo a mano en el "
                        f"Sheet '{PAGOS_SHEET}' antes de continuar.")
 
+    if fila is None and _norm(bl) in _bls_cerrados():
+        return False, f"El BL '{bl}' está en '{PAGOS_CERRADOS_SHEET}'. Reábrelo antes de cambiarlo."
+
     headers = _asegurar_columnas(ws, COLUMNAS_PAGOS)
     datos = {c: v for c, v in conceptos.items() if c in CONCEPTOS_PAGO}
     if estado:
@@ -2963,7 +2987,11 @@ def renombrar_bl_pagos(viejo: str, nuevo: str):
     if ws is None:
         return True, ""
     ocupada, varias = _buscar_fila_pago(ws, nuevo)
+    varias = varias or _norm(nuevo) in _bls_cerrados()
     fila, ambiguo = _buscar_fila_pago(ws, viejo)
+    if fila is None and not ambiguo and _norm(viejo) in _bls_cerrados():     # está cerrado: se corrige allí
+        ws = get_worksheet(PAGOS_CERRADOS_SHEET)
+        fila, ambiguo = _buscar_fila_pago(ws, viejo)
     if ambiguo:
         return False, f"hay más de una fila con el BL '{viejo}' en '{PAGOS_SHEET}'. Corrígelo a mano en el Sheet."
     if fila is None:
@@ -3150,6 +3178,159 @@ def fijar_prioridad_pago(bl: str, prioridad):
     return True, ""
 
 
+# --- Pagos cerrados (v7.4) ----------------------------------------------------
+def _bls_cerrados() -> set:
+    """BL (normalizados) de 'Pagos cerrados', leídos en vivo. Vacío si la pestaña no existe."""
+    ws = get_worksheet(PAGOS_CERRADOS_SHEET)
+    return set() if ws is None else _bls_existentes(ws)
+
+
+def _celda_para_copiar(celda: dict) -> dict:
+    """El valor con su tipo (número, fecha, texto) y su formato de número. El color no viaja: era la marca de un estado
+    que ya cambió. De una fórmula se copia el resultado, porque sus referencias apuntarían a otra fila."""
+    valor = celda.get("userEnteredValue") or {}
+    if "formulaValue" in valor:
+        valor = celda.get("effectiveValue") or {}
+        if "errorValue" in valor:
+            valor = {"stringValue": str(celda.get("formattedValue", ""))}
+    copia = {"userEnteredValue": valor} if valor else {}
+    formato = (celda.get("userEnteredFormat") or {}).get("numberFormat")
+    if formato:
+        copia["userEnteredFormat"] = {"numberFormat": formato}
+    return copia
+
+
+def _hoja_cruda(ws) -> tuple:
+    """(encabezados, filas) de una pestaña, en vivo: cada fila es {encabezado normalizado: celda de la API}."""
+    params = {"includeGridData": "true", "ranges": "'" + ws.title.replace("'", "''") + "'",
+              "fields": "sheets(data(rowData(values(userEnteredValue,effectiveValue,formattedValue,"
+                        "userEnteredFormat(numberFormat)))))"}
+    hoja = _con_reintento(lambda: get_spreadsheet().fetch_sheet_metadata(params))["sheets"][0]
+    datos = (hoja.get("data") or [{}])[0].get("rowData", [])
+    filas = [f.get("values", []) for f in datos]
+    headers = _sin_cola_vacia([str(c.get("formattedValue", "")) for c in filas[0]]) if filas else []
+    claves = [_norm_encabezado(h) for h in headers]
+    return headers, [dict(zip(claves, f)) for f in filas]
+
+
+def huella_pago(fila) -> tuple:
+    """Lo que dice un expediente, celda por celda. Mover una fila exige que siga diciendo lo mismo que se vio en pantalla:
+    quien escribe directo en el Sheet no cambia el sello de actualización."""
+    return tuple(str(fila.get(c, "") or "").strip() for c in COLUMNAS_PAGOS)
+
+
+def _huella_cruda(cruda: dict) -> tuple:
+    return tuple(str(cruda.get(_norm_encabezado(c), {}).get("formattedValue", "") or "").strip() for c in COLUMNAS_PAGOS)
+
+
+def _mover_filas(origen, destino, filas: list, copias: list):
+    """Agrega `copias` (filas de celdas) al final de `destino` y borra `filas` de `origen` en UN solo batchUpdate: Google
+    lo aplica completo o no aplica nada, así que nunca queda un expediente en las dos pestañas ni en ninguna.
+    No se repite a ciegas: tras un error ambiguo se mira si las filas ya salieron."""
+    antes = len(_columna_bl(origen))
+    pedidos = [{"appendCells": {"sheetId": destino.id, "rows": [{"values": c} for c in copias],
+                                "fields": "userEnteredValue,userEnteredFormat.numberFormat"}}]
+    pedidos += [{"deleteDimension": {"range": {"sheetId": origen.id, "dimension": "ROWS", "startIndex": f - 1, "endIndex": f}}}
+                for f in sorted(filas, reverse=True)]              # de abajo hacia arriba: los números no se corren
+    for intento in range(REINTENTOS_API):
+        try:
+            get_spreadsheet().batch_update({"requests": pedidos})
+            return
+        except gspread.exceptions.APIError as e:
+            codigo = _codigo_api(e)
+            if codigo != 429 and codigo not in CODIGOS_AMBIGUOS:
+                raise
+            error, ambiguo = e, codigo != 429
+        except ERRORES_RED as e:
+            error, ambiguo = e, True
+        time.sleep(2 * (2 ** intento))
+        if ambiguo:
+            if len(_columna_bl(origen)) < antes:
+                return                                             # sí se había aplicado
+            raise error
+    raise error
+
+
+def _pestana_cerrados(headers_pagos: list):
+    """La pestaña 'Pagos cerrados', creada al lado de Pagos si no existe, con todas las columnas de Pagos."""
+    ws = get_worksheet(PAGOS_CERRADOS_SHEET)
+    extra = [COL_MOTIVO_CIERRE, COL_FECHA_CIERRE]
+    if ws is None:
+        posicion = getattr(get_worksheet(PAGOS_SHEET), "index", None)
+        columnas = [h for h in headers_pagos if h.strip()] + extra
+        nueva = get_spreadsheet().add_worksheet(title=PAGOS_CERRADOS_SHEET, rows=1000, cols=len(columnas),
+                                                **({} if posicion is None else {"index": posicion + 1}))
+        _con_reintento(lambda: nueva.update(range_name="A1", values=[columnas], value_input_option="RAW"))
+        _refrescar_estructura()
+        ws = get_worksheet(PAGOS_CERRADOS_SHEET)
+        try:
+            ws.freeze(rows=1)
+        except Exception:  # noqa: BLE001 - cosmético
+            pass
+        return ws, columnas
+    return ws, _asegurar_columnas(ws, [h for h in headers_pagos if h.strip()] + extra)
+
+
+@_con_manejo_apierror
+@_sin_repetir
+@_escritura
+def cerrar_pagos(elegidos: list):
+    """Mueve expedientes de Pagos a 'Pagos cerrados'. elegidos = [(fila, huella_pago, motivo)], tal como se vieron en
+    pantalla: la fila que ya no dice exactamente lo mismo se queda en Pagos."""
+    if st.session_state.get("rol") != "admin":
+        return False, "Solo un administrador puede cerrar expedientes."
+    ws = get_worksheet(PAGOS_SHEET)
+    if ws is None:
+        return False, f"No existe la pestaña '{PAGOS_SHEET}'."
+    headers, crudas = _hoja_cruda(ws)
+    vigentes = [(f, crudas[f - 1], motivo) for f, huella, motivo in elegidos
+                if 2 <= f <= len(crudas) and _huella_cruda(crudas[f - 1]) == tuple(huella)]
+    if not vigentes:
+        return False, "Pagos cambió desde que abriste la pantalla. Pulsa ↻ Actualizar y repite."
+    destino, columnas = _pestana_cerrados(headers)
+    hoy, copias = {"userEnteredValue": {"stringValue": hoy_rd().isoformat()}}, []
+    for _, cruda, motivo in vigentes:
+        nuevas = {**{k: _celda_para_copiar(c) for k, c in cruda.items()},
+                  _norm_encabezado(COL_MOTIVO_CIERRE): {"userEnteredValue": {"stringValue": motivo}},
+                  _norm_encabezado(COL_FECHA_CIERRE): hoy}
+        copias.append([nuevas.get(_norm_encabezado(h), {}) for h in columnas])
+    _mover_filas(ws, destino, [f for f, _, _ in vigentes], copias)
+    quedaron = len(elegidos) - len(vigentes)
+    return True, (f"{len(vigentes)} expediente(s) pasaron a '{PAGOS_CERRADOS_SHEET}'."
+                  + (f" {quedaron} se quedaron en Pagos porque cambiaron mientras tanto." if quedaron else ""))
+
+
+@_con_manejo_apierror
+@_sin_repetir
+@_escritura
+def reabrir_pago(bl: str, fila_sugerida=None, quitar_pago: bool = False):
+    """Devuelve un expediente de 'Pagos cerrados' a Pagos, con sus montos, fechas y cotejos. Con `quitar_pago` vuelve a
+    Pendiente (sin fecha de pago ni estado); si no, sigue Pagado."""
+    if st.session_state.get("rol") != "admin":
+        return False, "Solo un administrador puede reabrir expedientes."
+    ws, destino = get_worksheet(PAGOS_CERRADOS_SHEET), get_worksheet(PAGOS_SHEET)
+    if ws is None or destino is None:
+        return False, f"No existe la pestaña '{PAGOS_CERRADOS_SHEET if ws is None else PAGOS_SHEET}'."
+    if _norm(bl) in _bls_existentes(destino):
+        return False, f"'{PAGOS_SHEET}' ya tiene una fila con el BL '{bl}'. Deja una sola antes de reabrir."
+    fila, error = _localizar_fila(ws, bl, fila_sugerida)
+    if error:
+        return False, error
+    headers, crudas = _hoja_cruda(ws)
+    columnas = _asegurar_columnas(destino, [h for h in headers if h.strip() and _norm_encabezado(h) not in
+                                            (_norm_encabezado(COL_MOTIVO_CIERRE), _norm_encabezado(COL_FECHA_CIERRE))])
+    if fila > len(crudas) or _norm(crudas[fila - 1].get(_norm_encabezado(COL_BL), {}).get("formattedValue", "")) != _norm(bl):
+        return False, "La fila cambió mientras se procesaba; pulsa ↻ Actualizar y reintenta."
+    nuevas = {k: _celda_para_copiar(c) for k, c in crudas[fila - 1].items()}
+    nuevas[_norm_encabezado(COL_ACTUALIZACION)] = {"userEnteredValue": {"stringValue": marca_ahora()}}
+    nuevas[_norm_encabezado(COL_ACTUALIZADO_POR)] = {"userEnteredValue": {"stringValue": usuario_actual()}}
+    if quitar_pago:
+        for c in (COL_FECHA_PAGO_REAL, COL_ESTADO_PAGO):
+            nuevas.pop(_norm_encabezado(c), None)
+    _mover_filas(ws, destino, [fila], [[nuevas.get(_norm_encabezado(h), {}) for h in columnas]])
+    return True, ""
+
+
 @st.cache_resource
 def _lock_sync_pagos():
     """Candado de proceso para sincronizar_pagos_con_transito: serializa la
@@ -3190,6 +3371,7 @@ def sincronizar_pagos_con_transito(activos: pd.DataFrame, historico: pd.DataFram
         if columna_bl:
             valores = _con_reintento(lambda: ws.col_values(columna_bl)) or []
             existentes = {_norm(v) for v in valores[1:] if str(v).strip()}
+        existentes |= _bls_cerrados()      # un expediente cerrado no se vuelve a crear en Pagos
 
         sello, autor = marca_ahora(), usuario_actual()
         nuevas, vistos = [], set()

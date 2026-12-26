@@ -7,7 +7,7 @@ Repo PÚBLICO: aquí no van credenciales, PINs, correos de cuentas de servicio n
 
 ## Qué es
 
-App Streamlit (v7.3 [L]) sobre un Google Sheet vía gspread. Secciones: Tránsito (clave interna "Dashboard"; rótulo desde v5.57), Analítica (solo lectura), Histórico, Estatus de Pago y, solo para admin, Agregar, Editar, Carga masiva y Herramientas.
+App Streamlit (v7.4 [L]) sobre un Google Sheet vía gspread. Secciones: Tránsito (clave interna "Dashboard"; rótulo desde v5.57), Analítica (solo lectura), Histórico, Estatus de Pago y, solo para admin, Agregar, Editar, Carga masiva y Herramientas.
 Despliegue: Streamlit Community Cloud, gratis, rama `main` [D]. No hay README.
 - OJO (17 nov 2026): al subir a `main`, Community Cloud recarga los módulos cambiados en caliente y puede quedarse con la versión VIEJA de `sheets_io.py` en memoria. Si un módulo nuevo importa nombres nuevos de `sheets_io`, la app cae con ImportError hasta reiniciarla: después de un push así, Reboot desde share.streamlit.io (pasó con la v5.15, ~4 min caída).
 
@@ -34,6 +34,7 @@ Pestañas que usa la app [L]:
 - 9 categorías de embarques activos: Montacargas, Construcción y Minería, Agrícola, Elevadores, Generadores, General, Aéreos, Carga Suelta, Consolidados.
 - `Log AAAA` (v5.42): bitácora de años cerrados, movida desde `Log` con «Archivar años anteriores» (Herramientas). Se consulta en Herramientas → Bitácora → Año y sale en el respaldo.
 - `Recibido (Mes)` (histórico), `Entrega Provisional` (decisión #29; se crea sola, antes de Pagos, cuando un admin abre esa pestaña de Estatus de Pago), `Pagos` y `Log` (bitácora). Pagos y Log se crean solas si no existen.
+- `Pagos cerrados` (v7.4, DECISIONS #84): expedientes que salieron de Pagos; mismas columnas más `Motivo` y `Fecha_Cierre`. Se crea sola con el primer cierre. La app la lee en la misma llamada y la une a Pagos (`datos["pagos"]`, columna interna `Cerrado`; `FilaSheet` es la fila de SU pestaña). Solo se escribe al cerrar, al reabrir y al corregir un BL.
 - Aéreo vs. marítimo es un dato de la FILA (`Via_Transporte`), no de la pestaña; vacío se trata como marítimo.
 
 Columnas: la fuente de verdad son las constantes de `sheets_io.py` (`REQUIRED_COLUMNS`, `ALL_COLUMNS`, `OPCIONALES_CATEGORIA`, `COLUMNAS_RECIBIDO`, `COLUMNAS_PAGOS`, `COLUMNAS_LOG`, `CONCEPTOS_PAGO`, `MONEDA_CONCEPTO`). Los encabezados se comparan sin distinguir acentos, mayúsculas, espacios, guion bajo ni barra.

@@ -655,3 +655,11 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **Rendimiento, medido con los datos reales:** cada sección se arma en 15 a 160 ms, y con 12 veces más historial Pagos sube a unos 185 ms. No quedaba un cuello de botella en el código: lo que se nota al entrar es Google y Community Cloud (#48).
 - **Al publicar:** Reboot en Community Cloud. Sin él, todo funciona menos el traslado del BL en Pagos.
 - **Sin verificar:** Community Cloud y la escritura en el Sheet real.
+
+84. **v7.4 (27 dic 2026): el Predictor de partida y costos entra a la plataforma.** Pedido de Dauris («así se unifica todo»). Sección nueva «Predictor», antes de Herramientas (al final para `viewer`).
+- **Qué hace:** busca la mercancía en el histórico de DUA del grupo, propone la partida y estima lo que se paga en Aduanas. No escribe nada; el cálculo corre en el navegador.
+- **Los datos no van al repo, que es público (pedido de Dauris):** la página entera vive comprimida en un Google Sheet privado aparte, secret `PREDICTOR_SHEET_ID`. Se descartó subirla cifrada: quedaría para siempre en el historial de git. Lleva precios y números de declaración; no lleva proveedores ni chasis.
+- **Quién la ve:** `admin` y `viewer` (pedido de Dauris); `taller` y `compras`, no. Se cambia en `ROLES_PREDICTOR` (app.py).
+- **No se alimenta sola:** es una copia con DUA hasta el 21/12/2026. Se actualiza generando el Excel con `scripts/empacar_predictor.py` y reemplazando el contenido del Sheet; la app lo toma en una hora como máximo.
+- **Al publicar:** agregar `PREDICTOR_SHEET_ID` en Secrets, antes de la primera tabla `[...]`, y compartir ese Sheet con la cuenta de servicio (basta Lector).
+- **Sin verificar:** Community Cloud, el Sheet real y un celular de verdad.

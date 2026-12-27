@@ -2007,3 +2007,50 @@ def test_pagos_avisa_de_celdas_que_lee_mal_y_de_lo_que_quedo_suelto(libros):
         assert texto in dicho, texto
     otro = ir(abrir_app("2222"), "Estatus de Pago")
     assert not any("«aws»" in m.value for m in otro.markdown), "solo el administrador"
+
+
+# ------------------------------------------------------------------ Predictor (v7.4)
+def _con_predictor(monkeypatch, filas=None):
+    """Sheet falso del Predictor y su secret."""
+    import conftest
+    import predictor
+    from fake_gspread import FakeSpreadsheet
+    libro = FakeSpreadsheet({"Predictor": [[f] for f in (filas or predictor.a_filas("<p>herramienta</p>"))]})
+    monkeypatch.setattr(predictor, "get_spreadsheet_predictor", lambda: libro)
+    monkeypatch.setitem(conftest.SECRETS, "PREDICTOR_SHEET_ID", "falso-predictor")
+    return libro
+
+
+def test_predictor_lo_ven_administrador_y_visualizacion(libros, monkeypatch):
+    _con_predictor(monkeypatch)
+    for pin, lo_ve in (("1111", True), ("2222", True), ("333333", False)):
+        at = abrir_app(pin, "Predictor")
+        sin_errores(at)
+        assert ("Predictor" in at.segmented_control(key="seccion_actual").options) == lo_ve
+        assert (at.session_state["seccion_actual"] == "Predictor") == lo_ve
+        assert bool(at.get("iframe")) == lo_ve
+
+
+def test_predictor_con_la_hoja_incompleta_avisa_y_se_recupera(libros, monkeypatch):
+    import predictor
+    filas = predictor.a_filas("<p>herramienta</p>")
+    _con_predictor(monkeypatch, filas[:-1] + [filas[-1][:-4]])
+    at = abrir_app("1111", "Predictor")
+    assert not at.exception
+    assert any("incompleto" in e.value for e in at.error)
+    _con_predictor(monkeypatch)          # al volver a subirla abre sin reiniciar la app: el fallo no queda guardado
+    at.run()
+    sin_errores(at)
+    assert at.get("iframe")
+
+
+def test_predictor_ida_y_vuelta_en_varias_partes():
+    import random
+    import predictor
+    html = "".join(random.Random(1).choices("abcdefghijklmnñáé0123456789 <>", k=120_000))
+    filas = predictor.a_filas(html)
+    assert len(filas) > 3 and max(map(len, filas)) <= 32_767
+    assert predictor.de_filas(filas + ["", ""]) == html
+    for mala in ([], ["otra cosa"], filas[:-1], [filas[0], *reversed(filas[1:])]):
+        with pytest.raises(ValueError):
+            predictor.de_filas(mala)

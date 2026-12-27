@@ -63,6 +63,26 @@ def _vista_ordenes(rol: str, token: str) -> None:
         st.error(f"Error en la sección de Órdenes de compra: {e}")
 
 
+SECCION_PREDICTOR = "Predictor"
+ROLES_PREDICTOR = ("admin", "viewer")   # muestra precios y números de DUA; no lo ven "taller" ni "compras"
+
+
+def _predictor_configurado() -> bool:
+    """True si existe el secret PREDICTOR_SHEET_ID. Sin importar predictor.py, igual que con Órdenes."""
+    try:
+        return bool(str(st.secrets.get("PREDICTOR_SHEET_ID", "") or "").strip())
+    except Exception:
+        return False
+
+
+def _vista_predictor() -> None:
+    try:
+        from predictor import panel_predictor
+        panel_predictor()
+    except Exception as e:  # noqa: BLE001
+        st.error(f"La sección Predictor no pudo cargarse: {e}")
+
+
 LARGO_PIN = 6               # máximo de dígitos del PIN (los PIN de 4 dígitos ya existentes siguen valiendo)
 
 
@@ -266,6 +286,9 @@ def main():
     if _ordenes_configurado():
         i = secciones.index("Herramientas") if es_admin else len(secciones)
         secciones = secciones[:i] + [SECCION_ORDENES] + secciones[i:]
+    if st.session_state.rol in ROLES_PREDICTOR and _predictor_configurado():
+        i = secciones.index("Herramientas") if es_admin else len(secciones)
+        secciones = secciones[:i] + [SECCION_PREDICTOR] + secciones[i:]
     # Taller (Sheet aparte) vive dentro de Estatus de Pago, como opción del filtro
     # "Origen", y solo si existe el secret TALLER_SHEET_ID. El rol "taller" ve el resto
     # como viewer (es_admin False) y solo escribe en Taller; el admin también.
@@ -386,6 +409,8 @@ def _pintar_seccion(cuerpo, seccion: str, datos: dict, es_admin: bool, taller_es
             panel_pagos(datos, es_admin, taller_escribe)
         elif seccion == SECCION_ORDENES:
             _vista_ordenes(st.session_state.rol, str(datos.get("token") or datos.get("hora") or ""))
+        elif seccion == SECCION_PREDICTOR:
+            _vista_predictor()
 
 
 if __name__ == "__main__":

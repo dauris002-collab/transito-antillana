@@ -656,7 +656,17 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **Al publicar:** Reboot en Community Cloud. Sin él, todo funciona menos el traslado del BL en Pagos.
 - **Sin verificar:** Community Cloud y la escritura en el Sheet real.
 
-84. **v7.4 (26 dic 2026): «Pagos cerrados», para que la pestaña Pagos se quede con lo que se trabaja.** Pedido de Dauris: los pagados se acumulaban y tenía que usar filtros y colores para no verlos. Eligió esta entre tres opciones (las otras: vistas de filtro con colores por regla, y un script que ocultara lo cerrado).
+84. **v7.4 (27 dic 2026): el Predictor de partida y costos entra a la plataforma.** Pedido de Dauris («así se unifica todo»). Sección nueva «Predictor», antes de Herramientas (al final para `viewer`).
+- **Qué hace:** busca la mercancía en el histórico de DUA del grupo, propone la partida y estima lo que se paga en Aduanas. No escribe nada; el cálculo corre en el navegador.
+- **Los datos no van al repo, que es público (pedido de Dauris):** la página entera vive comprimida en un Google Sheet privado aparte, secret `PREDICTOR_SHEET_ID`. Se descartó subirla cifrada: quedaría para siempre en el historial de git. Lleva precios y números de declaración; no lleva proveedores ni chasis.
+- **Quién la ve:** `admin` y `viewer` (pedido de Dauris); `taller` y `compras`, no. Se cambia en `ROLES_PREDICTOR` (app.py).
+- **No se alimenta sola:** es una copia con DUA hasta el 21/12/2026. Se actualiza generando el Excel con `scripts/empacar_predictor.py` y reemplazando el contenido del Sheet; la app lo toma en una hora como máximo.
+- **Al publicar:** agregar `PREDICTOR_SHEET_ID` en Secrets, antes de la primera tabla `[...]`, y compartir ese Sheet con la cuenta de servicio (basta Lector).
+- **Sin verificar:** Community Cloud, el Sheet real y un celular de verdad.
+- **v7.4.1 (27 dic 2026):** el encabezado lleva la misma trazabilidad y el mismo subtítulo que Estatus de Pagos (pedido de Dauris). Es decorativa; el avance de la consulta lo marca la ruta de pasos de abajo.
+- **v7.4.2 (27 dic 2026):** en monitores grandes el Predictor se amplía igual que el resto (#27); el iframe no hereda la letra base y salía más chico. Aquí sí se usa `zoom`: dentro del iframe no hay listas flotantes de Streamlit que se desplacen.
+
+85. **v7.5 (27 dic 2026): «Pagos cerrados», para que la pestaña Pagos se quede con lo que se trabaja.** Pedido de Dauris: los pagados se acumulaban y tenía que usar filtros y colores para no verlos. Eligió esta entre tres opciones (las otras: vistas de filtro con colores por regla, y un script que ocultara lo cerrado).
 - **Qué se cierra (`logica.listos_para_cerrar`):** «Pagado», con fecha de pago de hace 7 días o más; y «Sin cargos», recibido hace 30 días o más sin nada escrito en los conceptos ni en el extra. Nunca un BL que siga activo en Tránsito o Puerto, porque todavía le pueden llegar cargos. Un «Pagado» sin fecha no se cierra.
 - **Cuándo:** solo cuando el administrador lo confirma en Estatus de Pago, con la lista a la vista. Nada automático.
 - **La app lee las dos pestañas como una:** Pagados, promedio de pago, Histórico, Liquidación, Analítica y Órdenes no cambian. Si solo leyera Pagos, la sincronización volvería a crear vacías las filas cerradas. No añade llamadas a Google.

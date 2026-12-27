@@ -393,7 +393,7 @@ COLUMNAS_PAGOS = [
 ]
 
 
-# Expedientes que ya no se trabajan (v7.4, DECISIONS #84): se mueven aquí para que «Pagos» quede corta. La app lee las
+# Expedientes que ya no se trabajan (v7.5, DECISIONS #85): se mueven aquí para que «Pagos» quede corta. La app lee las
 # dos pestañas como una sola. Mismas columnas que Pagos, más estas dos.
 PAGOS_CERRADOS_SHEET = "Pagos cerrados"
 COL_MOTIVO_CIERRE = "Motivo"
@@ -3178,7 +3178,7 @@ def fijar_prioridad_pago(bl: str, prioridad):
     return True, ""
 
 
-# --- Pagos cerrados (v7.4) ----------------------------------------------------
+# --- Pagos cerrados (v7.5) ----------------------------------------------------
 def _bls_cerrados() -> set:
     """BL (normalizados) de 'Pagos cerrados', leídos en vivo. Vacío si la pestaña no existe."""
     ws = get_worksheet(PAGOS_CERRADOS_SHEET)

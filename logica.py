@@ -748,7 +748,7 @@ def pagos_sin_empresa(df_pagos: pd.DataFrame, activos: pd.DataFrame,
 # conservar el sheets_io anterior y un nombre nuevo importado aquí tumbaría la app (CONTEXT.md, 17 nov).
 CERRADO = "Cerrado"
 CIERRE_PAGADO, CIERRE_SIN_CARGOS = "Pagado", "Sin cargos"
-DIAS_CIERRE_PAGADO = 7        # días desde el pago para pasar a «Pagos cerrados» (v7.4)
+DIAS_CIERRE_PAGADO = 7        # días desde el pago para pasar a «Pagos cerrados» (v7.5)
 DIAS_CIERRE_SIN_CARGOS = 30   # días desde que se recibió, si nunca tuvo un monto
 
 

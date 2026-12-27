@@ -451,7 +451,7 @@ def _acciones_expediente(enriquecido: pd.DataFrame, bl: str, clave: str):
 
 
 def _accion_reabrir(r: dict, clave: str):
-    """Lo único que se puede hacer con un expediente cerrado: devolverlo a Pagos (v7.4)."""
+    """Lo único que se puede hacer con un expediente cerrado: devolverlo a Pagos (v7.5)."""
     with st.container(horizontal=True, horizontal_alignment="center"):
         st.button("Reabrir expediente", key=f"pago_ab_reab_{clave}", on_click=_alternar_accion, args=(clave, "reab"))
     if st.session_state.get("pago_accion") == (clave, "reab"):
@@ -489,7 +489,7 @@ def _listos_leido(llave: str, hoy, _enriquecido: pd.DataFrame, _activos: pd.Data
 
 
 def _cerrar_expedientes(llave: str, enriquecido: pd.DataFrame, activos: pd.DataFrame, historico: pd.DataFrame):
-    """Franja «N expedientes listos para cerrar» (v7.4). Mueve filas solo cuando el administrador lo confirma."""
+    """Franja «N expedientes listos para cerrar» (v7.5). Mueve filas solo cuando el administrador lo confirma."""
     if not hasattr(_sio, "cerrar_pagos"):      # tras un push, Cloud puede tener la versión anterior de sheets_io
         return
     listos = _listos_leido(llave, hoy_rd(), enriquecido, activos, historico)

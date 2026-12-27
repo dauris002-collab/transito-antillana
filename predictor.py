@@ -49,6 +49,13 @@ _CAJA = '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M1
 _GLOBO = '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>'
 
 
+# La letra base de la plataforma crece en monitores grandes (20 y 24 px, DECISIONS #27) y un iframe no la hereda:
+# la herramienta se amplía en la misma proporción y se ajusta si cambia el tamaño de la ventana.
+_ESCALA = """<script>{const F=window.frameElement;if(F){const D=F.ownerDocument,W=D.defaultView,A=()=>{
+const a=document.getElementById("app");if(a)a.style.zoom=(parseFloat(W.getComputedStyle(D.documentElement).fontSize)||16)/16;};
+addEventListener("DOMContentLoaded",A);addEventListener("resize",A);}}</script></head>"""
+
+
 def _encabezado() -> str:
     """Igual que el de Estatus de Pagos, con la ruta de una consulta. Se arma aquí y no en ui_encabezado para que
     publicar no exija un Reboot (nombres nuevos en un módulo ya cargado). La ruta es decorativa, como las demás."""
@@ -93,4 +100,4 @@ def panel_predictor() -> None:
         st.error(_mensaje_error(e))
         return
     with st.container(key="predictor"):
-        st.iframe(html, height="content")
+        st.iframe(html.replace("</head>", _ESCALA, 1), height="content")

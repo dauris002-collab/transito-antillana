@@ -664,3 +664,4 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **Al publicar:** agregar `PREDICTOR_SHEET_ID` en Secrets, antes de la primera tabla `[...]`, y compartir ese Sheet con la cuenta de servicio (basta Lector).
 - **Sin verificar:** Community Cloud, el Sheet real y un celular de verdad.
 - **v7.4.1 (27 dic 2026):** el encabezado lleva la misma trazabilidad y el mismo subtítulo que Estatus de Pagos (pedido de Dauris). Es decorativa; el avance de la consulta lo marca la ruta de pasos de abajo.
+- **v7.4.2 (27 dic 2026):** en monitores grandes el Predictor se amplía igual que el resto (#27); el iframe no hereda la letra base y salía más chico. Aquí sí se usa `zoom`: dentro del iframe no hay listas flotantes de Streamlit que se desplacen.

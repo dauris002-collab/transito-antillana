@@ -663,3 +663,4 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **No se alimenta sola:** es una copia con DUA hasta el 21/12/2026. Se actualiza generando el Excel con `scripts/empacar_predictor.py` y reemplazando el contenido del Sheet; la app lo toma en una hora como máximo.
 - **Al publicar:** agregar `PREDICTOR_SHEET_ID` en Secrets, antes de la primera tabla `[...]`, y compartir ese Sheet con la cuenta de servicio (basta Lector).
 - **Sin verificar:** Community Cloud, el Sheet real y un celular de verdad.
+- **v7.4.1 (27 dic 2026):** el encabezado lleva la misma trazabilidad y el mismo subtítulo que Estatus de Pagos (pedido de Dauris). Es decorativa; el avance de la consulta lo marca la ruta de pasos de abajo.

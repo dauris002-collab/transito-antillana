@@ -21,7 +21,8 @@ import gspread
 import streamlit as st
 from google.oauth2.service_account import Credentials
 
-from ui_encabezado import _CSS, _marca
+from sheets_io import hoy_rd
+from ui_encabezado import _AZUL_MOTOR_IBERICO, _BARCO, _CSS, _L, _MONEDA, _marca, _nodo, _punto
 
 LARGO_PARTE = 30000   # Excel admite 32,767 caracteres por celda y Google Sheets 50,000
 
@@ -42,6 +43,21 @@ def de_filas(filas: list) -> str:
             or hashlib.sha256(texto.encode()).hexdigest() != cab[2]):
         raise ValueError("contenido incompleto")
     return gzip.decompress(base64.b64decode(texto)).decode("utf-8")
+
+
+_CAJA = '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>'
+_GLOBO = '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>'
+
+
+def _encabezado() -> str:
+    """Igual que el de Estatus de Pagos, con la ruta de una consulta. Se arma aquí y no en ui_encabezado para que
+    publicar no exija un Reboot (nombres nuevos en un módulo ya cargado). La ruta es decorativa, como las demás."""
+    c = "#1F5FA8"
+    pasos = ((_CAJA, "Mercancía"), (_GLOBO, "País de origen"), (_BARCO, "Carga"), (_MONEDA, "Pago a Aduanas"))
+    ruta = _L.join([_punto("#D80C27"), *(_nodo(i, c, t) for i, t in pasos), _punto(_AZUL_MOTOR_IBERICO)])
+    return (f'{_CSS}<div class="eh">{_marca()}<div class="eh-ruta ancha">{ruta}</div>'
+            '<div class="eh-titulo">Predictor de Partida y Costos</div>'
+            f'<div class="eh-sub">Logística e Importaciones {hoy_rd().year}</div></div>')
 
 
 def get_spreadsheet_predictor():
@@ -70,9 +86,7 @@ def _mensaje_error(e: Exception) -> str:
 
 
 def panel_predictor() -> None:
-    st.markdown(f'{_CSS}<div class="eh" style="margin-top:1.5rem">{_marca()}'
-                '<div class="eh-titulo" role="heading" aria-level="1">Predictor de Partida y Costos</div></div>',
-                unsafe_allow_html=True)
+    st.markdown(_encabezado(), unsafe_allow_html=True)
     try:
         html = _pagina()
     except Exception as e:  # noqa: BLE001

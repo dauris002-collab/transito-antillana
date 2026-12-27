@@ -665,3 +665,15 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **Sin verificar:** Community Cloud, el Sheet real y un celular de verdad.
 - **v7.4.1 (27 dic 2026):** el encabezado lleva la misma trazabilidad y el mismo subtítulo que Estatus de Pagos (pedido de Dauris). Es decorativa; el avance de la consulta lo marca la ruta de pasos de abajo.
 - **v7.4.2 (27 dic 2026):** en monitores grandes el Predictor se amplía igual que el resto (#27); el iframe no hereda la letra base y salía más chico. Aquí sí se usa `zoom`: dentro del iframe no hay listas flotantes de Streamlit que se desplacen.
+
+85. **v7.5 (27 dic 2026): «Pagos cerrados», para que la pestaña Pagos se quede con lo que se trabaja.** Pedido de Dauris: los pagados se acumulaban y tenía que usar filtros y colores para no verlos. Eligió esta entre tres opciones (las otras: vistas de filtro con colores por regla, y un script que ocultara lo cerrado).
+- **Qué se cierra (`logica.listos_para_cerrar`):** «Pagado», con fecha de pago de hace 7 días o más; y «Sin cargos», recibido hace 30 días o más sin nada escrito en los conceptos ni en el extra. Nunca un BL que siga activo en Tránsito o Puerto, porque todavía le pueden llegar cargos. Un «Pagado» sin fecha no se cierra.
+- **Cuándo:** solo cuando el administrador lo confirma en Estatus de Pago, con la lista a la vista. Nada automático.
+- **La app lee las dos pestañas como una:** Pagados, promedio de pago, Histórico, Liquidación, Analítica y Órdenes no cambian. Si solo leyera Pagos, la sincronización volvería a crear vacías las filas cerradas. No añade llamadas a Google.
+- **Mover = un solo `batchUpdate`** (agregar en una pestaña y borrar en la otra): Google lo aplica completo o no aplica nada. Se copian el valor con su tipo y el formato de número; el color no, porque marcaba el estado anterior. De una fórmula se copia el resultado.
+- **Si alguien edita el Sheet mientras tanto,** la fila que ya no dice exactamente lo que se vio en pantalla se queda en Pagos.
+- **Reabrir:** desde Pagado, o al elegir ese BL en «Registrar / editar conceptos». Por defecto quita la fecha de pago (vuelve a Pendiente; la fecha queda en la bitácora). Un expediente cerrado no se edita sin reabrirlo, y no se puede reabrir si Pagos ya tiene ese BL.
+- **Descartado:** `copyPaste` de la API (con un filtro puesto hay reportes de que omite filas ocultas, justo las que se cierran) y mover las filas a mano.
+- **Volver atrás:** la versión anterior de la app no conoce la pestaña y recrearía los cerrados vacíos. Antes de revertir hay que devolver las filas a Pagos.
+- **Al publicar:** Reboot en Community Cloud. Sin él la app funciona como antes y la franja de cierre no sale.
+- **Sin verificar:** `appendCells`, `deleteDimension` y la lectura con formato contra el Sheet real; Community Cloud. Conviene hacer el primer cierre justo después de comprobar que existe el respaldo del día.

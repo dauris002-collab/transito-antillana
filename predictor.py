@@ -1,0 +1,82 @@
+"""
+predictor.py - Predictor de partida y costos (v7.4)
+===================================================
+
+Muestra dentro de la plataforma la herramienta que estima la partida arancelaria y el pago a Aduanas a partir del
+histórico de DUA del grupo. No escribe nada: el cálculo corre en el navegador de quien la usa.
+
+El repo es PÚBLICO y la herramienta lleva precios y números de declaración: aquí NO va ni un dato. La página completa
+vive comprimida en un Google Sheet privado aparte (secret PREDICTOR_SHEET_ID), en la columna A de su primera pestaña:
+A1 = "predictor|<partes>|<sha256>" y debajo una parte por fila. Ese archivo lo genera scripts/empacar_predictor.py.
+Sin el secret, la sección no aparece.
+"""
+
+from __future__ import annotations
+
+import base64
+import gzip
+import hashlib
+
+import gspread
+import streamlit as st
+from google.oauth2.service_account import Credentials
+
+from ui_encabezado import _CSS, _marca
+
+LARGO_PARTE = 30000   # Excel admite 32,767 caracteres por celda y Google Sheets 50,000
+
+
+def a_filas(html: str) -> list:
+    """El contenido de la columna A. El prefijo «p:» evita que Sheets tome una parte por fórmula o número."""
+    texto = base64.b64encode(gzip.compress(html.encode("utf-8"), 9, mtime=0)).decode()
+    partes = [texto[i:i + LARGO_PARTE] for i in range(0, len(texto), LARGO_PARTE)]
+    return [f"predictor|{len(partes)}|{hashlib.sha256(texto.encode()).hexdigest()}"] + ["p:" + p for p in partes]
+
+
+def de_filas(filas: list) -> str:
+    """El HTML, o ValueError si falta o sobra algo (hoja a medio pegar, editada u otra hoja)."""
+    cab = str(filas[0]).strip().split("|") if filas else []
+    partes = [str(f).strip() for f in filas[1:] if str(f).strip()]
+    texto = "".join(p[2:] for p in partes)
+    if (len(cab) != 3 or cab[0] != "predictor" or str(len(partes)) != cab[1]
+            or hashlib.sha256(texto.encode()).hexdigest() != cab[2]):
+        raise ValueError("contenido incompleto")
+    return gzip.decompress(base64.b64decode(texto)).decode("utf-8")
+
+
+def get_spreadsheet_predictor():
+    creds = Credentials.from_service_account_info(st.secrets["gcp_service_account"],
+                                                  scopes=["https://www.googleapis.com/auth/spreadsheets"])
+    cliente = gspread.authorize(creds)
+    cliente.set_timeout((10, 30))
+    return cliente.open_by_key(str(st.secrets["PREDICTOR_SHEET_ID"]).strip())
+
+
+@st.cache_resource(ttl=3600, max_entries=1, show_spinner="Abriendo el Predictor…")
+def _pagina() -> str:
+    """Una lectura por hora para todos. Un fallo no se guarda: la próxima visita vuelve a intentarlo."""
+    return de_filas(get_spreadsheet_predictor().worksheets()[0].col_values(1))
+
+
+def _mensaje_error(e: Exception) -> str:
+    codigo = getattr(getattr(e, "response", None), "status_code", None)
+    if isinstance(e, PermissionError) or codigo == 403:
+        return "El Sheet del Predictor rechazó el acceso. Verifica que esté compartido con la cuenta de servicio de la app."
+    if isinstance(e, gspread.exceptions.SpreadsheetNotFound) or codigo == 404:
+        return "No se encontró el Sheet del Predictor. Verifica el ID en el secret PREDICTOR_SHEET_ID."
+    if isinstance(e, ValueError):
+        return "El Sheet del Predictor está incompleto o fue editado. Hay que volver a subir su archivo."
+    return "Google Sheets no respondió al abrir el Predictor. Espera unos segundos y pulsa ↻ Actualizar."
+
+
+def panel_predictor() -> None:
+    st.markdown(f'{_CSS}<div class="eh" style="margin-top:1.5rem">{_marca()}'
+                '<div class="eh-titulo" role="heading" aria-level="1">Predictor de Partida y Costos</div></div>',
+                unsafe_allow_html=True)
+    try:
+        html = _pagina()
+    except Exception as e:  # noqa: BLE001
+        st.error(_mensaje_error(e))
+        return
+    with st.container(key="predictor"):
+        st.iframe(html, height="content")

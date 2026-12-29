@@ -2192,3 +2192,24 @@ def test_solo_el_administrador_ve_el_cierre(libros):
     _preparar_cierre(libros)
     at = ir(abrir_app("2222"), "Estatus de Pago")
     assert not [t for t in at.toggle if t.key == "cierre_abierto"]
+
+
+def test_predictor_la_barra_entra_dentro_del_bloque_de_la_pagina():
+    import predictor
+    pagina = "<script>{let paso=0;(async()=>{X=nuevo();pinta();})();}\n</script>"
+    con = predictor.con_barra(pagina)
+    assert con.index(predictor._ARRANQUE) < con.index("Cambiar partida") < con.rindex("}\n</script>")
+    assert predictor.con_barra("<p>otra página</p>") == "<p>otra página</p>"
+
+
+def test_puerto_muestra_el_transito_solo_al_abrir_la_fila(libros):
+    at = abrir_app("1111")
+    at.session_state["ir_a_categoria"] = "Puerto/Aeropuerto · Estatus"
+    at.run()
+    fila = next(m.value for m in at.markdown if "MON-DECL" in m.value and "<summary>" in m.value)
+    fuera, dentro = fila.split("</summary>", 1)
+    assert "tránsito" not in fuera.lower()
+    assert "Fecha de salida" not in dentro   # MON-DECL no trae fecha de salida: no se inventa nada
+    fila = next(m.value for m in at.markdown if "MON-PUERTO" in m.value and "<summary>" in m.value)
+    fuera, dentro = fila.split("</summary>", 1)
+    assert "En tránsito" not in fuera and "En tránsito" in dentro and "36 días" in dentro

@@ -42,7 +42,7 @@ from logica import (
 # ---------------------------------------------------------------------------
 # CONFIGURACIÓN GENERAL
 # ---------------------------------------------------------------------------
-VERSION_APP = "7.5"
+VERSION_APP = "7.6"
 
 
 VISTA_EN_PROCESO_PUERTO = "Puerto/Aeropuerto · Estatus"
@@ -720,7 +720,10 @@ def _html_fila_puerto(fila, cargo, es_admin: bool, con_pagos: bool) -> str:
         mini = f"{'Declarado' if _lleno(declaracion) else 'Sin declarar'}"
     detalle = ('<div class="tb-det">' + ruta + "".join(f'<div class="tb-aviso">{a}</div>' for a in avisos)
                + '<div style="height:.7rem"></div>'
-               + tb.datos_fila([("Empresa", empresa, True), ("Cliente", cliente, True)]) + "</div>")
+               + tb.datos_fila([("Empresa", empresa, True), ("Cliente", cliente, True),
+                                ("Fecha de salida", formato_eta(fila["F_Salida"]) if fila.get("F_Salida") else ""),
+                                ("En tránsito", texto_dias(transito) if es_numero(transito) and transito >= 0 else "")])
+               + "</div>")
     celdas = [
         f'<b class="tb-n">{esc(bl) or "(sin BL)"}</b><small>{esc(empresa)}</small>{repetido}',
         f"<b>{esc(_dato(fila, COL_DESC))}</b>" + (f"<small>{esc(cliente)}</small>" if cliente else ""),

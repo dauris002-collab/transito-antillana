@@ -677,3 +677,10 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **Volver atrás:** la versión anterior de la app no conoce la pestaña y recrearía los cerrados vacíos. Antes de revertir hay que devolver las filas a Pagos.
 - **Al publicar:** Reboot en Community Cloud. Sin él la app funciona como antes y la franja de cierre no sale.
 - **Sin verificar:** `appendCells`, `deleteDimension` y la lectura con formato contra el Sheet real; Community Cloud. Conviene hacer el primer cierre justo después de comprobar que existe el respaldo del día.
+
+86. **v7.6 (29 dic 2026): tránsito en Puerto y barra de consulta en el Predictor.** Pedido de Dauris.
+- **Tránsito en Puerto/Aeropuerto:** «Fecha de salida» y «En tránsito» salen solo al abrir la fila, nunca en la tabla (pedido expreso). Sin `Fecha_Salida` no se muestra nada; el cálculo (salida → llegada confirmada) no cambió.
+- **Barra del Predictor:** «‹ Atrás · Otro modelo · Cambiar partida · Borrar». «Otro modelo» conserva país, tipo de carga y tasa; «Cambiar partida» conserva cantidades; «Borrar» limpia todo menos la tasa (las consultas recientes quedan). Reemplaza los botones del pie que hacían lo mismo.
+- **Va en `predictor.py` (`con_barra`), no en el Sheet:** se inserta dentro del bloque de la página, porque sus variables no se ven desde otro script. Si la página del Sheet cambia y no aparece `_ARRANQUE`, abre como antes, sin barra.
+- **Al publicar:** Reboot en Community Cloud.
+- **Sin verificar:** Community Cloud y un celular de verdad.

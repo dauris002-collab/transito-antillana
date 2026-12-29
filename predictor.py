@@ -56,6 +56,31 @@ const a=document.getElementById("app");if(a)a.style.zoom=(parseFloat(W.getComput
 addEventListener("DOMContentLoaded",A);addEventListener("resize",A);}}</script></head>"""
 
 
+# Barra «Atrás · Otro modelo · Cambiar partida · Borrar» (v7.6). Se agrega aquí y no en la página guardada en el
+# Sheet, para no tener que volver a subirla. Las variables de la página viven dentro de un bloque: el código tiene
+# que entrar en ese mismo bloque, justo después de su arranque (_ARRANQUE). Si la página cambia y esa línea ya no
+# está, el Predictor abre como antes, sin la barra.
+_ARRANQUE = "X=nuevo();pinta();})();"
+_BARRA = r"""
+{const est=document.createElement("style");est.textContent=".nb{display:flex;justify-content:center;gap:2px 30px;flex-wrap:wrap;margin:0 auto 14px}.nb button{border:0;background:none;color:var(--az);font-weight:700;padding:8px 4px;min-height:44px}.nb button.rj{color:#B4233A}.pie:has(>#at),.pie:has(>#nv){display:none}@media(max-width:600px){.nb{gap:2px 14px}.nb button{padding:8px 0;font-size:.92em}}";document.head.appendChild(est);
+const hoja=$("hoja"),nb=document.createElement("nav");nb.className="nb";nb.setAttribute("aria-label","Consulta");hoja.before(nb);
+const al=i=>{turno++;paso=i;pinta();arriba();};
+const acciones={
+ atras:()=>{if(paso)ir(paso-1);else{X.editar=true;X.sel=null;al(0);}},
+ modelo:()=>{X={...nuevo(),tc:X.tc,emp:X.emp,ori:X.ori,modo:X.modo,ya:true};al(0);},
+ partida:()=>{X.sel=null;X.duda=false;if(!X.fija&&X.r.L.length>1){turno++;paso=0;X.editar=false;riel();hoja.classList.remove("anc");cual();arriba();}else{X.editar=true;al(0);const q=$("q");q.value="";q.dispatchEvent(new Event("input"));}},
+ borrar:()=>{const t=X.tc;X=nuevo();X.tc=t;al(0);}};
+const barra=()=>{const hay=!!(X.desc&&X.r&&!X.r.nada),b=[["atras","‹ Atrás",paso>0||!!$("ns")],["modelo","Otro modelo",hay],["partida","Cambiar partida",hay&&!(paso===0&&$("ns"))],["borrar","Borrar",!!(X.desc||X.ori)]];
+ const h=b.filter(x=>x[2]).map(x=>`<button type="button" data-a="${x[0]}"${x[0]==="borrar"?' class="rj"':""}>${x[1]}</button>`).join("");if(nb.innerHTML!==h)nb.innerHTML=h;nb.hidden=!h;};
+nb.onclick=e=>{const a=e.target.dataset.a;if(a)acciones[a]();};
+new MutationObserver(barra).observe(hoja,{childList:true,subtree:true});}
+"""
+
+
+def con_barra(html: str) -> str:
+    return html.replace(_ARRANQUE, _ARRANQUE + _BARRA, 1)
+
+
 def _encabezado() -> str:
     """Igual que el de Estatus de Pagos, con la ruta de una consulta. Se arma aquí y no en ui_encabezado para que
     publicar no exija un Reboot (nombres nuevos en un módulo ya cargado). La ruta es decorativa, como las demás."""
@@ -100,4 +125,4 @@ def panel_predictor() -> None:
         st.error(_mensaje_error(e))
         return
     with st.container(key="predictor"):
-        st.iframe(html.replace("</head>", _ESCALA, 1), height="content")
+        st.iframe(con_barra(html).replace("</head>", _ESCALA, 1), height="content")

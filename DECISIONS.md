@@ -684,3 +684,7 @@ Pedido de Dauris; maqueta aprobada («Sí, enlazado por BL»). Cambia la ruta de
 - **Va en `predictor.py` (`con_barra`), no en el Sheet:** se inserta dentro del bloque de la página, porque sus variables no se ven desde otro script. Si la página del Sheet cambia y no aparece `_ARRANQUE`, abre como antes, sin barra.
 - **Al publicar:** Reboot en Community Cloud.
 - **Sin verificar:** Community Cloud y un celular de verdad.
+
+87. **v7.7 (30 dic 2026): en Entrega Provisional el total sigue a la selección.** Pedido de Dauris.
+- Con «Vencidas» o «Por vencer» activo, la tabla y el contenedor de total muestran solo esas, con el título «Total vencido» o «Total por vencer». Sin selección, «Total por pagar» (todo lo pendiente), como antes.
+- «Vence hoy» cuenta como «Por vencer» (sin cambio de regla).

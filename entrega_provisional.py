@@ -389,10 +389,20 @@ def _html_entrega(r) -> str:
         f'<div class="tb-det">{ruta}{datos}</div>')
 
 
+def _por_vencimiento(pend: pd.DataFrame, vence: str) -> pd.DataFrame:
+    """Las pendientes del contenedor activo («vencidas» o «por_vencer»); sin selección, todas."""
+    if not vence or not len(pend):
+        return pend
+    return pend[[_vencida(d) == (vence == "vencidas") for d in pend["Dias"]]]
+
+
 def _contenedores(pend: pd.DataFrame, pagados: pd.DataFrame, estatus: str, vence: str) -> None:
     """Vencidas, Por vencer y Pagadas filtran; tocar el activo quita el filtro."""
     vencidas = int(sum(_vencida(d) for d in pend["Dias"]))
     promedio, _n = tiempo_promedio_pago(pagados)
+    # El monto sigue a la selección: con Vencidas o Por vencer activo, suma solo esas (v7.7).
+    elegidas = _por_vencimiento(pend, vence)
+    rotulo = {"vencidas": "Total vencido", "por_vencer": "Total por vencer"}.get(vence, "Total por pagar")
     uno = lambda n: "entrega" if n == 1 else "entregas"   # noqa: E731
 
     def _tocar(elegido):
@@ -409,7 +419,7 @@ def _contenedores(pend: pd.DataFrame, pagados: pd.DataFrame, estatus: str, vence
         dict(id="promedio", titulo="Promedio de pago", valor="—" if promedio is None else f"{promedio:.0f}", pie="días",
              color="indigo", fijo=True),
         dict(id="pagadas", titulo="Pagadas", valor=len(pagados), pie=uno(len(pagados)), color="verde", activo=estatus == "Pagado"),
-        dict(id="total", titulo="Total por pagar", valor=_dop(total_por_pagar(pend)), pie=f"{len(pend)} {uno(len(pend))}", color="marino",
+        dict(id="total", titulo=rotulo, valor=_dop(total_por_pagar(elegidas)), pie=f"{len(elegidas)} {uno(len(elegidas))}", color="marino",
              doble=True, fijo=True),
     ], _tocar)
 
@@ -489,11 +499,11 @@ def panel_entrega_provisional(es_admin: bool, token: str = ""):
     pend, pagados = vista[~vista["Pagado"]], vista[vista["Pagado"]]
     _contenedores(pend, pagados, estatus, vence)
     pend = ordenar_pendientes(pend)
-    if vence:
-        pend = pend[[_vencida(d) == (vence == "vencidas") for d in pend["Dias"]]]
+    pend = _por_vencimiento(pend, vence)
     pagados = pagados.sort_values("Pago", ascending=False)
     mostrar = {"Todos": pd.concat([pend, pagados]), "Pendiente": pend, "Pagado": pagados}[estatus]
     titulo = {"Todos": "Todas las entregas", "Pendiente": "Pendientes por vencimiento", "Pagado": "Pagadas"}[estatus]
+    titulo = {"vencidas": "Vencidas", "por_vencer": "Por vencer"}.get(vence, titulo)
     n = tb.filas_a_la_vista("ep", (estatus, mes, vence))
     with st.container(key="tbl_ep", gap=None):
         cabeza = tb.encabezado_tabla("tb-gE", ["Declaración", "BL", "Descripción", "Vencimiento",

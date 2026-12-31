@@ -165,8 +165,12 @@ def test_contenedores_de_entrega_provisional_filtran_y_limpiar_regresa(libros):
     clic("tbkep_rojo_vencidas")
     sin_errores(at)
     assert "D-1" in _html(at) and "D-2" in _html(at) and "D-3" not in _html(at)
+    assert _contenedor(at, "Total vencido")[2] == "2 entregas"
     clic("tbkep_azul_por_vencer")
     assert "D-3" in _html(at) and "D-1" not in _html(at)
+    assert _contenedor(at, "Total por vencer")[2] == "1 entrega"
+    clic("tbkep_azul_por_vencer")   # tocar el activo quita el filtro
+    assert _contenedor(at, "Total por pagar")[1:] == ["RD$ 1,600,325.60", "3 entregas"]
     clic("tbkep_verde_pagadas")
     sin_errores(at)
     html = _html(at)
